@@ -53,6 +53,7 @@ import {
   type WriterProviderId,
   type WriterProviderStatus,
 } from '@/lib/prompt-writer/types'
+import { matchingTemplate, templatesForMode } from '@/lib/prompt-writer/templates'
 import { useWriterProviders } from '@/lib/prompt-writer/use-writer-providers'
 import type { BlockComponentProps } from '@/lib/pipeline/registry'
 import type { BlockStatus } from '@/lib/status'
@@ -445,6 +446,8 @@ function StyleSettings({ settings, onChange, onSystemChange, samplingPlace }: {
   const systemId = useId()
   const system = activeSystemPrompt(settings)
   const isDefault = system === defaultSystemPrompt(settings.mode)
+  const templates = useMemo(() => templatesForMode(settings.mode), [settings.mode])
+  const note = isDefault ? '' : ` (${matchingTemplate(settings.mode, system)?.name ?? 'edited'})`
   // Bound to the mode shown now, so a later Undo restores this mode's text.
   const mode = settings.mode
   const setSystem = (value: string) => onSystemChange(mode, value)
@@ -500,7 +503,7 @@ function StyleSettings({ settings, onChange, onSystemChange, samplingPlace }: {
           <CollapsibleTrigger asChild>
             <Button type="button" variant="ghost" size="xs" className="text-2xs -ml-1.5 gap-1 px-1.5">
               <ChevronRight aria-hidden className={cn('transition-transform', open && 'rotate-90')} />
-              System Prompt{isDefault ? '' : ' (edited)'}
+              System Prompt{note}
             </Button>
           </CollapsibleTrigger>
           <div className="flex items-center gap-1">
@@ -509,7 +512,7 @@ function StyleSettings({ settings, onChange, onSystemChange, samplingPlace }: {
                 <RotateCcw aria-hidden />Reset
               </Button>
             )}
-            <PromptLibraryButton type="system" value={system} onChange={useSaved} />
+            <PromptLibraryButton type="system" value={system} onChange={useSaved} builtIn={templates} />
           </div>
         </div>
         <CollapsibleContent className="pt-1">

@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useMemo, useState, type KeyboardEvent } from 'react'
+import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { BookOpen, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { DeleteIconButton } from '@/components/delete-icon-button'
@@ -14,13 +14,16 @@ import {
   MAX_PROMPT_NAME_LENGTH,
   PROMPT_TYPE_LABELS,
   promptsOfType,
+  type BuiltInPrompt,
   type PromptType,
   type SavedPrompt,
 } from '@/lib/prompt-library/api'
 import { usePromptLibrary } from '@/lib/prompt-library/use-prompt-library'
 import { cn } from '@/lib/utils'
 
-/** Above this many saved prompts of a type, the list gets a search field. */
+export type { BuiltInPrompt }
+
+/** Above this many prompts (built in and saved), the list gets a search field. */
 export const SEARCH_THRESHOLD = 5
 
 export interface PromptLibraryButtonProps {
@@ -29,19 +32,22 @@ export interface PromptLibraryButtonProps {
   value: string
   /** Replace the prompt box's text (a saved prompt, or the previous text on Undo). */
   onChange: (text: string) => void
+  /** Prompts that ship with the app, listed above the saved ones. */
+  builtIn?: readonly BuiltInPrompt[]
   className?: string
 }
 
 /**
- * The book button next to a prompt box's label. It opens the saved prompts of
- * one type: use one (replaces the box, with Undo), delete one, or save the
- * box's text under a name. The same component serves all three prompt types.
+ * The book button next to a prompt box's label. It opens the prompts of one
+ * type, any built-in ones above the saved ones: use one (replaces the box, with
+ * Undo), delete a saved one, or save the box's text under a name. The same component serves all three prompt types.
  */
-export function PromptLibraryButton({ type, value, onChange, className }: PromptLibraryButtonProps) {
+export function PromptLibraryButton({ type, value, onChange, builtIn, className }: PromptLibraryButtonProps) {
   const [open, setOpen] = useState(false)
-  const label = `Saved ${PROMPT_TYPE_LABELS[type].plural}`
+  const { plural } = PROMPT_TYPE_LABELS[type]
+  const label = builtIn ? capitalized(plural) : `Saved ${plural}`
 
-  const use = (prompt: SavedPrompt) => {
+  const use = (prompt: UsablePrompt) => {
     const previous = value
     onChange(prompt.content)
     setOpen(false)
@@ -75,20 +81,73 @@ export function PromptLibraryButton({ type, value, onChange, className }: Prompt
           if (e.key !== 'Escape') e.stopPropagation()
         }}
       >
-        {open && <LibraryPanel type={type} value={value} onUse={use} />}
+        {open && <LibraryPanel type={type} value={value} builtIn={builtIn} title={label} onUse={use} />}
       </PopoverContent>
     </Popover>
   )
 }
 
-function LibraryPanel({ type, value, onUse }: { type: PromptType; value: string; onUse: (prompt: SavedPrompt) => void }) {
+type UsablePrompt = Pick<SavedPrompt, 'name' | 'content'>
+
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
+/** Case-insensitive search over a prompt's texts; an empty query matches all. */
+function matches(query: string, ...texts: string[]): boolean {
+  return texts.join('\n').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+}
+
+function LibraryPanel({ type, value, builtIn, title, onUse }: {
+  type: PromptType
+  value: string
+  builtIn: readonly BuiltInPrompt[] | undefined
+  title: string
+  onUse: (prompt: UsablePrompt) => void
+}) {
   const library = usePromptLibrary()
   const nouns = PROMPT_TYPE_LABELS[type]
   const saved = useMemo(() => promptsOfType(library.prompts, type), [library.prompts, type])
+  const [query, setQuery] = useState('')
+  const searchable = saved.length + (builtIn?.length ?? 0) > SEARCH_THRESHOLD
+  // A query left from a longer list must not hide prompts once the field is gone.
+  const search = searchable ? query : ''
+  const shownBuiltIn = (builtIn ?? []).filter((p) => matches(search, p.name, p.description, p.content))
+  const shownSaved = saved.filter((p) => matches(search, p.name, p.content))
+  const noMatch = Boolean(search.trim()) && shownBuiltIn.length + shownSaved.length === 0
 
   return (
     <>
-      <p className="text-2xs font-medium">Saved {nouns.plural}</p>
+      <p className="text-2xs font-medium">{title}</p>
+      {searchable && (
+        <Input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label={`Search ${title.charAt(0).toLowerCase()}${title.slice(1)}`}
+          placeholder="Search by name or text"
+          className="h-7 text-xs"
+        />
+      )}
+      {noMatch && (
+        <p className="text-muted-foreground text-2xs">{builtIn ? 'No prompt matches.' : 'No saved prompt matches.'}</p>
+      )}
+      {(shownBuiltIn.length > 0 || shownSaved.length > 0) && (
+        <div className="max-h-60 space-y-2 overflow-y-auto">
+          {shownBuiltIn.length > 0 && (
+            <PromptGroup heading="Built in">
+              {shownBuiltIn.map((prompt) => (
+                <li key={prompt.id} className="hover:bg-accent/60 flex min-w-0 rounded-md">
+                  <UseButton name={prompt.name} detail={prompt.description} onClick={() => onUse(prompt)} />
+                </li>
+              ))}
+            </PromptGroup>
+          )}
+          {shownSaved.length > 0 && (
+            <PromptGroup heading={builtIn && 'Saved'}>
+              <SavedItems prompts={shownSaved} onUse={onUse} onDelete={library.remove} />
+            </PromptGroup>
+          )}
+        </div>
+      )}
       {library.isLoading && (
         <div aria-busy="true" aria-label="Loading saved prompts" className="space-y-1.5">
           <Skeleton className="h-8 w-full" />
@@ -104,35 +163,50 @@ function LibraryPanel({ type, value, onUse }: { type: PromptType; value: string;
           </Button>
         </div>
       )}
-      {library.prompts && saved.length === 0 && (
+      {library.prompts && saved.length === 0 && !builtIn && (
         <EmptyState
           className="gap-1 py-3"
           title={`No saved ${nouns.plural} yet`}
           description="Write a prompt in the box, name it below and press Save."
         />
       )}
-      {library.prompts && saved.length > 0 && (
-        <SavedList type={type} prompts={saved} onUse={onUse} onDelete={library.remove} />
-      )}
       <SaveForm type={type} value={value} onSave={library.save} />
     </>
   )
 }
 
-function SavedList({ type, prompts, onUse, onDelete }: {
-  type: PromptType
+function PromptGroup({ heading, children }: { heading: string | undefined; children: ReactNode }) {
+  const id = useId()
+  return (
+    <div className="space-y-0.5">
+      {heading && <p id={id} className="text-muted-foreground px-1.5 text-3xs font-medium">{heading}</p>}
+      <ul aria-labelledby={heading && id} className="space-y-0.5">{children}</ul>
+    </div>
+  )
+}
+
+function UseButton({ name, detail, onClick }: { name: string; detail: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={`Use ${name}`}
+      onClick={onClick}
+      className="focus-visible:ring-ring min-w-0 flex-1 rounded-md px-1.5 py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset"
+    >
+      <span className="block truncate text-xs font-medium">{name}</span>
+      <span className="text-muted-foreground line-clamp-2 text-3xs break-words whitespace-pre-line">{detail}</span>
+    </button>
+  )
+}
+
+function SavedItems({ prompts, onUse, onDelete }: {
   prompts: SavedPrompt[]
-  onUse: (prompt: SavedPrompt) => void
+  onUse: (prompt: UsablePrompt) => void
   onDelete: (id: string) => Promise<void>
 }) {
-  const [query, setQuery] = useState('')
   const [confirming, setConfirming] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
-  const needle = query.trim().toLocaleLowerCase()
-  const shown = needle
-    ? prompts.filter((p) => `${p.name}\n${p.content}`.toLocaleLowerCase().includes(needle))
-    : prompts
 
   const confirmDelete = async (id: string) => {
     setDeleting(true)
@@ -147,58 +221,33 @@ function SavedList({ type, prompts, onUse, onDelete }: {
     }
   }
 
-  return (
-    <div className="space-y-1.5">
-      {prompts.length > SEARCH_THRESHOLD && (
-        <Input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          aria-label={`Search saved ${PROMPT_TYPE_LABELS[type].plural}`}
-          placeholder="Search by name or text"
-          className="h-7 text-xs"
-        />
+  return prompts.map((prompt) => (
+    <li key={prompt.id}>
+      {confirming === prompt.id ? (
+        <div className="bg-muted/50 space-y-1 rounded-md p-1.5">
+          <p className="text-2xs">Delete &quot;{prompt.name}&quot;?</p>
+          {deleteError && <p role="alert" className="text-destructive text-3xs">{deleteError}</p>}
+          <div className="flex justify-end gap-1">
+            <Button type="button" variant="ghost" size="xs" onClick={() => { setConfirming(null); setDeleteError(null) }}>
+              Cancel
+            </Button>
+            <Button type="button" variant="destructive" size="xs" disabled={deleting} onClick={() => void confirmDelete(prompt.id)}>
+              Delete
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="hover:bg-accent/60 flex min-w-0 items-start gap-1 rounded-md">
+          <UseButton name={prompt.name} detail={prompt.content} onClick={() => onUse(prompt)} />
+          <DeleteIconButton
+            label={`Delete ${prompt.name}`}
+            className="size-6 shrink-0"
+            onClick={() => { setConfirming(prompt.id); setDeleteError(null) }}
+          />
+        </div>
       )}
-      {shown.length === 0 && <p className="text-muted-foreground text-2xs">No saved prompt matches.</p>}
-      <ul className="max-h-60 space-y-0.5 overflow-y-auto">
-        {shown.map((prompt) => (
-          <li key={prompt.id}>
-            {confirming === prompt.id ? (
-              <div className="bg-muted/50 space-y-1 rounded-md p-1.5">
-                <p className="text-2xs">Delete &quot;{prompt.name}&quot;?</p>
-                {deleteError && <p role="alert" className="text-destructive text-3xs">{deleteError}</p>}
-                <div className="flex justify-end gap-1">
-                  <Button type="button" variant="ghost" size="xs" onClick={() => { setConfirming(null); setDeleteError(null) }}>
-                    Cancel
-                  </Button>
-                  <Button type="button" variant="destructive" size="xs" disabled={deleting} onClick={() => void confirmDelete(prompt.id)}>
-                    Delete
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="hover:bg-accent/60 flex min-w-0 items-start gap-1 rounded-md">
-                <button
-                  type="button"
-                  aria-label={`Use ${prompt.name}`}
-                  onClick={() => onUse(prompt)}
-                  className="focus-visible:ring-ring min-w-0 flex-1 rounded-md px-1.5 py-1 text-left outline-none focus-visible:ring-1"
-                >
-                  <span className="block truncate text-xs font-medium">{prompt.name}</span>
-                  <span className="text-muted-foreground line-clamp-2 text-3xs break-words whitespace-pre-line">{prompt.content}</span>
-                </button>
-                <DeleteIconButton
-                  label={`Delete ${prompt.name}`}
-                  className="size-6 shrink-0"
-                  onClick={() => { setConfirming(prompt.id); setDeleteError(null) }}
-                />
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
+    </li>
+  ))
 }
 
 function SaveForm({ type, value, onSave }: {
