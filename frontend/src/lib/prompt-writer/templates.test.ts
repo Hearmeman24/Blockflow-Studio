@@ -56,6 +56,52 @@ describe('prompt templates', () => {
   })
 })
 
+describe('rules that keep a small model on track', () => {
+  const FREE_FORM = ['Seedance', 'Kling', 'Wan', 'Seedream', 'GPT Image 2.6', 'Krea 2']
+
+  it.each(FREE_FORM.filter((name) => name !== 'Krea 2'))('%s: use every named reference', (name) => {
+    expect(content(name)).toContain('Every reference the user names must appear in the prompt')
+  })
+
+  it('Krea 2 never mentions an image that only shows what a person looks like', () => {
+    expect(content('Krea 2')).not.toContain('must appear in the prompt')
+    expect(content('Krea 2')).toContain("Don't mention that image or its name")
+  })
+
+  it.each(FREE_FORM)('%s: keep these notes out of the prompt', (name) => {
+    expect(content(name)).toContain("Never copy their headings into the prompt")
+    expect(content(name)).toContain('Leave out anything that doesn\'t apply')
+  })
+
+  it.each(['Seedance', 'Kling', 'Wan'])('%s: an image is a start image only if the user says so, and cuts are opt-in', (name) => {
+    expect(content(name)).toContain('only if the user says so. Any other image is a reference')
+    expect(content(name)).toContain('Use one shot unless the user asks for several shots or cuts')
+  })
+
+  it.each(['MiniMax H3 FL2VA', 'MiniMax H3 Ref2VA'])('%s: Shot 1 has no time', (name) => {
+    expect(content(name)).toContain('[Shot 1] never has a time')
+  })
+
+  it('FL2VA: the field starts with [Shot 1], and the line with two images has no brackets', () => {
+    const text = content('MiniMax H3 FL2VA')
+    expect(text).toContain('The first characters of this field are always "[Shot 1] "')
+    expect(text).toContain('has no angle or square brackets')
+    expect(text).toContain('full stop')
+  })
+
+  it('Ref2VA: appearance and voice references are not exact frames or copied sound', () => {
+    const text = content('MiniMax H3 Ref2VA')
+    expect(text).toContain('<Audio 1>: reference - ')
+    expect(text).toContain('[reference generation + audio reference]')
+    expect(text).toContain('Use keyframe completion only if the user says an image is an exact frame')
+    expect(text).toContain('Use audio reuse, fully_copy or partially_copy only if the user asks to keep the recording itself')
+  })
+
+  it('Krea 2 makes up no features for a trigger word', () => {
+    expect(content('Krea 2')).toContain("don't add a face, hair, skin, build or marks")
+  })
+})
+
 describe('matchingTemplate', () => {
   it('finds a template by its exact text, in its own style only', () => {
     const kling = PROMPT_TEMPLATES.find((t) => t.name === 'Kling')!
