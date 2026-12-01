@@ -438,7 +438,7 @@ class _Run:
 
     def resume(self) -> None:
         def follow() -> None:
-            self._update(status=JobStatus.RUNNING, message="Reconnecting to ComfyUI")
+            self._update(status=JobStatus.RUNNING, message="Reconnecting to ComfyUI", progress=None)
             self._follow()
 
         self._guard(follow)
@@ -556,7 +556,7 @@ class _Run:
             case comfy.Refused():
                 raise _Failed(ErrorKind.VALIDATION, self._refused_message(outcome.nodes, plan.manifest))
             case comfy.OtherId():
-                stopped = outcome.prompt_id is not None and self._stop(outcome.prompt_id, known=True)
+                stopped = outcome.prompt_id is not None and self._stop(outcome.prompt_id, known=True) is not None
                 message = ("ComfyUI used a different job id than BlockFlow asked for, so the job cannot be "
                            "followed. This ComfyUI version is not supported. ")
                 raise _Failed(ErrorKind.UNSUPPORTED,
@@ -604,6 +604,7 @@ class _Run:
         next_poll = answered_at
         while True:
             if monotonic() >= next_poll:
+                late = clock() >= self.deadline
                 try:
                     found = comfy.find(self._client(), self.target.prompt_id)
                 except PodError as err:
@@ -621,10 +622,10 @@ class _Run:
                         raise _Failed(ErrorKind.PROVIDER_FAILURE, LOST_JOB)
                     if self._read_place(found):
                         return
+                    if late:  # only after a lookup shows that it has not finished
+                        self._expire()
+                        return
                 next_poll = monotonic() + POLL_S
-            if clock() >= self.deadline:
-                self._expire()
-                return
             self.progress.flush()
             if self._listen(min(CANCEL_CHECK_S, max(0.0, next_poll - monotonic()))):
                 next_poll = monotonic()
@@ -733,9 +734,9 @@ class _Run:
             case _:
                 assert_never(reason)
 
-    def _stop(self, prompt_id: str, *, known: bool) -> bool:
-        """Stop one prompt on the pod. True when the pod confirmed that it is
-        not there any more. ``known``: ComfyUI is known to have had it.
+    def _stop(self, prompt_id: str, *, known: bool) -> comfy.Found | None:
+        """Stop one prompt on the pod. Returns the lookup that confirmed that
+        it has ended, or None. ``known``: ComfyUI is known to have had it.
         Otherwise the request can still be on its way, so finding nothing
         proves nothing. Asks again only while the pod still has it."""
         ask, missing = True, 0
@@ -746,34 +747,46 @@ class _Run:
                 if ask:
                     known = comfy.cancel(self._client(), prompt_id) or known
                     ask = False
-                place = comfy.find(self._client(), prompt_id).place
+                found = comfy.find(self._client(), prompt_id)
             except PodError:
                 missing = 0
                 continue
-            match place:
+            match found.place:
                 case Place.FINISHED:
-                    return True
+                    return found
                 case Place.QUEUED | Place.RUNNING:
                     known = ask = True
                     missing = 0
                 case Place.ABSENT:
                     missing += 1
                     if known and missing >= 2:
-                        return True
+                        return found
                 case _:
-                    assert_never(place)
-        return False
+                    assert_never(found.place)
+        return None
 
     def _expire(self) -> None:
         known = self.state is RunState.FOLLOWING
         self._move(RunEvent.EXPIRE)
         self._close_socket()
-        self._stop(self.target.prompt_id, known=known)
+        ended = self._stop(self.target.prompt_id, known=known)
+        if ended is not None and ended.place is Place.FINISHED and not self._was_interrupted(ended.entry):
+            self._finished(ended.entry)
+            return
         minutes = round(JOB_TIMEOUT_S / 60)
         message = (f"BlockFlow stopped waiting after {minutes} minutes and asked ComfyUI to stop this job. {MAY_RUN}")
         self._update(status=JobStatus.TIMED_OUT, message=message, progress=None,
                      error={"kind": ErrorKind.TIMEOUT, "message": message})
         self._move(RunEvent.STOP_ENDED)
+
+    def _was_interrupted(self, entry: Mapping[str, Any]) -> bool:
+        try:
+            comfy.read_result(entry, self.target.node, self.target.kind)
+        except comfy.ExecutionEnded as err:
+            return isinstance(err.reason, comfy.Interrupted)
+        except comfy.ResultError:
+            pass  # ``_finished`` reports it
+        return False
 
     def _finish_cancel(self) -> None:
         """The store already says CANCELLED; stop the job and say what happened."""
@@ -783,7 +796,7 @@ class _Run:
         self._move(RunEvent.CANCEL)
         if self.state is RunState.CANCELLING:
             stopped = self._stop(self.target.prompt_id, known=before in (RunState.FOLLOWING, RunState.EXPIRING))
-            message = "Cancelled. The job was stopped on the pod." if stopped else CANCEL_UNCONFIRMED
+            message = "Cancelled. The job was stopped on the pod." if stopped is not None else CANCEL_UNCONFIRMED
             self._move(RunEvent.STOP_ENDED)
         elif before is RunState.DOWNLOADING:
             message = "Cancelled. ComfyUI had already finished; BlockFlow did not keep the result."

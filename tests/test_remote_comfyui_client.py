@@ -8,10 +8,9 @@ import threading
 import time
 
 import pytest
-from remote_comfyui_fakes import BAD_LOCATIONS, SECRET_HOST, redirect_server
+from remote_comfyui_fakes import BAD_LOCATIONS, SECRET_HOST, a_pod, redirect_server
 
 from backend.remote_comfyui.client import HttpResponse, HttpTransport, PodClient, PodError, StatusError
-from backend.remote_comfyui.connection import parse_origin
 from backend.remote_comfyui.discovery import in_parallel
 
 ORIGIN = "https://abc123def456gh-8188.proxy.runpod.net"
@@ -199,7 +198,7 @@ class Fake:
 
 def client(*replies, **kwargs):
     fake = Fake(*replies)
-    return PodClient(parse_origin(ORIGIN), fake, **kwargs), fake
+    return PodClient(a_pod(), fake, **kwargs), fake
 
 
 def reply(value, status=200):

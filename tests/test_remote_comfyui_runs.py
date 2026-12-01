@@ -22,12 +22,15 @@ from remote_comfyui_fakes import (
     ORIGIN,
     POD_ID,
     RATIOS,
+    SECRET,
     FakeComfy,
     FakeStream,
     FakeTime,
+    a_pod,
     lora_manifest,
     manifest,
     ok,
+    unkeyed_names,
     workflow,
 )
 
@@ -41,8 +44,8 @@ from backend.remote_comfyui.manifest import parse_manifest
 RUNS = "/api/remote-comfyui/runs"
 WAIT = 20
 OTHER_ORIGIN = "https://otherpod999999-8188.proxy.runpod.net"
-POD_KEY = connection.parse_origin(ORIGIN).key
-OTHER_KEY = connection.parse_origin(OTHER_ORIGIN).key
+POD_KEY = a_pod().key
+OTHER_KEY = a_pod(OTHER_ORIGIN).key
 DIGEST = parse_manifest(manifest()).digest
 CHANGED = "The pod or this workflow changed. Refresh the workflows and check the settings, then run again."
 OTHER_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
@@ -129,7 +132,7 @@ class Env:
         request = {
             "workflow_id": "test-i2v", "workflow_version": 1, "workflow_title": "T",
             "inputs": {}, "settings": {}, "client_request_id": None, "client_id": uuid.uuid4().hex,
-            "pod_fingerprint": connection.parse_origin(ORIGIN).fingerprint,
+            "pod_fingerprint": a_pod().fingerprint,
             "output": {"node": "119", "kind": "video"}, "stages": {"153": "Sampling"},
         }
         request.update(changes.pop("request", {}))
@@ -155,6 +158,7 @@ def env(tmp_path, monkeypatch):
     for name, value in (("transport", pod), ("open_socket", env.open_socket), ("sleep", clock.sleep),
                         ("monotonic", clock), ("clock", clock)):
         monkeypatch.setattr(service, name, value)
+    monkeypatch.setattr(connection, "_new_secret", lambda: SECRET)
     connection.save(ORIGIN)
     photo = output_folder.current() / "in" / "photo.PNG"
     photo.parent.mkdir(parents=True)
@@ -215,7 +219,7 @@ def test_the_job_record_has_what_artifacts_needs_and_no_graph(env):
     assert request["inputs"] == env.payload()["inputs"]
     assert request["settings"] == {"aspect_ratio": RATIOS[6], "duration": 7, "seed": 42}
     assert request["client_request_id"] == "click-1"
-    assert request["pod_fingerprint"] == connection.parse_origin(ORIGIN).fingerprint
+    assert request["pod_fingerprint"] == a_pod().fingerprint
     assert request["output"] == {"node": "119", "kind": "video"}
     assert request["stages"] == manifest()["stages"]
     assert "class_type" not in json.dumps(request)
@@ -474,7 +478,7 @@ def test_a_connection_saved_during_the_check_does_not_move_the_submit(env):
     finish_after(env)
     job = env.run(pod=POD_KEY, digest=DIGEST)
     assert job["status"] == "COMPLETED" and connection.load().pod.key == OTHER_KEY
-    assert job["request"]["pod_fingerprint"] == connection.parse_origin(ORIGIN).fingerprint
+    assert job["request"]["pod_fingerprint"] == a_pod().fingerprint
     assert all(url.startswith(f"wss://{HOST}/") for url in env.urls)
 
 
@@ -484,7 +488,7 @@ def test_a_connection_saved_between_the_pod_check_and_the_first_request(env, mon
 
     def load():
         loads.append(real())
-        settings_store.set_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF, OTHER_ORIGIN)
+        connection.save(OTHER_ORIGIN)
         return loads[-1]
 
     monkeypatch.setattr(connection, "load", load)
@@ -1337,6 +1341,73 @@ def test_a_resumed_job_keeps_its_original_time_limit(env):
     assert env.clock.now - started < 180
 
 
+def test_a_resumed_job_does_not_show_its_old_progress(env):
+    job = env.stored(submitted=True)
+    env.store.update_job(job["job_id"], progress=0.25)
+    env.pod.pending.append(job["remote_job_id"])
+    finish_after(env)
+    service.resume_pending()
+    env.wait(job["job_id"])
+    shown = [j["progress"] for _, j in env.events if j["message"] == "Reconnecting to ComfyUI"]
+    assert shown and set(shown) == {None}
+
+
+def late(env):
+    job = env.stored(submitted=True)
+    env.pod.pending.append(job["remote_job_id"])
+    env.clock.now += 2 * service.JOB_TIMEOUT_S
+    return job
+
+
+def test_a_failed_lookup_past_the_limit_does_not_lose_a_finished_job(env):
+    job = late(env)
+    env.pod.finish()
+
+    def on_lookup():
+        env.pod.on_lookup = None
+        raise PodError("timeout")
+
+    env.pod.on_lookup = on_lookup
+    service.resume_pending()
+    assert env.wait(job["job_id"])["status"] == "COMPLETED"
+    assert not any(p.startswith("POST ") for p in env.pod.paths)
+
+
+def test_a_pod_that_never_answers_past_the_limit_still_ends_the_job(env):
+    job = late(env)
+    env.pod.stopped = True
+    started = env.clock.now
+    service.resume_pending()
+    done = env.wait(job["job_id"])
+    assert done["status"] == "FAILED" and "may still be running" in done["message"]
+    assert env.clock.now - started <= service.CONTACT_GRACE_S + 60
+
+
+@pytest.mark.parametrize("status,ends", [
+    (None, "COMPLETED"),
+    ({"status_str": "error", "messages": [["execution_error", {"node_id": "153"}]]}, "FAILED"),
+    ({"status_str": "error", "messages": [["execution_interrupted", {"node_id": "153"}]]}, "TIMED_OUT"),  # our stop
+])
+@pytest.mark.parametrize("cancel", [False, True])
+def test_a_job_that_finishes_while_it_is_stopped_at_the_limit(env, status, ends, cancel):
+    job = late(env)
+    env.pod.ignores_cancel = True
+    real = env.pod._post
+
+    def post(path, doc):
+        if env.pod.pending:
+            env.pod.finish(status=status)
+            if cancel:
+                env.cancel()
+        return real(path, doc)
+
+    env.pod._post = post
+    service.resume_pending()
+    done = env.wait(job["job_id"])
+    assert done["status"] == ("CANCELLED" if cancel else ends)
+    assert len(env.saved()) == (1 if done["status"] == "COMPLETED" else 0)
+
+
 @pytest.mark.parametrize("submitted,text", [(True, "no longer has this job"), (False, "may still have run")])
 def test_a_restart_that_finds_nothing_ends_clearly(env, submitted, text):
     job = env.stored(submitted=submitted)
@@ -1367,6 +1438,18 @@ def test_another_connection_fails_the_job_without_contacting_any_pod(env, change
     assert (done["status"], done["error"]["kind"]) == ("FAILED", "interrupted")
     assert "may still be running" in done["message"]
     assert env.pod.paths == [] and env.urls == []
+
+
+@pytest.mark.parametrize("between", [connection.clear, lambda: connection.save(OTHER_ORIGIN)])
+def test_connecting_to_the_same_pod_again_follows_its_job_after_a_restart(env, monkeypatch, between):
+    job = env.stored(submitted=True)
+    env.pod.pending.append(job["remote_job_id"])
+    monkeypatch.setattr(connection, "_new_secret", lambda: b"x" * 32)  # never needed again
+    between()
+    connection.save(ORIGIN)
+    finish_after(env)
+    assert service.resume_pending() == {"failed": [], "resumed": [job["job_id"]]}
+    assert env.wait(job["job_id"])["status"] == "COMPLETED"
 
 
 @pytest.mark.parametrize("request_change", [
@@ -1500,9 +1583,15 @@ def test_the_url_is_in_no_row_event_reply_or_log(env, tmp_path, caplog, capfd):
 
     out, err = capfd.readouterr()
     rows = b"".join(p.read_bytes() for p in tmp_path.glob("app.db*"))
-    stored = rows.replace(ORIGIN.encode(), b"", 1)  # the connection pref itself
+    pref = settings_store.get_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF)
+    assert pref and ORIGIN in pref and SECRET.hex() in pref
+    stored = rows.replace(pref.encode(), b"", 1)
     texts += [json.dumps([job for _, job in env.events]), json.dumps(env.store.list_jobs()), caplog.text, out, err]
     for text in texts:
         assert POD_ID not in text.lower() and "proxy.runpod.net" not in text
-    assert POD_ID.encode() not in stored
+        assert SECRET.hex()[:16] not in text and repr(SECRET)[2:-1] not in text
+        assert not [n for n in unkeyed_names() if n in text]
+    for private in (POD_ID, SECRET.hex()[:16]):
+        assert private.encode() not in stored
+    assert SECRET not in stored
     assert all(POD_ID not in name for name in env.saved())

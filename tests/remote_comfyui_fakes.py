@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import hashlib
 import http.server
 import json
 import threading
@@ -10,10 +11,12 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
 from backend.remote_comfyui.client import HttpResponse, HttpTransport, PodError
+from backend.remote_comfyui.connection import Pod, parse_origin
 
 POD_ID = "abc123def456gh"
 HOST = f"{POD_ID}-8188.proxy.runpod.net"
 ORIGIN = f"https://{HOST}"
+SECRET = bytes(range(100, 132))  # what the fixtures store with the address
 STATS = {"system": {"comfyui_version": "0.46.0"}, "devices": []}
 MAX_SEED = 9007199254740991
 RATIOS = [
@@ -76,6 +79,18 @@ def lora_manifest(**changes: Any) -> dict[str, Any]:
 def workflow(blockflow: Any) -> dict[str, Any]:
     """The file ComfyUI saves: its own graph plus our section."""
     return {"nodes": [], "links": [], "extra": {"ds": {}, "blockflow": blockflow}}
+
+
+def a_pod(origin: str = ORIGIN) -> Pod:
+    return parse_origin(origin, SECRET)
+
+
+def unkeyed_names(origin: str = ORIGIN) -> set[str]:
+    """The start of every plain hash of an address, or of a part of it."""
+    host = origin.removeprefix("https://")
+    known = [origin, origin + "/", host, host + "/", host.split("-")[0], host.split(".")[0]]
+    return {hashlib.new(name, text.encode()).hexdigest()[:8] for text in known
+            for name in ("sha256", "sha1", "md5", "sha512", "sha3_256", "blake2b")}
 
 
 # A real server that redirects. urllib raises a ValueError, some with the host, for most of these.

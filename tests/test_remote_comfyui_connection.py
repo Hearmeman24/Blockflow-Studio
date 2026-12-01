@@ -1,10 +1,14 @@
 """Remote ComfyUI: the pod URL check, its storage, and the two state machines."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import itertools
+import json
+import threading
 
 import pytest
+from remote_comfyui_fakes import a_pod
 
 from backend import settings_store, statuses
 from backend.remote_comfyui import connection, states
@@ -27,7 +31,7 @@ def db(tmp_path, monkeypatch):
 def test_accepts_the_pod_url_and_stores_its_origin(raw):
     pod = connection.save(raw)
     assert pod.origin == ORIGIN
-    assert settings_store.get_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF) == ORIGIN
+    assert stored()["origin"] == connection.load().pod.origin == ORIGIN
 
 
 @pytest.mark.parametrize("raw", [
@@ -87,30 +91,99 @@ def test_refuses_anything_else_without_repeating_it(raw):
 
 @pytest.mark.parametrize("port", [1, 65535])
 def test_accepts_the_port_boundaries(port):
-    assert connection.parse_origin(f"https://{POD}-{port}.proxy.runpod.net").port == port
+    assert a_pod(f"https://{POD}-{port}.proxy.runpod.net").port == port
 
 
 def test_the_label_is_masked_and_nothing_prints_the_url():
-    pod = connection.parse_origin(ORIGIN)
+    pod = a_pod(ORIGIN)
     assert pod.label == "RunPod …56gh, port 8188"
     for text in (repr(pod), str(pod), repr(connection.save(ORIGIN)), repr(connection.load())):
         assert POD not in text and "proxy.runpod.net" not in text
 
 
 def test_a_short_pod_id_is_masked_completely():
-    assert connection.parse_origin("https://abc-8188.proxy.runpod.net").label == "RunPod, port 8188"
+    assert a_pod("https://abc-8188.proxy.runpod.net").label == "RunPod, port 8188"
 
 
-def test_fingerprint_is_the_sha256_of_the_origin():
-    assert connection.parse_origin(ORIGIN).fingerprint == hashlib.sha256(ORIGIN.encode()).hexdigest()
+def names(pod):
+    return pod.key, pod.fingerprint
 
 
-def test_the_key_changes_exactly_when_the_address_does():
-    pod = connection.parse_origin(ORIGIN)
-    assert pod.key == hashlib.sha256(ORIGIN.encode()).hexdigest()[:32]
-    assert connection.save(ORIGIN + "/").key == connection.load().pod.key == pod.key  # saved again, not changed
-    others = [ORIGIN.replace("8188", "8189"), ORIGIN.replace("abc", "abd")]
-    assert len({pod.key, *(connection.parse_origin(o).key for o in others)}) == 3
+def test_the_key_and_fingerprint_change_exactly_when_the_address_does():
+    first = connection.save(ORIGIN)
+    assert names(first) == names(connection.save(ORIGIN + "/")) == names(connection.load().pod)
+    others = [connection.save(o) for o in (ORIGIN.replace("8188", "8189"), ORIGIN.replace("abc", "abd"))]
+    assert len({n for pod in (first, *others) for n in names(pod)}) == 6
+    connection.clear()
+    assert names(connection.save(ORIGIN)) == names(first)  # its jobs can still be followed
+
+
+def test_the_key_and_fingerprint_cannot_be_worked_out_from_the_address_or_each_other():
+    pod = connection.save(ORIGIN)
+    assert [len(n) for n in names(pod)] == [32, 64]
+    assert all(set(n) <= set("0123456789abcdef") for n in names(pod))
+    assert not pod.fingerprint.startswith(pod.key) and pod.key not in pod.fingerprint
+    for known in (ORIGIN, ORIGIN + "/", pod.host, POD, pod.fingerprint, pod.key):
+        unkeyed = hashlib.sha256(known.encode()).hexdigest()
+        assert pod.fingerprint != unkeyed and pod.key not in unkeyed
+
+
+def test_two_installations_give_the_same_address_different_names(tmp_path, monkeypatch):
+    first = connection.save(ORIGIN)
+    monkeypatch.setattr(settings_store, "DB_PATH", tmp_path / "other.db")
+    settings_store.init_db()
+    second = connection.save(ORIGIN)
+    assert first.origin == second.origin and not set(names(first)) & set(names(second))
+    assert len({*names(first), *names(second)}) == 4
+
+
+def stored():
+    return json.loads(settings_store.get_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF))
+
+
+def test_the_address_and_the_secret_are_one_private_value():
+    connection.save(ORIGIN)
+    first = stored()
+    assert set(first) == {"secret", "origin"} and first["origin"] == ORIGIN
+    assert len(bytes.fromhex(first["secret"])) == 32 and first["secret"] == first["secret"].lower()
+    connection.save(ORIGIN.replace("8188", "8189"))
+    assert stored() == {"secret": first["secret"], "origin": ORIGIN.replace("8188", "8189")}
+    connection.clear()
+    assert stored() == {"secret": first["secret"], "origin": None}
+    assert connection.load().status is RemoteConnectionStatus.NOT_CONFIGURED
+    with pytest.raises(connection.InvalidPodUrl):
+        connection.save("nope")
+    assert stored() == {"secret": first["secret"], "origin": None}
+    for text in (repr(connection.save(ORIGIN)), repr(connection.load()), str(connection.public(connection.load()))):
+        assert first["secret"][:16] not in text and repr(bytes.fromhex(first["secret"]))[2:-1] not in text
+
+
+@pytest.mark.parametrize("other_process", [False, True])
+def test_simultaneous_first_saves_and_clears_keep_one_secret(monkeypatch, other_process):
+    if other_process:  # which the lock in this one does not stop
+        monkeypatch.setattr(settings_store, "_lock", contextlib.nullcontext())
+    start = threading.Barrier(12)
+    found, errors = [], []
+
+    def work(i):
+        try:
+            start.wait(5)
+            for _ in range(5):
+                if i % 3 == 0:
+                    connection.clear()
+                else:
+                    found.append(names(connection.save(ORIGIN)))
+        except Exception as err:  # noqa: BLE001 - reported below
+            errors.append(repr(err))
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(12)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert errors == [] and len(found) == 40 and len(set(found)) == 1
+    assert set(stored()) == {"secret", "origin"}
+    assert names(connection.save(ORIGIN)) == found[0]
 
 
 # === storage ================================================================
@@ -126,19 +199,37 @@ def test_load_save_and_clear():
                                          "label": "RunPod …56gh, port 8188", "key": loaded.pod.key}
     connection.clear()
     assert connection.load().status is RemoteConnectionStatus.NOT_CONFIGURED
-    assert settings_store.get_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF) == ""
+    assert stored()["origin"] is None
 
 
-@pytest.mark.parametrize("stored", [
-    "https://evil.example", " ", ORIGIN + "/", f" {ORIGIN}", ORIGIN.upper(), ORIGIN + ".evil.com",
+OLD = "ab" * 32
+
+
+def value(**changes):
+    return json.dumps({"secret": OLD, "origin": ORIGIN, **changes})
+
+
+def test_the_value_the_bad_ones_are_made_from_is_good():
+    settings_store.set_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF, value())
+    assert connection.load().pod.secret.hex() == OLD
+
+
+@pytest.mark.parametrize("bad", [
+    ORIGIN,  # a plain URL, from before there was a secret
+    "https://evil.example", "", " ", "null", "[]", "{}", "5", "{", "[" * 200_000, value(extra=1),
+    json.dumps({"secret": OLD}), json.dumps({"origin": ORIGIN}),
+    *[value(secret=v) for v in (None, "", 5, OLD[:-2], OLD + "ab", OLD.upper(), "x" * 64, OLD + "\n", [OLD])],
+    *[value(origin=v) for v in ("", 5, [], False, "https://evil.example", ORIGIN + "/", f" {ORIGIN}",
+                                ORIGIN.upper(), ORIGIN + ".evil.com")],
 ])
-def test_an_invalid_stored_value_is_its_own_state_is_never_used_and_can_be_replaced(stored):
-    settings_store.set_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF, stored)
+def test_an_invalid_stored_value_is_its_own_state_is_never_used_and_can_be_replaced(bad):
+    settings_store.set_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF, bad)
     loaded = connection.load()
     assert loaded == connection.Connection(RemoteConnectionStatus.INVALID, None)
     assert connection.public(loaded) == {"status": "invalid", "configured": False, "label": None, "key": None}
     connection.save(ORIGIN)
     assert connection.load().status is RemoteConnectionStatus.CONFIGURED
+    assert stored()["secret"] != OLD
 
 
 def test_an_invalid_stored_value_can_be_cleared():

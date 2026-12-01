@@ -17,14 +17,17 @@ from remote_comfyui_fakes import (
     ORIGIN,
     POD_ID,
     RATIOS,
+    SECRET,
     SECRET_HOST,
     STATS,
     FakePod,
     LoopbackTransport,
+    a_pod,
     lora_manifest,
     manifest,
     ok,
     redirect_server,
+    unkeyed_names,
     workflow,
 )
 
@@ -36,7 +39,7 @@ from backend.remote_comfyui.manifest import parse_manifest
 LISTING = "/userdata?dir=workflows&recurse=true"
 BASE = "/api/remote-comfyui"
 PREF = settings_store.REMOTE_COMFYUI_CONNECTION_PREF
-POD_KEY = connection.parse_origin(ORIGIN).key
+POD_KEY = a_pod().key
 DIGEST = parse_manifest(manifest()).digest
 NOT_CONFIGURED = {"status": "not_configured", "configured": False, "label": None, "key": None}
 CONFIGURED = {"status": "configured", "configured": True, "label": "RunPod …56gh, port 8188", "key": POD_KEY}
@@ -46,6 +49,7 @@ CONFIGURED = {"status": "configured", "configured": True, "label": "RunPod …56
 def pod(tmp_path, monkeypatch):
     monkeypatch.setattr(settings_store, "DB_PATH", tmp_path / "settings.db")
     settings_store.init_db()
+    monkeypatch.setattr(connection, "_new_secret", lambda: SECRET)
     fake = FakePod()
     monkeypatch.setattr(service, "transport", fake)
     return fake
@@ -84,7 +88,7 @@ def test_connection_round_trip(client, pod):
     assert client.get(f"{BASE}/connection").json() == {"ok": True, "connection": NOT_CONFIGURED}
     r = client.put(f"{BASE}/connection", json={"url": ORIGIN + "/"})
     assert (r.status_code, r.json()) == (200, {"ok": True, "connection": CONFIGURED})
-    assert settings_store.get_app_pref(PREF) == ORIGIN
+    assert connection.load().pod.origin == ORIGIN
     assert client.get(f"{BASE}/connection").json() == {"ok": True, "connection": CONFIGURED}
     assert client.delete(f"{BASE}/connection").json() == {"ok": True, "connection": NOT_CONFIGURED}
     assert client.get(f"{BASE}/connection").json() == {"ok": True, "connection": NOT_CONFIGURED}
@@ -102,7 +106,7 @@ def test_a_bad_save_is_a_422_that_repeats_nothing_and_changes_nothing(connected,
     body = r.json()
     assert (body["ok"], body["kind"]) == (False, "validation") and body["error"]
     assert "secretpod99" not in r.text and "evil" not in r.text
-    assert settings_store.get_app_pref(PREF) == ORIGIN
+    assert connection.load().pod.origin == ORIGIN
 
 
 @pytest.mark.parametrize("method,kwargs", [("put", {"json": {"url": ORIGIN}}), ("delete", {})])
@@ -227,7 +231,7 @@ def test_running_out_of_time_is_incomplete(pod):
 
     real, pod._answer = pod._answer, answer
     pod.files |= {f"{i}.json": workflow(manifest(id=f"w{i}")) for i in range(30)}
-    client = PodClient(connection.parse_origin(ORIGIN), pod, clock=lambda: now[0])
+    client = PodClient(a_pod(), pod, clock=lambda: now[0])
     found = discovery.discover(client)
     assert found.incomplete and len(found.workflows) < 31
 
@@ -367,7 +371,7 @@ def test_only_the_wanted_graph_is_kept(pod):
     pod.files |= {"a.json": workflow(manifest(id="twice")), "b.json": workflow(manifest(id="twice"))}
 
     def discover(*wanted):
-        return discovery.discover(PodClient(connection.parse_origin(ORIGIN), pod), *wanted)
+        return discovery.discover(PodClient(a_pod(), pod), *wanted)
 
     assert discover().manifest is None and len(discover().workflows) == 5
     assert discover("w3").manifest.id == "w3"
@@ -619,6 +623,8 @@ def test_the_url_is_in_no_reply_error_or_log(client, pod, caplog, capfd):
     for text in [*texts, caplog.text, out, err]:
         assert POD_ID not in text.lower()
         assert "proxy.runpod.net" not in text.replace("<port>.proxy.runpod.net", "")
+        assert SECRET.hex()[:16] not in text and repr(SECRET)[2:-1] not in text
+        assert not [n for n in unkeyed_names() if n in text]
 
 
 @pytest.mark.parametrize("location", BAD_LOCATIONS)

@@ -19,6 +19,7 @@ from remote_comfyui_fakes import (
     FakeStream,
     FakeTime,
     LoopbackTransport,
+    a_pod,
     ok,
     redirect_server,
 )
@@ -26,7 +27,6 @@ from remote_comfyui_fakes import (
 from backend.remote_comfyui import comfy, download, states
 from backend.remote_comfyui.client import HttpResponse, HttpTransport, LocalFileError, PodClient, PodError
 from backend.remote_comfyui.comfy import Place
-from backend.remote_comfyui.connection import parse_origin
 from backend.remote_comfyui.states import InvalidTransition, RunEvent, RunState
 
 OURS = "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -40,7 +40,7 @@ def pod():
 
 @pytest.fixture
 def client(pod):
-    return PodClient(parse_origin(ORIGIN), pod)
+    return PodClient(a_pod(), pod)
 
 
 # === run lifecycle ==========================================================
@@ -65,6 +65,7 @@ RUN = {
     (S.DOWNLOADING, E.SAVE): S.COMPLETED,
     (S.DOWNLOADING, E.FAIL): S.FAILED,
     (S.DOWNLOADING, E.CANCEL): S.CANCELLED,
+    (S.EXPIRING, E.FINISH): S.DOWNLOADING,
     (S.EXPIRING, E.STOP_ENDED): S.TIMED_OUT,
     (S.EXPIRING, E.FAIL): S.FAILED,
     (S.EXPIRING, E.CANCEL): S.CANCELLING,
@@ -425,7 +426,7 @@ def test_a_redirect_of_an_upload_or_a_download_is_a_fixed_error(tmp_path, locati
     with redirect_server(302, location) as (base, seen):
         transport = LoopbackTransport(base)
         with pytest.raises(PodError) as err:
-            PodClient(parse_origin(ORIGIN), transport).upload_input(path, "n.png", lambda: None)
+            PodClient(a_pod(), transport).upload_input(path, "n.png", lambda: None)
         assert err.value.kind == "redirect"
         with pytest.raises(download.DownloadError) as failed:
             save(transport, tmp_path)
@@ -445,7 +446,7 @@ def test_an_error_of_the_upload_check_is_never_a_connection_error(server, tmp_pa
     path.write_bytes(b"x")
     transport = LoopbackTransport(f"http://127.0.0.1:{server.server_port}")
     with pytest.raises(type(error)) as err:
-        PodClient(parse_origin(ORIGIN), transport).upload_input(path, "n.png", check)
+        PodClient(a_pod(), transport).upload_input(path, "n.png", check)
     assert err.value is error
 
 
@@ -465,7 +466,7 @@ def part(start, total=len(DATA), tag='"v1"', **kwargs):
 
 def save(pod, tmp_path, **kwargs):
     clock = FakeTime()
-    return download.save(parse_origin(ORIGIN), pod, FILE, "video", tmp_path / "out", "job_1",
+    return download.save(a_pod(), pod, FILE, "video", tmp_path / "out", "job_1",
                          check=kwargs.pop("check", lambda: None), sleep=clock.sleep, monotonic=clock, **kwargs)
 
 

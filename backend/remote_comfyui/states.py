@@ -138,6 +138,7 @@ RUN_TRANSITIONS: Mapping[RunState, Mapping[RunEvent, RunState]] = {
         RunEvent.CANCEL: RunState.CANCELLED,
     },
     RunState.EXPIRING: {
+        RunEvent.FINISH: RunState.DOWNLOADING,  # it finished before it could be stopped
         RunEvent.STOP_ENDED: RunState.TIMED_OUT,
         RunEvent.FAIL: RunState.FAILED,
         RunEvent.CANCEL: RunState.CANCELLING,

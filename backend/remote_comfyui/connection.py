@@ -1,14 +1,22 @@
 """The saved pod connection: one RunPod proxy origin, shared by every block.
 
-The URL is a private app pref (``settings_store.PRIVATE_APP_PREFS``). It is
-checked when it is saved and again on every read; a stored value that fails
-the check is the ``invalid`` state and is never used or returned. Replies get
-``public()``: the status, a masked label and the pod's key. ``repr`` never shows the URL.
+One private app pref (``settings_store.PRIVATE_APP_PREFS``) holds the URL and
+a random secret, as JSON: ``{"secret": "<64 hex>", "origin": "<url>" or null}``.
+The secret is made once and kept when the URL is replaced or removed, so the
+same pod keeps its names. Only this module reads or writes the pref.
+
+The URL is checked when it is saved and again on every read. Any other stored
+value is the ``invalid`` state: it is never used or returned, and saving over
+it makes a new secret. Replies get
+``public()``: the status, a masked label and the pod's key. ``repr`` shows neither the
+URL nor the secret.
 """
 from __future__ import annotations
 
-import hashlib
+import hmac
+import json
 import re
+import secrets
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,6 +29,7 @@ URL_HELP = ("Paste the pod's address exactly as RunPod shows it: "
 
 # The pod id and port share one DNS label (63 characters). Only ASCII matches.
 _ORIGIN = re.compile(r"https://([a-z0-9]{1,57})-([1-9][0-9]{0,4})\.proxy\.runpod\.net")
+_SECRET = re.compile(r"[0-9a-f]{64}")
 _PASTE_WHITESPACE = " \t\r\n"
 
 
@@ -36,6 +45,14 @@ class Pod:
     origin: str = field(repr=False)
     pod_id: str = field(repr=False)
     port: int
+    secret: bytes = field(repr=False)
+
+    def _name(self, use: str) -> str:
+        """Keyed, because the label shows enough of the address to guess the
+        rest and check it against a plain hash. One ``use`` says nothing about
+        another."""
+        return hmac.digest(self.secret, f"blockflow remote-comfyui {use}\n{self.origin}".encode("ascii"),
+                           "sha256").hex()
 
     @property
     def host(self) -> str:
@@ -49,12 +66,12 @@ class Pod:
     @property
     def fingerprint(self) -> str:
         """Identifies the pod in a job record without storing its URL."""
-        return hashlib.sha256(self.origin.encode("ascii")).hexdigest()
+        return self._name("fingerprint")
 
     @property
     def key(self) -> str:
         """Tells replies of one pod from another's. Changes exactly when the address does."""
-        return self.fingerprint[:32]
+        return self._name("key")[:32]
 
 
 @dataclass(frozen=True)
@@ -63,35 +80,69 @@ class Connection:
     pod: Pod | None  # set only while ``configured``
 
 
-def parse_origin(value: str) -> Pod:
+def parse_origin(value: str, secret: bytes) -> Pod:
     """The pod for an exact origin: no trailing slash, no whitespace."""
     match = _ORIGIN.fullmatch(value)
     if match is None or int(match[2]) > 65535:
         raise InvalidPodUrl()
-    return Pod(origin=value, pod_id=match[1], port=int(match[2]))
+    return Pod(origin=value, pod_id=match[1], port=int(match[2]), secret=secret)
+
+
+def _new_secret() -> bytes:
+    return secrets.token_bytes(32)
+
+
+def _encode(secret: bytes, origin: str | None) -> str:
+    return json.dumps({"secret": secret.hex(), "origin": origin})
+
+
+def _decode(stored: str | None) -> tuple[Connection, bytes | None]:
+    """The connection, and the secret when there is one to keep."""
+    if stored is None:
+        return Connection(RemoteConnectionStatus.NOT_CONFIGURED, None), None
+    try:
+        doc = json.loads(stored)
+        if not isinstance(doc, dict) or set(doc) != {"secret", "origin"}:
+            raise ValueError
+        text, origin = doc["secret"], doc["origin"]
+        if not isinstance(text, str) or not _SECRET.fullmatch(text) or not isinstance(origin, str | None):
+            raise ValueError
+        secret = bytes.fromhex(text)
+        if origin is None:
+            return Connection(RemoteConnectionStatus.NOT_CONFIGURED, None), secret
+        return Connection(RemoteConnectionStatus.CONFIGURED, parse_origin(origin, secret)), secret
+    except (ValueError, RecursionError):  # also InvalidPodUrl
+        status = next_connection(RemoteConnectionStatus.CONFIGURED, ConnectionEvent.FOUND_INVALID)
+        return Connection(status, None), None
 
 
 def load() -> Connection:
-    stored = settings_store.get_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF)
-    if not stored:
-        return Connection(RemoteConnectionStatus.NOT_CONFIGURED, None)
-    try:
-        return Connection(RemoteConnectionStatus.CONFIGURED, parse_origin(stored))
-    except InvalidPodUrl:
-        return Connection(next_connection(RemoteConnectionStatus.CONFIGURED, ConnectionEvent.FOUND_INVALID), None)
+    return _decode(settings_store.get_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF))[0]
+
+
+def _store(event: ConnectionEvent, origin: str | None) -> Connection:
+    """The one write. Reading the secret and storing it is one step, so
+    simultaneous writes never replace each other's secret."""
+    def change(stored: str | None) -> str:
+        found, secret = _decode(stored)
+        next_connection(found.status, event)
+        return _encode(secret or _new_secret(), origin)
+
+    return _decode(settings_store.update_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF, change))[0]
 
 
 def save(raw: str) -> Pod:
     """Store what the user pasted. Raises ``InvalidPodUrl`` and keeps the saved one."""
-    pod = parse_origin(raw.strip(_PASTE_WHITESPACE).removesuffix("/"))
-    next_connection(load().status, ConnectionEvent.SAVED)
-    settings_store.set_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF, pod.origin)
+    origin = raw.strip(_PASTE_WHITESPACE).removesuffix("/")
+    parse_origin(origin, b"")  # only the check: its names are never used
+    pod = _store(ConnectionEvent.SAVED, origin).pod
+    if pod is None:
+        raise InvalidPodUrl()
     return pod
 
 
 def clear() -> None:
-    next_connection(load().status, ConnectionEvent.CLEARED)
-    settings_store.set_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF, "")
+    _store(ConnectionEvent.CLEARED, None)
 
 
 def public(connection: Connection) -> dict[str, Any]:
