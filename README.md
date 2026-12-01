@@ -77,7 +77,10 @@ so expect bugs.
 The **Remote ComfyUI** block runs workflows that were labelled for BlockFlow on
 a ComfyUI pod you start on RunPod:
 
-1. Start the pod. In the block, paste its ComfyUI address:
+1. Start a pod from a compatible template, not just any ComfyUI pod: use the
+   [HearmemanAI MiniMax H3 template](https://get.runpod.io/minimax-template).
+   If your pod is from it and was already running, restart it to load its
+   workflows. In the block, paste its ComfyUI address:
    `https://<pod id>-8188.proxy.runpod.net`. All Remote ComfyUI blocks share it.
 2. Choose a workflow. The block checks that the pod has its nodes and models,
    and won't run while anything is missing. The workflow sets which inputs it

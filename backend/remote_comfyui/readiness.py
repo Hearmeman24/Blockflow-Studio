@@ -24,7 +24,7 @@ LORA_FOLDER = "loras"
 MAX_SHOWN_LORAS = 2000
 
 NOT_FOUND = ("This workflow is not on the connected pod, or its file was skipped. "
-             "Check the pod's saved workflows, or choose another one.")
+             "Refresh the workflows, or choose another one.")
 
 
 @dataclass(frozen=True)

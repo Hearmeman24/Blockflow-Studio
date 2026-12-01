@@ -11,11 +11,16 @@ import type { MutationState } from '@/lib/mutation'
 import type { WorkflowList } from '@/lib/remote-comfyui/types'
 import type { Resource } from '@/lib/resource'
 import { cn } from '@/lib/utils'
+import { TemplateLink } from './template-link'
 import { INCOMPLETE_LIST } from './use-workflows'
+
+const FIX = 'Use a pod from a compatible template. If yours is from one and was already running, restart it to load its workflows.'
 
 interface WorkflowPickerProps {
   list: Resource<WorkflowList>
   refreshState: MutationState
+  /** The pod was read completely, and has no workflow the block can use. */
+  noWorkflows: boolean
   value: string | null
   onChange: (id: string) => void
   onRefresh: () => void
@@ -28,7 +33,7 @@ function problem(list: Resource<WorkflowList>, refreshState: MutationState): str
   return list.kind === 'ready' && list.data.incomplete && refreshState.kind === 'idle' ? INCOMPLETE_LIST : null
 }
 
-export function WorkflowPicker({ list, refreshState, value, onChange, onRefresh }: WorkflowPickerProps) {
+export function WorkflowPicker({ list, refreshState, noWorkflows, value, onChange, onRefresh }: WorkflowPickerProps) {
   const busy = list.kind === 'loading' || refreshState.kind === 'pending'
   const message = problem(list, refreshState)
   return (
@@ -43,7 +48,14 @@ export function WorkflowPicker({ list, refreshState, value, onChange, onRefresh 
     >
       {list.kind === 'loading' && <Skeleton className="h-7 w-full" />}
       {list.kind === 'ready' && (
-        <Choices list={list.data} value={value} busy={busy} onChange={onChange} onRefresh={onRefresh} />
+        <Choices
+          list={list.data}
+          noWorkflows={noWorkflows}
+          value={value}
+          busy={busy}
+          onChange={onChange}
+          onRefresh={onRefresh}
+        />
       )}
       {message && (
         <AlertPanel variant="error">
@@ -55,8 +67,9 @@ export function WorkflowPicker({ list, refreshState, value, onChange, onRefresh 
   )
 }
 
-function Choices({ list, value, busy, onChange, onRefresh }: {
+function Choices({ list, noWorkflows, value, busy, onChange, onRefresh }: {
   list: WorkflowList
+  noWorkflows: boolean
   value: string | null
   busy: boolean
   onChange: (id: string) => void
@@ -64,13 +77,18 @@ function Choices({ list, value, busy, onChange, onRefresh }: {
 }) {
   const { workflows, incomplete } = list
   if (workflows.length === 0 && value === null) {
-    if (incomplete) return null // the problem says why; this is not an empty pod
+    if (!noWorkflows) return null // the problem says why; this may not be an empty pod
     return (
       <EmptyState
         className="py-4"
         title="No labelled workflows on this pod"
-        description="Start a pod from a template that includes BlockFlow workflows, then check again."
-        action={<Button type="button" variant="outline" size="xs" disabled={busy} onClick={onRefresh}>Check again</Button>}
+        description={FIX}
+        action={(
+          <div className="flex flex-col items-center gap-2">
+            <TemplateLink />
+            <Button type="button" variant="outline" size="xs" disabled={busy} onClick={onRefresh}>Check again</Button>
+          </div>
+        )}
       />
     )
   }
@@ -78,7 +96,7 @@ function Choices({ list, value, busy, onChange, onRefresh }: {
   const listed = workflows.find((w) => w.id === value)
   // In an incomplete list it may only be unread.
   const missing = value !== null && !listed ? `${value} (${incomplete ? 'not read' : 'not available'})` : null
-  return (
+  const select = (
     <ListSelect
       value={value}
       onValueChange={onChange}
@@ -97,5 +115,16 @@ function Choices({ list, value, busy, onChange, onRefresh }: {
         ))}
       </ListSelectContent>
     </ListSelect>
+  )
+  if (!noWorkflows) return select
+  return (
+    <>
+      {select}
+      <AlertPanel variant="warning">
+        <p>BlockFlow found no workflows it can use on this pod.</p>
+        <p>{FIX}</p>
+        <TemplateLink />
+      </AlertPanel>
+    </>
   )
 }
