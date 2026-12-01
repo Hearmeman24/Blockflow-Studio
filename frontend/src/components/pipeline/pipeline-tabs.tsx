@@ -23,6 +23,7 @@ function PipelineTabsContent() {
     tabs,
     activeTabId,
     tabRunStates,
+    checkingTabs,
     setActiveTabId,
     addTab,
     removeTab,
@@ -40,6 +41,7 @@ function PipelineTabsContent() {
 
   const activeRunState = tabRunStates[activeTabId] ?? 'idle'
   const isActiveRunning = activeRunState === 'running'
+  const isActiveChecking = checkingTabs[activeTabId] ?? false
   const isActiveLooping = loopingTabs[activeTabId] ?? false
   const activeLoopIteration = loopIterations[activeTabId] ?? 0
 
@@ -136,7 +138,8 @@ function PipelineTabsContent() {
               className="h-8 px-5 rounded-full bg-red-600 hover:bg-red-700 text-white text-sm font-medium gap-1.5"
             >
               <Square className="size-3.5 fill-current" />
-              {isActiveLooping ? `Stop Loop (${activeLoopIteration})` : 'Stop Pipeline'}
+              {isActiveChecking && 'Checking… '}
+              {isActiveLooping ? `Stop Loop (${activeLoopIteration})` : isActiveChecking ? 'Stop' : 'Stop Pipeline'}
             </Button>
           ) : isActiveLooping ? (
             <Button

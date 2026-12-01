@@ -11,10 +11,18 @@
  * unwinds late cannot end, unlock or relabel the run that replaced it.
  *
  *   phase \ event   start      blockStarted(id)  cancel        finished(id)        resumeSettled
- *   idle            running    -                 -             -                   -
+ *   idle(o)         running    -                 -             -                   -
+ *   checking(r, o)  -          -                 idle(o)       -                   -
  *   running(r)      -          running (id==r)   cancelling(r) idle(outcome) id==r -
  *   cancelling(r)   running    -                 -             idle(cancelled) id==r -
  *   resuming        -          -                 idle(cancelled) -                 idle(resumed)
+ *
+ * A start with preflights (`run-preflight.ts`) goes to `checking` instead of
+ * `running`; `o` is how the last run ended (`cancelled` from `cancelling`).
+ * Only `checking(r, o)` takes the two events that end a check: `passed(r)` goes
+ * to `running(r)`, `refused(r)` to `idle(o)`. Nothing has started while it
+ * checks, so the saved runtime is not running and a reload comes back idle.
+ * The tab bar shows it as running, so Stop is offered.
  *
  * `resuming` is the phase after a page reload that found jobs still in flight
  * for this tab's blocks: the tab shows as running until the last resumed poll
@@ -29,12 +37,15 @@ export type RunOutcome = 'completed' | 'failed' | 'cancelled' | 'resumed'
 
 export type RunPhase =
   | { kind: 'idle'; lastOutcome: RunOutcome | null }
+  | { kind: 'checking'; runId: number; controller: AbortController; lastOutcome: RunOutcome | null }
   | { kind: 'running'; runId: number; controller: AbortController; blockId: string | null }
   | { kind: 'cancelling'; runId: number }
   | { kind: 'resuming'; blockIds: readonly string[]; blockId: string | null }
 
 export type RunEvent =
-  | { type: 'start'; runId: number; controller: AbortController }
+  | { type: 'start'; runId: number; controller: AbortController; withPreflights?: boolean }
+  | { type: 'passed'; runId: number }
+  | { type: 'refused'; runId: number }
   | { type: 'blockStarted'; runId: number; blockId: string }
   | { type: 'cancel' }
   | { type: 'finished'; runId: number; outcome: 'completed' | 'failed' }
@@ -50,8 +61,19 @@ function unreachable(value: never): never {
 export function transitionRun(phase: RunPhase, event: RunEvent): RunPhase {
   switch (event.type) {
     case 'start':
-      return canStartRun(phase)
-        ? { kind: 'running', runId: event.runId, controller: event.controller, blockId: null }
+      if (!canStartRun(phase)) return phase
+      if (event.withPreflights) {
+        const lastOutcome = phase.kind === 'idle' ? phase.lastOutcome : 'cancelled'
+        return { kind: 'checking', runId: event.runId, controller: event.controller, lastOutcome }
+      }
+      return { kind: 'running', runId: event.runId, controller: event.controller, blockId: null }
+    case 'passed':
+      return phase.kind === 'checking' && phase.runId === event.runId
+        ? { kind: 'running', runId: phase.runId, controller: phase.controller, blockId: null }
+        : phase
+    case 'refused':
+      return phase.kind === 'checking' && phase.runId === event.runId
+        ? { kind: 'idle', lastOutcome: phase.lastOutcome }
         : phase
     case 'blockStarted':
       return phase.kind === 'running' && phase.runId === event.runId && phase.blockId !== event.blockId
@@ -59,6 +81,7 @@ export function transitionRun(phase: RunPhase, event: RunEvent): RunPhase {
         : phase
     case 'cancel':
       switch (phase.kind) {
+        case 'checking': return { kind: 'idle', lastOutcome: phase.lastOutcome }
         case 'running': return { kind: 'cancelling', runId: phase.runId }
         case 'resuming': return { kind: 'idle', lastOutcome: 'cancelled' }
         case 'idle':
@@ -92,6 +115,7 @@ export function runtimeOf(phase: RunPhase): { isRunning: boolean; runningBlockId
     case 'resuming':
       return { isRunning: true, runningBlockId: phase.blockId }
     case 'idle':
+    case 'checking':
     case 'cancelling':
       return { isRunning: false, runningBlockId: null }
     default:
@@ -103,6 +127,8 @@ export interface PublishedTabRun {
   state: TabRunState
   /** How the last run ended, or `cancelled` while a cancelled run unwinds. */
   outcome: RunOutcome | null
+  /** Set while the preflights run: the tab shows as running, but no run has started. */
+  checking?: true
 }
 
 /**
@@ -113,6 +139,8 @@ export interface PublishedTabRun {
 export function tabRunOf(phase: RunPhase): PublishedTabRun {
   switch (phase.kind) {
     case 'idle': return { state: phase.lastOutcome ? 'done' : 'idle', outcome: phase.lastOutcome }
+    // No outcome, whatever the last one was: a published `cancelled` would stop a loop.
+    case 'checking': return { state: 'running', outcome: null, checking: true }
     case 'running':
     case 'resuming': return { state: 'running', outcome: null }
     case 'cancelling': return { state: 'idle', outcome: 'cancelled' }

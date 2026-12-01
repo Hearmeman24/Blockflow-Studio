@@ -9,6 +9,7 @@ dependencies = [
     "uvicorn>=0.30",
     "loguru>=0.7",
     "Pillow>=10",
+    "websockets>=15",  # live progress from a Remote ComfyUI pod
 ]
 
 [project.optional-dependencies]

@@ -119,6 +119,14 @@ export type BalanceStatus = (typeof BALANCE_STATUSES)[number]
 export const REFERENCE_HEALTH_STATUSES = ['ok', 'missing_local', 'unreachable', 'expired', 'malformed', 'unchecked'] as const
 export type ReferenceHealthStatus = (typeof REFERENCE_HEALTH_STATUSES)[number]
 
+/** The Remote ComfyUI connection every block shares (`/api/remote-comfyui/connection`). */
+export const REMOTE_CONNECTION_STATUSES = ['not_configured', 'configured', 'invalid'] as const
+export type RemoteConnectionStatus = (typeof REMOTE_CONNECTION_STATUSES)[number]
+
+/** Whether a Remote ComfyUI workflow can run. `checking` is shown while the answer is awaited. */
+export const REMOTE_READINESS_STATUSES = ['checking', 'ready', 'missing', 'cannot_connect', 'unavailable'] as const
+export type RemoteReadinessStatus = (typeof REMOTE_READINESS_STATUSES)[number]
+
 /** The `asset_storage_mode` preference. */
 export const ASSET_STORAGE_MODES = ['local_only', 'tmpfiles'] as const
 export type AssetStorageMode = (typeof ASSET_STORAGE_MODES)[number]

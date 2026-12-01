@@ -24,6 +24,7 @@ import logging
 import os
 import sqlite3
 import threading
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,10 @@ MAX_CREDENTIAL_LENGTH = 512
 MIN_LENGTH_FOR_LAST4 = 12
 
 ONBOARDING_COMPLETED_PREF = "onboarding_completed"
+REMOTE_COMFYUI_CONNECTION_PREF = "remote_comfyui_connection"
+# Prefs the general app-prefs routes never read or write: only the feature
+# that owns one does (the pod URL: backend/remote_comfyui/connection.py).
+PRIVATE_APP_PREFS: frozenset[str] = frozenset({REMOTE_COMFYUI_CONNECTION_PREF})
 
 _lock = threading.Lock()
 
@@ -252,6 +257,30 @@ def set_app_pref(name: str, value: str) -> None:
             conn.commit()
         finally:
             conn.close()
+
+
+def update_app_pref(name: str, change: Callable[[str | None], str]) -> str:
+    """Replace a value with ``change(the stored one, or None)`` and return it.
+    Atomic, also against another process. Nothing changes when it raises."""
+    with _lock:
+        conn = _get_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT value FROM settings_app_prefs WHERE name = ?", (name,)).fetchone()
+            value = change(row["value"] if row else None)
+            conn.execute(
+                """
+                INSERT INTO settings_app_prefs (name, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (name, value, _now()),
+            )
+            conn.commit()
+        finally:
+            conn.close()  # rolls back what was not committed
+        _restrict_permissions(DB_PATH)
+    return value
 
 
 def get_app_pref(name: str, default: str | None = None) -> str | None:

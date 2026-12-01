@@ -125,6 +125,23 @@ function metadataValues(run: RunEntry): Record<string, unknown>[] {
 }
 
 /**
+ * What the job behind the primary output ran with, from its block's metadata
+ * output (Remote ComfyUI: prompt, workflow, settings and the seed used). It
+ * wins over the flow snapshot, where another block may be the only one that
+ * names a provider and a model.
+ */
+function jobRecord(run: RunEntry, primary: PrimaryArtifact | null): Record<string, unknown> | null {
+  const jobId = primaryMeta(primary)?.job_id
+  if (!jobId) return null
+  return metadataValues(run).find((m) => m.job_id === jobId) ?? null
+}
+
+function recordSettings(record: Record<string, unknown>): Record<string, unknown> {
+  const { settings } = record
+  return settings && typeof settings === 'object' && !Array.isArray(settings) ? (settings as Record<string, unknown>) : {}
+}
+
+/**
  * Aspect ratio (width / height) to reserve for the run's tile before its media
  * loads: the primary ref's own size, else the requested aspect ratio, else square.
  */
@@ -136,6 +153,12 @@ export function runAspect(run: RunEntry, primary: PrimaryArtifact | null = findP
         return ref.width / ref.height
       }
     }
+  }
+  const record = jobRecord(run, primary)
+  if (record) {
+    // A ComfyUI option such as "9:16 (Portrait Widescreen)".
+    const option = recordSettings(record).aspect_ratio
+    return (typeof option === 'string' ? parseAspectRatio(option.split(' ')[0]) : null) ?? DEFAULT_ASPECT
   }
   for (const config of generationConfigs(run)) {
     const params = config.params as Record<string, unknown> | undefined
@@ -203,6 +226,8 @@ function upstreamText(run: RunEntry, genIndex: number): string {
 export function runPrompt(run: RunEntry): string {
   const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
   const primary = findPrimaryArtifact(run.block_results ?? [])
+  const record = jobRecord(run, primary)
+  if (record) return text(record.prompt)
   const producerIndex = primary ? producingBlockIndex(run, primary) : -1
   const primaryConfig = producerIndex >= 0 ? snapshotBlocks(run)[producerIndex]?.config : undefined
   if (primaryConfig && typeof primaryConfig.model === 'string' && typeof primaryConfig.provider === 'string') {
@@ -280,19 +305,35 @@ function humanize(key: string): string {
 }
 
 /**
- * The generation settings the run used, from its generation block in the
- * flow snapshot: resolution, aspect ratio, duration, then the model's own
- * settings. Empty values and settings that were off are left out.
+ * The generation settings the run used: from its job's record when there is
+ * one (`jobRecord`), else from its generation block in the flow snapshot
+ * (resolution, aspect ratio, duration, then the model's own settings). Empty
+ * values and settings that were off are left out.
  */
-export function runSettings(run: RunEntry): { label: string; value: string }[] {
-  const config = generationConfigs(run)[0]
-  const params = (config?.params ?? {}) as Record<string, unknown>
+export function runSettings(
+  run: RunEntry,
+  primary: PrimaryArtifact | null = findPrimaryArtifact(run.block_results ?? []),
+): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = []
   const add = (label: string, v: unknown, suffix = '') => {
     if (v === true) rows.push({ label, value: 'On' })
     else if (typeof v === 'number' && Number.isFinite(v)) rows.push({ label, value: `${v}${suffix}` })
     else if (typeof v === 'string' && v.trim()) rows.push({ label, value: `${v.trim()}${suffix}` })
   }
+  const record = jobRecord(run, primary)
+  if (record) {
+    const version = typeof record.workflow_version === 'number' ? ` (version ${record.workflow_version})` : ''
+    if (typeof record.workflow_title === 'string') add('Workflow', record.workflow_title, version)
+    for (const [key, v] of Object.entries(recordSettings(record))) add(humanize(key), v)
+    const loras = (Array.isArray(record.loras) ? record.loras : []) as ({ name?: unknown; strength?: unknown } | null)[]
+    loras.forEach((lora, i) => {
+      // Numbered: the viewer needs every label to be different.
+      if (typeof lora?.name === 'string') add(`LoRA ${i + 1}`, lora.name, ` (${lora.strength})`)
+    })
+    return rows
+  }
+  const config = generationConfigs(run)[0]
+  const params = (config?.params ?? {}) as Record<string, unknown>
   add('Resolution', params.resolution)
   add('Aspect ratio', params.aspect_ratio)
   add('Duration', params.duration, ' s')

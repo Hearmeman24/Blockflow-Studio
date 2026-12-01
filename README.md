@@ -50,9 +50,12 @@ then Image Viewer, and press **Run Pipeline**. Requests go to
 own keys, so you pay the providers directly. Generated files are saved on your
 computer and listed on the **Artifacts** page.
 
-It is forked from [BlockFlow](https://github.com/Hearmeman24/BlockFlow) and has
-no RunPod or ComfyUI functionality. It is beta software: most provider paths
-have so far only been tested against mocks, so expect bugs.
+It can also run ComfyUI workflows on your own RunPod pod: see
+[Remote ComfyUI](#remote-comfyui).
+
+It is forked from [BlockFlow](https://github.com/Hearmeman24/BlockFlow). It is
+beta software: most provider paths have so far only been tested against mocks,
+so expect bugs.
 
 ## Core capabilities
 
@@ -60,12 +63,44 @@ have so far only been tested against mocks, so expect bugs.
   Image to Video, Omni Reference to Video and Character Swap (replace the
   person in a video with the person from an image). A block only offers what
   your keys can run.
-- **Cost before you run:** an estimate on each generation block, the
+- **Remote ComfyUI:** run labelled ComfyUI workflows on your own RunPod pod,
+  chained with the other blocks, with live progress.
+- **Cost before you run:** an estimate on each Kie or PiAPI generation block, the
   provider's actual charge afterwards, and your balance per provider.
 - **Characters:** saved faces, audio and reference files, reused across flows.
 - **MCP server:** an AI agent can generate through the same app, with a cost
   cap.
 - **Your own blocks:** a block is one folder, loaded automatically.
+
+## Remote ComfyUI
+
+The **Remote ComfyUI** block runs workflows that were labelled for BlockFlow on
+a ComfyUI pod you start on RunPod:
+
+1. Start the pod. In the block, paste its ComfyUI address:
+   `https://<pod id>-8188.proxy.runpod.net`. All Remote ComfyUI blocks share it.
+2. Choose a workflow. The block checks that the pod has its nodes and models,
+   and won't run while anything is missing. The workflow sets which inputs it
+   takes, how many of each, and which settings you can change and their limits. If it supports LoRAs, you can add and remove
+   them and change their strengths. **Refresh LoRAs** finds ones you've just
+   added to the pod.
+3. Connect the blocks it needs, such as Text to Image or Image Loader for the
+   first frame, Omni Reference Loader for a workflow that takes several
+   reference files, and Prompt Writer for the prompt, then press
+   **Run Pipeline**.
+   Before any block starts, BlockFlow checks the pod, the models, the LoRAs
+   and your settings.
+
+- **RunPod charges while the pod is on**, also between runs. BlockFlow can't
+  stop the pod, so stop it on RunPod when you're done. Storage can still cost
+  money after that. The block gives no cost estimate, and Remote ComfyUI isn't
+  available through the MCP server.
+- **RunPod's address has no sign-in:** anyone who has it can use your pod. Keep
+  it private. BlockFlow stores it on your computer, not in flows, and shows only
+  part of the pod's ID. Anyone who can open your BlockFlow can also use the pod
+  through it.
+- **Workflows run as they were labelled:** changes you make to a workflow in
+  ComfyUI don't carry over.
 
 ## Add your own blocks
 

@@ -37,7 +37,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Callable, Collection, Iterable, Iterator
 
 from backend import db
 from backend.statuses import ACTIVE_JOB_STATUSES, TERMINAL_JOB_STATUSES, ErrorKind, JobStatus, can_transition
@@ -651,8 +651,9 @@ class JobStore:
             [],
         )
 
-    def recover_after_restart(self) -> dict[str, list[str]]:
+    def recover_after_restart(self, *, skip_providers: Collection[str] = ()) -> dict[str, list[str]]:
         """Fail active jobs that have no provider task id; report the rest.
+        Jobs of `skip_providers` are left out: their own service settles them.
 
         A job whose provider request was already stored died while the submit
         was in flight: it fails with INTERRUPTED_DURING_SUBMIT_MESSAGE (the
@@ -668,6 +669,9 @@ class JobStore:
         )
         failed: list[str] = []
         for job in stranded:
+            if job["provider"] in skip_providers:
+                continue
+
             def change(j: dict[str, Any]) -> bool:
                 if not can_transition(j["status"], JobStatus.FAILED) or j.get("remote_job_id"):
                     return False
@@ -680,7 +684,8 @@ class JobStore:
 
             if self._mutate(job["job_id"], change)["status"] == JobStatus.FAILED:
                 failed.append(job["job_id"])
-        return {"failed": failed, "resumable": [j["job_id"] for j in self.list_resumable()]}
+        return {"failed": failed, "resumable": [j["job_id"] for j in self.list_resumable()
+                                                if j["provider"] not in skip_providers]}
 
     def _select(self, sql: str, params: Iterable[Any]) -> list[dict[str, Any]]:
         with self._lock:

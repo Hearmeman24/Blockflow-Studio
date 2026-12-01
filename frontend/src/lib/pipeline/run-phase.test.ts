@@ -75,6 +75,69 @@ describe('transitionRun', () => {
   })
 })
 
+describe('checking: preflights run before the run starts', () => {
+  const outcomes = [null, 'completed', 'failed', 'cancelled', 'resumed'] as const
+  const checking = (runId = 1, lastOutcome: (typeof outcomes)[number] = null): RunPhase => (
+    { kind: 'checking', runId, controller, lastOutcome }
+  )
+  const startChecking = (runId: number): RunEvent => ({ type: 'start', runId, controller, withPreflights: true })
+  const passed = (runId: number): RunEvent => ({ type: 'passed', runId })
+  const refused = (runId: number): RunEvent => ({ type: 'refused', runId })
+
+  test('a start with preflights checks first and keeps how the last run ended', () => {
+    for (const outcome of outcomes) expect(transitionRun(idle(outcome), startChecking(7))).toEqual(checking(7, outcome))
+    // The run still unwinding was cancelled, so that is how the last run ended.
+    expect(transitionRun(cancelling(1), startChecking(2))).toEqual(checking(2, 'cancelled'))
+  })
+
+  test('running and resuming refuse a start with preflights', () => {
+    for (const phase of [running(1, 'a'), resuming()]) expect(transitionRun(phase, startChecking(2))).toBe(phase)
+  })
+
+  test('passed starts the run it checked, with the same controller', () => {
+    expect(transitionRun(checking(3, 'failed'), passed(3))).toEqual(running(3, null))
+  })
+
+  test('refused and cancel go back to how the last run ended', () => {
+    for (const outcome of outcomes) {
+      expect(transitionRun(checking(3, outcome), refused(3))).toEqual(idle(outcome))
+      expect(transitionRun(checking(3, outcome), { type: 'cancel' })).toEqual(idle(outcome))
+    }
+  })
+
+  test('every other event leaves a check as it is', () => {
+    const c = checking(3, 'completed')
+    const events: RunEvent[] = [
+      start(3), start(4), startChecking(3), startChecking(4),
+      passed(2), refused(2),
+      { type: 'blockStarted', runId: 2, blockId: 'a' }, { type: 'blockStarted', runId: 3, blockId: 'a' },
+      { type: 'finished', runId: 2, outcome: 'completed' }, { type: 'finished', runId: 3, outcome: 'failed' },
+      { type: 'resumeSettled' },
+    ]
+    for (const event of events) expect(transitionRun(c, event)).toBe(c)
+  })
+
+  test('a late passed or refused changes no other phase, whatever run it names', () => {
+    for (const phase of [idle(), idle('completed'), running(3, 'a'), cancelling(3), resuming()]) {
+      for (const runId of [2, 3]) {
+        expect(transitionRun(phase, passed(runId))).toBe(phase)
+        expect(transitionRun(phase, refused(runId))).toBe(phase)
+      }
+    }
+  })
+
+  test('nothing else can start, and no run is current yet', () => {
+    expect(canStartRun(checking())).toBe(false)
+    expect(isCurrentRun(checking(2), 2)).toBe(false)
+  })
+
+  test('the tab bar shows it running and checking; the saved runtime never says a run started', () => {
+    expect(tabRunOf(checking(1, 'cancelled'))).toEqual({ state: 'running', outcome: null, checking: true })
+    expect(runtimeOf(checking(1, 'completed'))).toEqual({ isRunning: false, runningBlockId: null })
+    expect(initialRunPhase(runtimeOf(checking()), ['g1'])).toEqual(IDLE_PHASE)
+  })
+})
+
 describe('derived views', () => {
   test('canStartRun is true only when idle or a cancelled run is unwinding', () => {
     expect([idle(), running(), cancelling(), resuming()].map(canStartRun)).toEqual([true, false, true, false])

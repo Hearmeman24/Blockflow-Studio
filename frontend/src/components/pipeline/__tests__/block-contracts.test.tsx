@@ -104,10 +104,11 @@ describe('custom block contracts', () => {
     vi.restoreAllMocks()
   })
 
-  it('registers exactly the blocks the BYOK fork keeps, the five generation blocks, Character Swap, the Omni loader, Load Character and the Prompt Writer', () => {
+  it('registers exactly the blocks the BYOK fork keeps, the five generation blocks, Character Swap, the Omni loader, Load Character, the Prompt Writer and Remote ComfyUI', () => {
     expect(listBlockDefs().map((def) => def.type).sort()).toEqual([
       'audioViewer', 'characterSwap', 'hitl', 'imageInspector', 'imageToImage', 'imageToVideo', 'imageViewer', 'loadCharacter',
-      'omniReferenceLoader', 'omniReferenceToVideo', 'promptFromTxt', 'promptWriter', 'textToImage', 'textToVideo',
+      'omniReferenceLoader', 'omniReferenceToVideo', 'promptFromTxt', 'promptWriter', 'remoteComfyui',
+      'textToImage', 'textToVideo',
       'uploadImageToTmpfiles', 'videoFx', 'videoLoader', 'videoStitcher', 'videoViewer',
     ])
   })
