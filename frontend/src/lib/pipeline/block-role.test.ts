@@ -16,6 +16,7 @@ const EXPECTED: Record<string, string> = {
   imageToVideo: 'video',
   omniReferenceToVideo: 'video',
   characterSwap: 'video',
+  remoteComfyui: 'video',
   videoFx: 'video',
   videoStitcher: 'video',
   videoViewer: 'video',
