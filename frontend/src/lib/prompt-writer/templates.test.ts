@@ -97,6 +97,19 @@ describe('rules that keep a small model on track', () => {
     expect(text).toContain('Use audio reuse, fully_copy or partially_copy only if the user asks to keep the recording itself')
   })
 
+  it('Ref2VA: the description is full length and names the reference audio where it is heard', () => {
+    expect(content('MiniMax H3 Ref2VA')).toContain('Write at least 350 words')
+    expect(content('MiniMax H3 Ref2VA')).toContain('in the same sentence as the line it is used for')
+  })
+
+  it('GPT Image 2.6 names the item to change, not only the image', () => {
+    expect(content('GPT Image 2.6')).toContain('Start with "Change only", then the item, where it is and the name of its image')
+  })
+
+  it('Seedance puts each line of dialogue in its shot', () => {
+    expect(content('Seedance')).toContain('Put each line of dialogue in the shot where it is spoken')
+  })
+
   it('Krea 2 makes up no features for a trigger word', () => {
     expect(content('Krea 2')).toContain("don't add a face, hair, skin, build or marks")
   })

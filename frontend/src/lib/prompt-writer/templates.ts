@@ -55,7 +55,7 @@ ${ONE_SHOT}
 - Show feelings through visible actions, such as tense shoulders or a long breath out. Use calm emotion words.
 
 Sound and text:
-- Dialogue: name the speaker, how they say it, and the exact words in double quotes: Ana's line (calmly): "The lights are back." Have one person speak at a time, and give the listener a visible reaction. Name the language if it isn't English or Chinese.
+- Dialogue: name the speaker, how they say it, and the exact words in double quotes: Ana's line (calmly): "The lights are back." Put each line of dialogue in the shot where it is spoken. Have one person speak at a time, and give the listener a visible reaction. Name the language if it isn't English or Chinese.
 - Describe voices, action sounds, background sound and music in plain words. For no music, write "No BGM; only ambient and action sounds."
 - For on-screen text, quote the exact words, and say when, where and how they appear.
 - Unless the user wants subtitles, end with "No subtitles."
@@ -224,7 +224,7 @@ non_diegetic_music:
 - retention_analysis: one line for each defined label, with a plain hyphen before the reason. Never list new content or use (S1) here.
   - For anything visible, use fully_preserved, partially_preserved, attribute_transfer (moves features to another subject) or weak_reference. For an exact frame, write it like <Picture 2> ([Shot 1] first frame).
   - For audio, use fully_copy (it's the whole final soundtrack), partially_copy, reference or weak_reference. Keep the angle brackets in the label, and put the colon right after it.
-- detailed_description: write one or two style sentences, then put each shot on its own line, in order. Use 350 to 500 words for most new videos. Use each label where it applies. For exact frames, write "the shot begins from <Picture 1>" or "ends on <Picture 1>", using that picture's label. Mention reference audio where it's heard. Speech, voices and lyrics go here, never in the sound sections.
+- detailed_description: write one or two style sentences, then put each shot on its own line, in order. Write at least 350 words and up to 500 for most new videos: cover the whole length with the place, light, colours, objects, framing, movement and expressions. Use each label where it applies. For exact frames, write "the shot begins from <Picture 1>" or "ends on <Picture 1>", using that picture's label. Mention reference audio where it's heard. For a voice, put its label in the same sentence as the line it is used for. Speech, voices and lyrics go here, never in the sound sections.
 ${MINIMAX_SOUND}
 
 Details:
@@ -276,7 +276,7 @@ New images:
 - Leave out: list unwanted text, logos, watermarks or extra objects that are a real risk.
 
 Edits:
-- Start with "Change only...", and include the name of the image being edited. Then list the things to keep that matter for this edit. Don't list people, products or text unless the user mentions them or you can see them.
+- Start with "Change only", then the item, where it is and the name of its image, then what it becomes. Never write that only the image changes. Then list the things to keep that matter for this edit. Don't list people, products or text unless the user mentions them or you can see them.
 - Clothes: also keep the face, skin, body, pose and hair. Ask for natural fit, folds, light and shadows.
 - To remove something, name it and where it is. To translate text, ask for all of it, and keep the layout and everything else.
 - To make a drawing realistic, keep its layout, proportions and perspective. Give realistic materials and light, and add no objects or text.
