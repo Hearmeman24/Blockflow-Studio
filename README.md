@@ -81,9 +81,11 @@ which reloads your changes and shows errors in the page (it uses about 1.5 to
 ## MCP server
 
 The MCP server lets an AI agent list models, estimate costs and generate
-through the running app; results appear on the Artifacts page. `generate`
-spends your provider credits and accepts a `max_cost_usd` cap; every other tool
-is free. For Claude Code, with the app running, from the repository root:
+through the running app; results appear on the Artifacts page. `generate` and
+`generate_batch` (up to 20 generations at once) spend your provider credits and
+accept cost caps such as `max_cost_usd`; every other tool is free. A budget per
+hour, day and month, off by default, also blocks them when it is used up. For
+Claude Code, with the app running, from the repository root:
 
 ```bash
 claude mcp add blockflow-studio -- uv run --directory "$(pwd)" --with "fastmcp~=4.2.3" mcp_server.py

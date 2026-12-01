@@ -35,6 +35,10 @@ vi.mock('../output-folder-setting', () => ({
   OutputFolderSetting: () => <section aria-label="output folder setting" />,
 }))
 
+vi.mock('../mcp-budget-setting', () => ({
+  McpBudgetSetting: () => <section aria-label="mcp budget setting" />,
+}))
+
 import * as client from '@/lib/settings/client'
 import * as updateClient from '@/lib/app-update/client'
 import { AppTab } from '../app-tab'

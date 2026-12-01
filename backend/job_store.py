@@ -388,11 +388,54 @@ class JobStore:
     ) -> dict[str, Any]:
         """Persist a new job and publish it. Raises ValueError on bad input or
         a duplicate `job_id`."""
+        [job] = self.create_jobs([{
+            "source": source, "provider": provider, "model": model, "mode": mode, "request": request,
+            "job_id": job_id, "status": status, "remote_job_id": remote_job_id, "message": message,
+        }])
+        return job
+
+    def create_jobs(self, specs: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Persist several new jobs (each spec holds `create_job` arguments) in
+        one transaction, then publish them in order. All or nothing: when
+        anything fails, no row is saved and no event is published."""
+        now = time.time()
+        jobs = [self._new_job(now, **spec) for spec in specs]
+        with self._lock:
+            conn = self._connect()
+            try:
+                for job in jobs:
+                    try:
+                        self._write(conn, job, insert=True)
+                    except sqlite3.IntegrityError as exc:
+                        raise ValueError(f"job {job['job_id']!r} already exists") from exc
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+            for job in jobs:
+                self._publish(job)
+        return copy.deepcopy(jobs)
+
+    @staticmethod
+    def _new_job(
+        now: float,
+        *,
+        source: str,
+        provider: str,
+        model: str,
+        mode: str | None = None,
+        request: dict[str, Any] | None = None,
+        job_id: str | None = None,
+        status: str = JobStatus.QUEUED,
+        remote_job_id: str | None = None,
+        message: str | None = None,
+    ) -> dict[str, Any]:
         _check_source(source)
         if _check_status(status) not in ACTIVE_STATUSES:
             raise ValueError("a new job must start QUEUED or RUNNING")
-        now = time.time()
-        job: dict[str, Any] = {
+        return {
             "job_id": _check_text("job_id", job_id, required=True) if job_id is not None else uuid.uuid4().hex,
             "source": source,
             "provider": _VALIDATORS["provider"](provider),
@@ -413,17 +456,6 @@ class JobStore:
             "cost": None,
             "price_check": None,
         }
-        with self._lock:
-            conn = self._connect()
-            try:
-                self._write(conn, job, insert=True)
-                conn.commit()
-            except sqlite3.IntegrityError as exc:
-                raise ValueError(f"job {job['job_id']!r} already exists") from exc
-            finally:
-                conn.close()
-            self._publish(job)
-        return copy.deepcopy(job)
 
     def update_job(self, job_id: str, /, **fields: Any) -> dict[str, Any]:
         """Apply `fields` and return the new snapshot.
@@ -459,9 +491,11 @@ class JobStore:
         *,
         source: str | None = None,
         status: str | None = None,
+        batch_id: str | None = None,
         limit: int = DEFAULT_LIST_LIMIT,
     ) -> list[dict[str, Any]]:
-        """Jobs newest first (by created_at, then insertion order)."""
+        """Jobs newest first (by created_at, then insertion order). `batch_id`
+        (saved in the job's request) is looked for in every job."""
         clauses, params = [], []
         if source is not None:
             clauses.append("source = ?")
@@ -469,6 +503,9 @@ class JobStore:
         if status is not None:
             clauses.append("status = ?")
             params.append(_check_status(status))
+        if batch_id is not None:
+            clauses.append("json_extract(data, '$.request.batch_id') = ?")
+            params.append(_check_text("batch_id", batch_id, required=True))
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise ValueError("limit must be a positive integer")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
@@ -543,12 +580,14 @@ class JobStore:
         *,
         source: str | None = None,
         statuses: Iterable[str] | None = None,
+        created_from: float | None = None,
         page_size: int = MAX_LIST_LIMIT,
     ) -> Iterator[dict[str, Any]]:
-        """Every matching job, newest first (the `list_jobs` order), read
-        `page_size` rows at a time; no overall limit. Keyset paging on
-        (created_at, rowid), so jobs created meanwhile are not returned twice
-        and older ones are not skipped."""
+        """Every matching job (with `created_from`, those created then or
+        later), newest first (the `list_jobs` order), read `page_size` rows
+        at a time; no overall limit. Keyset paging on (created_at, rowid), so
+        jobs created meanwhile are not returned twice and older ones are not
+        skipped."""
         clauses, params = [], []
         if source is not None:
             clauses.append("source = ?")
@@ -559,6 +598,9 @@ class JobStore:
                 return
             clauses.append(f"status IN ({', '.join('?' for _ in wanted)})")
             params.extend(wanted)
+        if created_from is not None:
+            clauses.append("created_at >= ?")
+            params.append(float(created_from))
         if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size < 1:
             raise ValueError("page_size must be a positive integer")
         after: tuple[float, int] | None = None

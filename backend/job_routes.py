@@ -1,6 +1,7 @@
 """HTTP routes for the provider-neutral job store, mounted at /api/jobs.
 
-  GET  /api/jobs?source=&status=&limit=   -> {"ok": true, "jobs": [snapshot, ...]} newest first
+  GET  /api/jobs?source=&status=&batch_id=&limit=
+                                          -> {"ok": true, "jobs": [snapshot, ...]} newest first
   GET  /api/jobs/events                   -> SSE stream of {"type": "job", "job": snapshot}
   GET  /api/jobs/{job_id}                 -> {"ok": true, "job": snapshot} | 404
   POST /api/jobs/{job_id}/cancel          -> {"ok": true, "job": snapshot} | 404
@@ -49,11 +50,13 @@ def _filter(value: str, allowed: tuple[str, ...], name: str, *, upper: bool) -> 
 def list_jobs(
     source: str = "",
     status: str = "",
+    batch_id: str = "",
     limit: int = Query(job_store.DEFAULT_LIST_LIMIT, ge=1, le=job_store.MAX_LIST_LIMIT),
 ) -> JSONResponse:
     jobs = job_store.get_store().list_jobs(
         source=_filter(source, job_store.JOB_SOURCES, "source", upper=False),
         status=_filter(status, job_store.JOB_STATUSES, "status", upper=True),
+        batch_id=batch_id.strip() or None,
         limit=limit,
     )
     return JSONResponse({"ok": True, "jobs": [with_phase(job) for job in jobs]})

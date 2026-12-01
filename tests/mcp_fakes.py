@@ -11,12 +11,19 @@ from urllib.parse import parse_qs, urlsplit
 from blockflow_mcp.client import BackendClient
 
 BASE = "http://blockflow.test:47301"
+BUDGET_PATH = "/api/mcp/budget"
 
 
 class FakeBackend:
     def __init__(self) -> None:
         self.routes: dict[tuple[str, str], Any] = {}
         self.calls: list[dict[str, Any]] = []
+        # Every result reads the MCP budget after its tool has run. Those reads
+        # (and only those: a PUT is a call) are kept apart, so ``calls`` stays
+        # exactly what the tool itself did.
+        self.budget_reads: list[dict[str, Any]] = []
+        self.on("GET", BUDGET_PATH, {"ok": True, "limits": {"hour": None, "day": None, "month": None},
+                                     "mcp_budget": "not_set"})
 
     def on(self, method: str, path: str, reply: Any, status: int = 200) -> None:
         """reply: a body, a list of bodies (served in order, last repeats), or a
@@ -36,7 +43,7 @@ class FakeBackend:
             call["json"] = json.loads(body) if body else None
         except (ValueError, UnicodeDecodeError):
             call["json"] = None
-        self.calls.append(call)
+        (self.budget_reads if (method, parts.path) == ("GET", BUDGET_PATH) else self.calls).append(call)
         if (method, parts.path) not in self.routes:
             return 404, json.dumps({"ok": False, "error": "Not Found"}).encode()
         status, reply = self.routes[(method, parts.path)]

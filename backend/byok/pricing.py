@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from backend.byok import ledger, price_ledger
@@ -40,6 +40,9 @@ from backend.byok.spec import PROVIDER_NAMES, ModeSpec, Reference
 
 _KIE_UPSCALE_TIERS = (("2k", 2 ** 22), ("4k", 2 ** 24), ("8k", 2 ** 26))
 _LESS = "-less-restriction"
+
+# ``unavailable.code`` when ``video_lengths`` was given and the price needs a length it does not have.
+INPUT_VIDEO_LENGTH_UNKNOWN = "input_video_length_unknown"
 
 PriceKey = tuple[str, str, str, str | None, str | None]  # provider, model, unit, resolution, variant
 
@@ -108,6 +111,8 @@ class _Ctx:
     record_only: bool = False  # price_components: any key "exists" with rate 1
     used: list[tuple[Rate, float]] = field(default_factory=list)
     partial: bool = False
+    video_lengths: Sequence[float | None] | None = None  # see estimate_response
+    input_length_unknown: bool = False  # the price bills input-video seconds, and they are not known
     _ledger: tuple[price_ledger.Ledger, str] | None = None
 
     def ledger(self) -> tuple[price_ledger.Ledger, str]:
@@ -239,7 +244,7 @@ def _video(ctx: _Ctx, provider: str, model: str, req: _Request, rule: str, label
     inp = req.input_video_s()
     known = inp is not None
     inp_v = inp if known else 0.0
-    ctx.partial = not known
+    ctx.partial = ctx.input_length_unknown = not known
     if rule == "half":
         rate = ctx.get((provider, model, unit, res, None))
         ctx.use(rate, out + inp_v / 2)
@@ -397,6 +402,9 @@ def _run(ctx: _Ctx, provider: str, model_id: str, mode: str, params: Mapping[str
         spec = ledger.get_mode_spec(provider, model_id, mode, settings if isinstance(settings, Mapping) else {})
         if spec is None or not spec.supported or spec.ids is None or provider not in ("kie", "piapi"):
             raise _Unpriceable()
+        if ctx.video_lengths is not None:  # after validation: for the price only
+            refs = [replace(r, duration_s=s) if r.kind == "video" else r
+                    for r, s in zip(refs, ctx.video_lengths, strict=True)]
         req = _Request(spec, ledger.effective_params(spec, params), refs)
         return _kie(ctx, req) if provider == "kie" else _piapi(ctx, req)
     except (TypeError, ValueError, KeyError, AttributeError):
@@ -423,18 +431,25 @@ def _unavailable(ctx: _Ctx, provider: str, exc: _Unpriceable) -> dict[str, str]:
 def explain_cost(provider: str, model_id: str, mode: str, params: Mapping[str, Any] | None,
                  references: Sequence[Reference | Mapping[str, Any]] | None, *,
                  use_observed: bool = True, price_list: price_ledger.Ledger | None = None,
+                 video_lengths: Sequence[float | None] | None = None,
                  ) -> tuple[dict[str, Any] | None, dict[str, str] | None]:
     """``(estimate, None)`` or ``(None, {code, message})`` saying why there is
     no estimate. Codes: priced_per_token, input_video_billing_unknown,
     conflicting_sources, no_published_price (from the ledger's not-priceable
     notes or a missing row); auto_duration and not_priceable_request (from the
     request). The message ends with ``AFTER_RUN``. ``price_list`` prices
-    against that ledger only (no learned prices), e.g. for the coverage docs."""
-    ctx = _Ctx(use_observed=use_observed and price_list is None)
+    against that ledger only (no learned prices), e.g. for the coverage docs.
+    ``video_lengths``: see ``estimate_response``."""
+    ctx = _Ctx(use_observed=use_observed and price_list is None, video_lengths=video_lengths)
     if price_list is not None:
         ctx._ledger = (price_list, "bundled")
     try:
-        return _run(ctx, provider, model_id, mode, params, references), None
+        estimate = _run(ctx, provider, model_id, mode, params, references)
+        if ctx.video_lengths is not None and ctx.input_length_unknown:
+            return None, {"code": INPUT_VIDEO_LENGTH_UNKNOWN,
+                          "message": "The cost depends on the length of a reference video, which could not be "
+                                     "measured (only local video files can be, and that needs ffprobe)."}
+        return estimate, None
     except _Unpriceable as exc:
         try:
             return None, _unavailable(ctx, provider, exc)
@@ -471,9 +486,14 @@ def price_components(provider: str, model_id: str, mode: str, params: Mapping[st
     return Components(tuple((rate.key, qty) for rate, qty in ctx.used), ctx.partial)
 
 
-def estimate_response(payload: Any) -> dict[str, Any]:
+def estimate_response(payload: Any, *, video_lengths: Sequence[float | None] | None = None) -> dict[str, Any]:
     """``POST /api/generation/estimate`` body (same shape as validate) ->
-    ``{"estimate": {...}}`` or ``{"estimate": None, "unavailable": {code, message}}``."""
+    ``{"estimate": {...}}`` or ``{"estimate": None, "unavailable": {code, message}}``.
+
+    ``video_lengths`` (MCP requests and the MCP budget only) has one entry
+    per reference: the seconds to bill a video for, whatever its ``duration_s``
+    says, or None when not known. A price that needs an unknown length is then
+    unavailable (``INPUT_VIDEO_LENGTH_UNKNOWN``), not a lower bound."""
     generic = {"estimate": None, "unavailable": {
         "code": "not_priceable_request", "message": f"{MESSAGES['not_priceable_request']} {AFTER_RUN}"}}
     if not isinstance(payload, Mapping):
@@ -487,7 +507,8 @@ def estimate_response(payload: Any) -> dict[str, Any]:
         refs = []
     # A local file (``local``) prices the same as its uploaded URL would.
     refs = [{**r, "url": r.get("url") or r.get("local")} if isinstance(r, Mapping) else r for r in refs]
-    estimate, unavailable = explain_cost(provider, model, mode, payload.get("params"), refs)
+    estimate, unavailable = explain_cost(provider, model, mode, payload.get("params"), refs,
+                                         video_lengths=video_lengths)
     return {"estimate": estimate} if estimate is not None else {"estimate": None, "unavailable": unavailable}
 
 

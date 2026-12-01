@@ -10,6 +10,7 @@ import { useMutation } from '@/lib/mutation'
 import { fromSWR, useResource } from '@/lib/resource'
 import { getAppPref, setAppPref } from '@/lib/settings/client'
 
+import { McpBudgetSetting } from './mcp-budget-setting'
 import { OutputFolderSetting } from './output-folder-setting'
 import { PriceUpdatesSetting } from './price-updates-setting'
 import { UpdatesSetting } from './updates-setting'
@@ -127,6 +128,8 @@ export function AppTab() {
       </section>
 
       <PriceUpdatesSetting />
+
+      <McpBudgetSetting />
 
       <section className="space-y-2">
         <h2 className="text-base font-semibold">Links</h2>

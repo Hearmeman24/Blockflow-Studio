@@ -81,6 +81,8 @@ def summarize(job: dict[str, Any], *, roots: list[Path] | None = None) -> dict[s
     }
     if request.get("label"):
         summary["label"] = request["label"]
+    if request.get("batch_id"):
+        summary["batch_id"] = request["batch_id"]
     if isinstance(request.get("params"), dict) and isinstance(request["params"].get("prompt"), str):
         summary["prompt"] = request["params"]["prompt"]
     if job.get("source") == "mcp" and job.get("status") in RUN_RECORDED:
@@ -170,10 +172,15 @@ def cancel_job(job_id: str) -> dict[str, Any]:
 
 
 @tool(read_only=True)
-def list_jobs(status: str = "", source: str = "", limit: int = 20) -> dict[str, Any]:
+def list_jobs(status: str = "", source: str = "", limit: int = 20, batch_id: str = "") -> dict[str, Any]:
     """Recent generation jobs, newest first. Filter by `status` (QUEUED,
     RUNNING, COMPLETED, FAILED, CANCELLED, TIMED_OUT) and `source` (`mcp` for
-    jobs started through this server, `pipeline` for the app). `limit` 1-500."""
+    jobs started through this server, `pipeline` for the app), and `batch_id`
+    (the jobs of one `generate_batch` call, looked for in every job, not only
+    recent ones). `limit` 1-500."""
+    if batch_id is not None and not isinstance(batch_id, str):
+        raise ToolFailure("invalid_batch_id", "'batch_id' must be text.")
+    batch_id = (batch_id or "").strip()
     status = (status or "").strip().upper()
     source = (source or "").strip().lower()
     if status and status not in STATUSES:
@@ -181,7 +188,8 @@ def list_jobs(status: str = "", source: str = "", limit: int = 20) -> dict[str, 
     if source and source not in SOURCES:
         raise ToolFailure("invalid_source", f"'source' must be one of {', '.join(SOURCES)}.")
     limit = max(1, min(int(limit), 500))
-    code, body = get_client().get("/api/jobs", params={"status": status, "source": source, "limit": limit})
+    code, body = get_client().get("/api/jobs", params={"status": status, "source": source, "batch_id": batch_id,
+                                                         "limit": limit})
     jobs = checked(code, body, "Listing jobs").get("jobs") or []
     return {"ok": True, "jobs": [summarize(j) for j in jobs], "count": len(jobs)}
 

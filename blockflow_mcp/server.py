@@ -42,6 +42,20 @@ carries a job_id, even an error: the job exists, so follow it with
 job_status or wait_for_jobs. After a submit error that says the job may have
 been created, check list_jobs (source "mcp") before trying again.
 
+generate_batch runs 1 to 20 generations with one model and settings, and a
+prompt, references, character and label per item. It SPENDS THE USER'S
+PROVIDER CREDITS for every item: max_cost_usd caps each item and
+max_total_cost_usd the whole batch. Either every job is created or none. Never
+call it again after a result that carries a batch_id: check
+list_jobs(batch_id=...) first.
+
+Every result has mcp_budget: "not_set" (the user set no limits), the user's
+hour, day and month limits in US dollars (limit_usd, spent_usd, remaining_usd,
+resets_at; spent_usd includes jobs still running), or "unavailable" (it could
+not be read). The app refuses a generation that does not fit every limit, or
+that has no cost estimate while a limit is set, before anything is sent. Only
+the user can change the limits, in the app's Settings.
+
 Only these modes exist: text_to_image, image_to_image, text_to_video,
 image_to_video, omni_reference_to_video. References are image, video or audio
 files given as an absolute path, an /outputs/... app path, a public http(s)
