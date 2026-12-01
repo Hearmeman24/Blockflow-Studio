@@ -100,28 +100,36 @@ def _safe_name(name: str) -> str:
     return stem[-120:]
 
 
-def _import_file(client: BackendClient, index: int, kind: str, raw: str, roots: list[Path]) -> str:
+def check_file(kind: str, raw: str, fail: Callable[[str, str], ToolFailure]) -> Path:
+    """The resolved path of a usable ``kind`` file on this computer; otherwise
+    raises ``fail(error kind, message)``."""
     path = Path(os.path.expanduser(raw))
     if "\x00" in raw:
-        raise _fail(index, "unsafe_path", "the path contains an invalid character.")
+        raise fail("unsafe_path", "the path contains an invalid character.")
     if not path.is_absolute():
-        raise _fail(index, "invalid_path", f"{raw!r} must be an absolute path (or an /outputs/... app path).")
+        raise fail("invalid_path", f"{raw!r} must be an absolute path (or an /outputs/... app path).")
     try:
         resolved = path.resolve(strict=True)
     except (OSError, RuntimeError):
-        raise _fail(index, "missing_file", f"{raw} does not exist.") from None
+        raise fail("missing_file", f"{raw} does not exist.") from None
     if not resolved.is_file():
-        raise _fail(index, "missing_file", f"{raw} is not a regular file.")
+        raise fail("missing_file", f"{raw} is not a regular file.")
     ext = resolved.suffix.lower().lstrip(".")
     if ext not in EXTENSIONS[kind]:
         allowed = ", ".join(sorted(EXTENSIONS[kind]))
-        raise _fail(index, "wrong_type", f"{resolved.name} is not a {kind} file (allowed: {allowed}).")
+        raise fail("wrong_type", f"{resolved.name} is not a {kind} file (allowed: {allowed}).")
+    size = resolved.stat().st_size
+    if size == 0:
+        raise fail("empty_file", f"{resolved.name} is empty.")
+    if size > MAX_BYTES[kind]:
+        raise fail("too_large", f"{resolved.name} is {size} bytes; the limit for a {kind} "
+                                f"is {MAX_BYTES[kind]} bytes.")
+    return resolved
+
+
+def _import_file(client: BackendClient, index: int, kind: str, raw: str, roots: list[Path]) -> str:
+    resolved = check_file(kind, raw, lambda error, message: _fail(index, error, message))
     stat = resolved.stat()
-    if stat.st_size == 0:
-        raise _fail(index, "empty_file", f"{resolved.name} is empty.")
-    if stat.st_size > MAX_BYTES[kind]:
-        raise _fail(index, "too_large", f"{resolved.name} is {stat.st_size} bytes; the limit for a {kind} "
-                                        f"is {MAX_BYTES[kind]} bytes.")
     for root in roots:  # already in an output folder the backend serves: no copy
         if resolved != root and resolved.is_relative_to(root):
             return OUTPUTS_PREFIX + resolved.relative_to(root).as_posix()

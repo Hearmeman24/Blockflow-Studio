@@ -27,7 +27,7 @@ from blockflow_mcp import client as mcp_client  # noqa: E402
 from blockflow_mcp import references as mcp_refs  # noqa: E402
 from blockflow_mcp import tools_jobs  # noqa: E402
 from blockflow_mcp.client import BackendClient  # noqa: E402
-from blockflow_mcp.tools_characters import get_character, list_characters  # noqa: E402
+from blockflow_mcp.tools_characters import create_character, get_character, list_characters  # noqa: E402
 from blockflow_mcp.tools_generation import estimate_cost, generate, validate_generation  # noqa: E402
 from tests.mcp_fakes import BASE, FakeBackend, job  # noqa: E402
 
@@ -593,6 +593,166 @@ def test_a_failing_character_reference_submits_nothing(backend):
     assert result["error"]["kind"] == "no_default_face"
     assert result["error"]["field"] == "references[0]"
     assert backend.bodies("/api/generation/validate") == [] and submits(backend) == []
+
+
+# ------------------------------------------------------------------ generate linked to a character
+
+
+T2I = {"provider": "kie", "model": "seedream-5-pro", "mode": "text_to_image", "prompt": "a lighthouse"}
+
+
+@pytest.mark.parametrize("value", [MIA, " mia rose "])
+def test_generate_links_the_job_without_changing_the_request(backend, value):
+    result = generate(**T2I, character=value)
+    assert result["ok"] is True and result["character_id"] == MIA
+    body = submits(backend)[0]
+    assert body["character_id"] == MIA and body["references"] == []
+    assert body["params"] == {"settings": {}, "prompt": "a lighthouse"}
+    assert "character_id" not in backend.bodies("/api/generation/estimate")[0]
+
+
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_generate_without_a_character_is_unchanged(backend, value):
+    result = generate(**T2I, character=value)
+    assert result["ok"] is True and "character_id" not in result
+    assert "character_id" not in submits(backend)[0] and character_reads(backend) == []
+
+
+def test_generate_refuses_an_unknown_or_ambiguous_character_before_anything_is_sent(backend):
+    assert generate(**T2I, character="Nobody")["error"]["kind"] == "unknown_character"
+    assert generate(**T2I, character=5)["error"]["kind"] == "invalid_character"
+    backend.on("GET", "/api/characters", {"ok": True, "characters": [character(MIA, "Mia"), character(ANA, "mia")]})
+    assert generate(**T2I, character="Mia")["error"]["kind"] == "ambiguous_character"
+    assert [p for p in backend.paths() if p.startswith("/api/generation")] == []
+
+
+# ------------------------------------------------------------------ create_character
+
+
+@pytest.fixture
+def face(tmp_path):
+    path = tmp_path / "José 100% face.png"
+    path.write_bytes(b"FACE")
+    return path
+
+
+@pytest.fixture
+def creating(backend):
+    made = character(ZOE, "Zoe", [media(FACE1, "image", "face.png", ZOE)], face=FACE1)
+    backend.on("POST", "/api/characters", {"ok": True, "character": made})
+    backend.on("PATCH", f"/api/characters/{ZOE}", {"ok": True, "character": {**made, "description": "Lead"}})
+    backend.on("POST", f"/api/characters/{ZOE}/media", {"ok": True, "character": made})
+    return backend
+
+
+def writes(fake):
+    return [c for c in fake.calls if c["method"] != "GET"]
+
+
+def test_create_sends_the_face_only_when_nothing_else_is_given(creating, face):
+    result = create_character("Zoe", str(face))
+    assert result["ok"] is True and result["complete"] is True and result["character_id"] == ZOE
+    assert result["failed"] == [] and result["character"]["default_face_id"] == FACE1
+    [call] = writes(creating)
+    assert call["query"] == {"name": "Zoe"} and call["body"] == b"FACE"
+    assert call["headers"]["X-Filename"] == quote(face.name, safe="")
+
+
+@pytest.mark.parametrize("name", ["Mia Rose", "  mia ROSE "])
+def test_create_refuses_a_name_already_used(creating, face, name):
+    result = create_character(name, str(face))
+    assert result["error"]["kind"] == "duplicate_name" and result["error"]["candidates"] == [MIA]
+    assert writes(creating) == []
+
+
+def test_create_checks_every_input_before_creating(creating, face, tmp_path):
+    empty = tmp_path / "empty.mp3"
+    empty.write_bytes(b"")
+    cases = [
+        (("", str(face)), {}, "invalid_name"),
+        ((5, str(face)), {}, "invalid_name"),
+        (("x" * 81, str(face)), {}, "invalid_name"),
+        (("Zoe", str(face)), {"description": "x" * 4001}, "invalid_description"),
+        (("Zoe", "face.png"), {}, "invalid_path"),
+        (("Zoe", str(tmp_path / "gone.png")), {}, "missing_file"),
+        (("Zoe", str(empty)), {}, "wrong_type"),
+        (("Zoe", str(face)), {"files": {"kind": "image"}}, "invalid_files"),
+        (("Zoe", str(face)), {"files": ["x"]}, "invalid_files"),
+        (("Zoe", str(face)), {"files": [{"kind": "text", "path": str(face)}]}, "invalid_files"),
+        (("Zoe", str(face)), {"files": [{"kind": "video", "path": str(face)}]}, "wrong_type"),
+        (("Zoe", str(face)), {"files": [{"kind": "audio", "path": str(empty)}]}, "empty_file"),
+        (("Zoe", "/outputs/../secret.png"), {}, "unsafe_path"),
+        (("Zoe", "/outputs/%2e%2e/secret.png"), {}, "unsafe_path"),
+    ]
+    for args, kwargs, kind in cases:
+        assert create_character(*args, **kwargs)["error"]["kind"] == kind, (args, kwargs)
+    assert writes(creating) == []
+
+
+def test_create_keeps_the_character_and_lists_what_failed(creating, face):
+    creating.on("PATCH", f"/api/characters/{ZOE}", {"ok": False, "error": "database is locked"}, status=500)
+    made = character(ZOE, "Zoe", [media(FACE1, "image", "face.png", ZOE)], face=FACE1)
+    creating.on("POST", f"/api/characters/{ZOE}/media",
+                [TimeoutError("slow"), {"ok": True, "character": made}])
+    extra = [{"kind": "image", "path": str(face)}, {"kind": "image", "path": str(face)}]
+    result = create_character("Zoe", str(face), description="Lead", files=extra)
+    assert result["ok"] is True and result["complete"] is False and result["character_id"] == ZOE
+    assert [f["item"] for f in result["failed"]] == ["description", "files[0]"]
+    assert "database is locked" in result["failed"][0]["message"]
+    assert "may have" in result["failed"][1]["message"]
+    assert "Do not call create_character again" in result["next"]
+    assert len(writes(creating)) == 4  # each step is sent once
+
+
+def test_create_timeout_says_to_check_before_trying_again(creating, face):
+    creating.on("POST", "/api/characters", TimeoutError("slow"))
+    result = create_character("Zoe", str(face), description="Lead")
+    assert result["ok"] is False and "list_characters" in result["error"]["message"]
+    assert len(writes(creating)) == 1
+
+
+def test_create_when_the_backend_is_down_is_a_plain_failure(creating, face):
+    creating.on("POST", "/api/characters", ConnectionRefusedError("refused"))
+    result = create_character("Zoe", str(face))
+    assert result["error"]["kind"] == "backend_unreachable" and "may have" not in result["error"]["message"]
+
+
+def test_create_character_works_with_the_real_routes(tmp_path, monkeypatch, face):
+    out = tmp_path / "outputs"
+    out.mkdir()
+    (out / "side view.png").write_bytes(b"SIDE")
+    (tmp_path / "walk.mp4").write_bytes(b"CLIP")
+    (tmp_path / "one.mp3").write_bytes(b"ONE")
+    (tmp_path / "two.wav").write_bytes(b"TWO")
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "create.db")
+    monkeypatch.setattr(output_folder, "_state", output_folder.pinned_state(out))
+    app = FastAPI()
+    app.include_router(character_routes.router)
+
+    @app.get("/api/settings/output-folder")
+    def folder():
+        return {"in_use": str(out), "previous": []}
+
+    mcp_client.set_client(BackendClient(BASE, transport=forwarding_transport(TestClient(app))))
+    try:
+        made = create_character("Zoë", str(face), description="Lead", files=[
+            {"kind": "image", "path": "/outputs/side%20view.png"},
+            {"kind": "video", "path": str(tmp_path / "walk.mp4")},
+            {"kind": "audio", "path": str(tmp_path / "one.mp3")},
+            {"kind": "voice", "path": str(tmp_path / "two.wav")},  # the old kind
+        ])
+        got = get_character("zoë")["character"]
+        again = create_character("ZOË", str(face))
+    finally:
+        mcp_client.set_client(None)
+    assert made["complete"] is True, made
+    assert made["character"] == got and got["description"] == "Lead"
+    files = got["references"]
+    assert [f["label"] for f in files["image"]] == [face.name, "side view.png"]
+    assert [f["label"] for f in files["video"]] == ["walk.mp4"]
+    assert [(f["label"], f["is_default"]) for f in files["audio"]] == [("one.mp3", True), ("two.wav", False)]
+    assert resolve_local(files["image"][1]["path"], out).read_bytes() == b"SIDE"
+    assert again["error"]["kind"] == "duplicate_name"
 
 
 # ------------------------------------------------------------------ contract: the real routes

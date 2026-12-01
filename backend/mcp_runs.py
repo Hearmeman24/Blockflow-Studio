@@ -314,6 +314,9 @@ def build_run(job: Any) -> dict[str, Any] | None:
     gen: dict[str, Any] = {"block_index": len(results), "block_type": gen_type, "block_label": gen_label,
                            "status": BlockResultStatus.COMPLETED if ok else BlockResultStatus.ERROR,
                            "outputs": {output_kind: {"kind": output_kind, "value": value}} if ok else {}}
+    character_id = (job.get("request") or {}).get("character_id")
+    if character_id:
+        gen["character_id"] = character_id  # read by db._run_character_ids
     if not ok:
         error = job.get("error") if isinstance(job.get("error"), Mapping) else {}
         if planned == RunStatus.COMPLETED:

@@ -399,6 +399,35 @@ def test_startup_installs_the_hook_and_sweeps_before_resuming_jobs():
     assert calls.index("_save_mcp_runs_on_startup") < calls.index("_resume_generation_jobs_on_startup")
 
 
+# ------------------------------------------------------------------ character link
+
+
+@pytest.mark.parametrize("mode", list(FIXTURE_JOBS))
+def test_a_linked_job_is_found_by_its_character_in_every_mode(temp_db, mode):
+    cid, other = "char_" + "a" * 32, "char_" + "b" * 32
+    linked = {**FIXTURE_JOBS[mode], "job_id": "linked"}
+    linked["request"] = {**linked["request"], "character_id": cid}
+    mcp_runs.save_run_for_job(linked)
+    mcp_runs.save_run_for_job({**FIXTURE_JOBS[mode], "job_id": "unlinked"})
+    assert [r["id"] for r in db.list_runs(character=cid)] == ["run-mcp-linked"]
+    assert db.list_runs(character=other) == []
+    unlinked = {**FIXTURE_JOBS[mode], "job_id": "linked"}
+    assert mcp_runs.build_flow_snapshot(linked) == mcp_runs.build_flow_snapshot(unlinked)
+
+
+def test_an_unlinked_run_has_no_character_key():
+    run = mcp_runs.build_run(_job())
+    assert all("character_id" not in br for br in run["block_results"])
+
+
+def test_a_linked_character_and_a_reference_character_both_count(temp_db):
+    cid, other = "char_" + "a" * 32, "char_" + "b" * 32
+    job = _job("image_to_image", refs=[{"kind": "image", "local": f"/outputs/characters/{other}/face.png"}])
+    job["request"]["character_id"] = cid
+    mcp_runs.save_run_for_job(job)
+    assert len(db.list_runs(character=cid)) == len(db.list_runs(character=other)) == 1
+
+
 if __name__ == "__main__":
     FIXTURE.write_text(render_fixture(), encoding="utf-8")
     print(f"wrote {FIXTURE}")

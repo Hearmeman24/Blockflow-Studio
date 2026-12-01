@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 import threading
 import time
 import traceback
@@ -59,6 +60,7 @@ DOWNLOAD_MAX_BYTES = 4 * 1024 ** 3
 DOWNLOAD_CHUNK = 1024 * 1024
 OUTPUT_SUBDIR = "byok"
 MAX_CLIENT_REQUEST_ID = 200
+_CHARACTER_ID_RE = re.compile(r"char_[0-9a-f]{32}")  # optional character the run is linked to (MCP jobs)
 MAX_LABEL = 200               # optional run name (MCP jobs; backend/mcp_runs.py)
 # Settings → Storage: the pref and its reader live in backend/asset_uploads.py.
 STORAGE_MODE_PREF = asset_uploads.ASSET_STORAGE_MODE_PREF
@@ -221,17 +223,20 @@ class _Plan:
 
     def __init__(self, provider: str, model: str, mode: str, params: dict[str, Any], refs: list[Reference],
                  raw_refs: list[dict[str, Any]], source: str, client_request_id: str | None,
-                 warnings: list[dict[str, Any]], label: str | None = None) -> None:
+                 warnings: list[dict[str, Any]], label: str | None = None,
+                 character_id: str | None = None) -> None:
         self.provider, self.model, self.mode = provider, model, mode
         self.params, self.refs, self.raw_refs = params, refs, raw_refs
         self.source, self.client_request_id, self.warnings = source, client_request_id, warnings
-        self.label = label
+        self.label, self.character_id = label, character_id
 
     def request_record(self) -> dict[str, Any]:
         record = {"params": self.params, "references": self.raw_refs, "client_request_id": self.client_request_id,
                   "warnings": self.warnings}
         if self.label:
             record["label"] = self.label
+        if self.character_id:
+            record["character_id"] = self.character_id
         return record
 
 
@@ -313,6 +318,10 @@ def _parse(payload: Any) -> tuple[_Plan | None, list[dict[str, Any]]]:
     if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL):
         issues.append(_issue("invalid_label", "label",
                              f"'label' must be a non-empty string of at most {MAX_LABEL} characters."))
+    character_id = payload.get("character_id")
+    if character_id is not None and not (isinstance(character_id, str) and _CHARACTER_ID_RE.fullmatch(character_id)):
+        issues.append(_issue("invalid_character_id", "character_id",
+                             "'character_id' must be a character id (char_...)."))
     if job_store.strip_secrets(dict(params)) != dict(params) and not any(
             i["code"] == "key_in_request" for i in issues):
         issues.append(_issue("key_in_request", "params", "API keys are never accepted in a request. "
@@ -332,7 +341,7 @@ def _parse(payload: Any) -> tuple[_Plan | None, list[dict[str, Any]]]:
     plan = _Plan(fields["provider"], fields["model"], fields["mode"], dict(params), refs, kept, source,
                  cid.strip() if isinstance(cid, str) else None,
                  [i for i in issues if i["severity"] == "warning"],
-                 label.strip() if isinstance(label, str) else None)
+                 label.strip() if isinstance(label, str) else None, character_id)
     return plan, issues
 
 

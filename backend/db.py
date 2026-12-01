@@ -205,11 +205,12 @@ def _run_matches_prompt(block_results: list[dict[str, Any]], needle: str, flow_s
 
 
 _CHARACTER_FILE_RE = re.compile(r"^/outputs/characters/(char_[0-9a-f]{32})/[^/]+$")
-_CHARACTER_ID_RE = re.compile(r"^char_[0-9a-f]{32}$")
+_CHARACTER_ID_RE = re.compile(r"char_[0-9a-f]{32}")
 
 
 def _run_character_ids(run: dict[str, Any]) -> set[str]:
-    """Ids of the characters a run was made with: the characters whose folder
+    """Ids of the characters a run belongs to: a block result's `character_id`
+    (an MCP job linked to a character), and the characters whose folder
     (`/outputs/characters/<id>/<file>`) holds a reference in the outputs of a
     block result. Pipeline runs emit them from the Load Character block, MCP
     runs from their loader block. The saved config in `flow_snapshot` is not
@@ -219,6 +220,9 @@ def _run_character_ids(run: dict[str, Any]) -> set[str]:
     if not isinstance(results, list):
         return found
     for br in results:
+        linked = br.get("character_id") if isinstance(br, dict) else None
+        if isinstance(linked, str) and _CHARACTER_ID_RE.fullmatch(linked):
+            found.add(linked)
         outputs = br.get("outputs") if isinstance(br, dict) else None
         if not isinstance(outputs, dict):
             continue
@@ -247,7 +251,7 @@ def _filter_set(value: RunFilter) -> frozenset[str] | None:
 
 def _character_filter(value: RunFilter) -> frozenset[str] | None:
     """Character ids to filter by; malformed ids are ignored."""
-    valid = frozenset(v for v in _filter_set(value) or () if _CHARACTER_ID_RE.match(v))
+    valid = frozenset(v for v in _filter_set(value) or () if _CHARACTER_ID_RE.fullmatch(v))
     return valid or None
 
 

@@ -1034,6 +1034,28 @@ def test_invalid_label_is_a_validation_issue(env, label):
     assert [i["code"] for i in issues if i["severity"] == "error"] == ["invalid_label"]
 
 
+# ================================================================== character link
+
+
+def test_character_id_is_stored_on_the_request_record(env):
+    cid = "char_" + "a" * 32
+    job = service.submit_generation(image_payload(source="mcp", character_id=cid))
+    assert job["request"]["character_id"] == cid
+    finish(job)
+
+
+def test_no_character_id_leaves_request_record_unchanged(env):
+    job = service.submit_generation(image_payload())
+    assert "character_id" not in job["request"]
+    finish(job)
+
+
+@pytest.mark.parametrize("value", ["", "Mia", "char_123", "char_" + "A" * 32, "char_" + "a" * 32 + "\n", 5, ["a"]])
+def test_invalid_character_id_is_a_validation_issue(env, value):
+    issues = service.validate_generation(image_payload(character_id=value))
+    assert [i["code"] for i in issues if i["severity"] == "error"] == ["invalid_character_id"]
+
+
 # ================================================================== job phase (in memory only)
 
 
