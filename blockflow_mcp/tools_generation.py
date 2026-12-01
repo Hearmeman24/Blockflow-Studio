@@ -14,6 +14,7 @@ import uuid
 from enum import StrEnum
 from typing import Any
 
+from blockflow_mcp import character_lookup as lookup
 from blockflow_mcp import references as reference_input
 from blockflow_mcp import tools_jobs
 from blockflow_mcp.client import BackendError, ToolFailure, _is_secret_name, checked, failure_result, get_client, tool
@@ -144,7 +145,7 @@ def generate(provider: str, model: str, mode: str, prompt: str = "", duration: i
              resolution: str | None = None, aspect_ratio: str | None = None, settings: dict[str, Any] | None = None,
              references: list[dict[str, Any]] | None = None, wait: bool = False, timeout_s: float = 600,
              max_cost_usd: float | None = None, allow_unknown_cost: bool = False,
-             label: str | None = None) -> dict[str, Any]:
+             label: str | None = None, character: str | None = None) -> dict[str, Any]:
     """Run an image or video generation. THIS SPENDS THE USER'S PROVIDER
     CREDITS (Kie or PiAPI, billed by the provider). Check the cost with
     `estimate_cost` first and pass `max_cost_usd` to cap it.
@@ -175,6 +176,11 @@ def generate(provider: str, model: str, mode: str, prompt: str = "", duration: i
     - wait: true to wait (up to `timeout_s`, default 600) and return outputs,
       status, actual cost and error; false returns the job id at once (then use
       `job_status` / `wait_for_jobs`).
+    - character: a saved character's name or id. Links the run to them in any
+      mode, so the result shows with what was made with them. It only links: it
+      does not change the prompt, references or cost. To use their face, also
+      add {kind: "image", character: ...} to references. An unknown or
+      ambiguous name is refused before anything is submitted.
     - label: the run's name in the Artifacts page (default "MCP — <model> — <time>").
 
     Every result has `stage` (validate, estimate, submit or wait): how far it
@@ -194,6 +200,9 @@ def generate(provider: str, model: str, mode: str, prompt: str = "", duration: i
                                          or not isinstance(max_cost_usd, (int, float)) or max_cost_usd < 0):
             raise ToolFailure("invalid_max_cost", "'max_cost_usd' must be a number of US dollars, 0 or more.")
         timeout = tools_jobs._timeout(timeout_s)
+        character_id = None
+        if character is not None and str(character).strip():
+            character_id = lookup.find_character(get_client(), character)["id"]
         request = build_request(provider, model, mode, prompt, duration, resolution, aspect_ratio, settings,
                                 references)
         validation = _validate(request)
@@ -216,6 +225,8 @@ def generate(provider: str, model: str, mode: str, prompt: str = "", duration: i
         body: dict[str, Any] = {**request, "source": SOURCE, "client_request_id": f"mcp-{uuid.uuid4()}"}
         if label is not None and str(label).strip():
             body["label"] = str(label).strip()
+        if character_id:
+            body["character_id"] = character_id
         # Sent once and never retried: a second submit could be a second paid job.
         status, reply = get_client().post("/api/generation/submit", json_body=body)
         job = checked(status, reply, "Submitting the generation")["job"]
@@ -224,6 +235,8 @@ def generate(provider: str, model: str, mode: str, prompt: str = "", duration: i
             raise ValueError("the backend's reply names no job id")
         result: dict[str, Any] = {"ok": True, "job_id": job_id, "stage": stage, "estimate": cost["estimate"],
                                   "estimate_usd": usd, "warnings": validation["warnings"]}
+        if character_id:
+            result["character_id"] = character_id
         if not wait:
             return {**result, "status": job.get("status"), "job": tools_jobs.summarize(job),
                     "next": "Use job_status or wait_for_jobs with this job_id."}

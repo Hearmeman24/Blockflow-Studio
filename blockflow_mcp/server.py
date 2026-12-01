@@ -50,8 +50,11 @@ audio clip): it is sent to the model as audio and the prompt says what to do
 with it.
 
 Characters are named people or subjects kept on the app's Characters page, each
-with image, video and audio files. list_characters and get_character read them
-(read-only; they cannot create or edit characters). In generate references use
+with image, video and audio files. list_characters and get_character read them;
+create_character makes a new one (a name and a face image, plus an optional
+description and more files). Only create one the user asked for; characters
+cannot be edited or deleted here. Pass generate's `character` to link the
+result to a character in any mode; it only links. In generate references use
 {kind: "image", character: "<name or id>"} for the default face,
 {kind: "audio", character: ...} for the default audio, and
 {kind: "video" | "audio" | "image", character: ..., media:

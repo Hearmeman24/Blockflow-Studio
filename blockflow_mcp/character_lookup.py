@@ -44,10 +44,16 @@ def _norm(text: str) -> str:
 
 def _available(characters: list[dict[str, Any]]) -> str:
     if not characters:
-        return "There are no characters yet; create one on the app's Characters page."
+        return "There are no characters yet; create one with create_character or on the app's Characters page."
     names = [str(c.get("name")) for c in characters[:MAX_LISTED]]
     more = len(characters) - len(names)
     return "Available: " + ", ".join(names) + (f" (and {more} more; list_characters shows all)." if more > 0 else ".")
+
+
+def named(characters: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
+    """The characters with this name (case-insensitive, surrounding space ignored)."""
+    wanted = _norm(name)
+    return [c for c in characters if isinstance(c.get("name"), str) and _norm(c["name"]) == wanted]
 
 
 def find_character(client: BackendClient, value: Any, cache: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -62,8 +68,7 @@ def find_character(client: BackendClient, value: Any, cache: dict[str, Any] | No
         for c in characters:
             if c.get("id") == text:
                 return c
-    wanted = _norm(text)
-    matches = [c for c in characters if isinstance(c.get("name"), str) and _norm(c["name"]) == wanted]
+    matches = named(characters, text)
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:

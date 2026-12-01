@@ -21,6 +21,7 @@ EXPECTED = {
     "list_models", "get_model", "estimate_cost", "validate_generation", "generate",
     "job_status", "wait_for_jobs", "cancel_job", "list_jobs", "get_balances",
     "list_runs", "get_run", "search_prompts", "list_characters", "get_character",
+    "create_character",
 }
 REMOVED = {"create_set", "list_sets", "add_to_set", "submit_jobs", "submit_batch", "cancel_jobs",
            "inspect_workflow", "list_loras", "submit_seedream"}
@@ -43,6 +44,7 @@ def test_server_name_does_not_collide_with_the_original_blockflow():
 def test_instructions_and_generate_describe_character_references():
     from blockflow_mcp.tools_generation import estimate_cost, generate, validate_generation
 
+    assert "create_character" in server.INSTRUCTIONS
     assert "list_characters" in server.INSTRUCTIONS and "get_character" in server.INSTRUCTIONS
     assert "character" in server.INSTRUCTIONS
     for fn in (generate, estimate_cost, validate_generation):
@@ -66,7 +68,7 @@ def test_reference_kinds_are_image_video_audio():
 def test_only_generate_spends_and_read_only_flags():
     by_name = {fn.__name__: fn.mcp_annotations for fn in server.tool_functions()}
     assert [n for n, a in by_name.items() if a["openWorldHint"]] == ["generate"]
-    assert {n for n, a in by_name.items() if not a["readOnlyHint"]} == {"generate", "cancel_job"}
+    assert {n for n, a in by_name.items() if not a["readOnlyHint"]} == {"generate", "cancel_job", "create_character"}
     assert by_name["list_characters"]["readOnlyHint"] and by_name["get_character"]["readOnlyHint"]
 
 
@@ -88,6 +90,6 @@ def test_fastmcp_registers_exactly_the_expected_tools():
     assert "SPENDS THE USER'S PROVIDER" in (generate.description or "")
     props = generate.parameters["properties"]
     assert {"provider", "model", "mode", "prompt", "references", "wait", "timeout_s", "max_cost_usd",
-            "allow_unknown_cost", "label"} <= set(props)
+            "allow_unknown_cost", "label", "character"} <= set(props)
     assert mcp.instructions == server.INSTRUCTIONS
     assert mcp.name == "blockflow-studio"

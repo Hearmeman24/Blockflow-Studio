@@ -199,6 +199,9 @@ def test_malformed_run_data_is_skipped(temp_db):
              {"outputs": {"text": {"kind": "text", "value": f"/outputs/characters/{ANA}/x.png in a prompt"}}}]
     assert db._run_character_ids({"block_results": weird, "flow_snapshot": 3}) == set()
     assert db._run_character_ids({}) == set()
+    for bad in (None, 5, [ANA], {}, "Ana", ANA + "\n"):
+        assert db._run_character_ids({"block_results": [{"character_id": bad}]}) == set()
+    assert db._run_character_ids({"block_results": [{"character_id": ANA}]}) == {ANA}
     assert db._run_character_ids({"block_results": "nope"}) == set()
 
 
