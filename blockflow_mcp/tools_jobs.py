@@ -95,7 +95,7 @@ def fetch_job(job_id: str) -> dict[str, Any]:
         raise ToolFailure("invalid_job_id", "'job_id' is required.")
     status, body = get_client().get(f"/api/jobs/{job_id.strip()}")
     if status == 404:
-        raise ToolFailure("not_found", f"No job with id {job_id!r}.")
+        raise ToolFailure("not_found", f"No job with id {job_id!r}. Use list_jobs to see the ids.")
     return checked(status, body, "Reading the job")["job"]
 
 
@@ -164,7 +164,7 @@ def cancel_job(job_id: str) -> dict[str, Any]:
         raise ToolFailure("invalid_job_id", "'job_id' is required.")
     status, body = get_client().post(f"/api/jobs/{job_id.strip()}/cancel")
     if status == 404:
-        raise ToolFailure("not_found", f"No job with id {job_id!r}.")
+        raise ToolFailure("not_found", f"No job with id {job_id!r}. Use list_jobs to see the ids.")
     job = checked(status, body, "Cancelling the job")["job"]
     note = ("The provider may still finish and bill this task; BlockFlow will not download it."
             if job.get("remote_job_id") else "The request had not reached the provider, so nothing was billed.")

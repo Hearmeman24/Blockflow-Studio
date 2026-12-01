@@ -110,6 +110,9 @@ def _source(field: str, kind: str, raw: Any, roots: list[Path]) -> Path:
     if not isinstance(raw, str) or not raw.strip():
         raise fail("invalid_path", "a file path is required.")
     raw = raw.strip()
+    if raw.lower().startswith(("http://", "https://")):
+        raise fail("invalid_path", "web URLs are not accepted here; use an absolute file path or an /outputs/... "
+                                   "app path.")
     if not raw.startswith(lookup.OUTPUTS_PREFIX):
         return reference_input.check_file(kind, raw, fail)
     rel = unquote(raw[len(lookup.OUTPUTS_PREFIX):])

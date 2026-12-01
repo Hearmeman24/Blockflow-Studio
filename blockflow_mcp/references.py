@@ -39,6 +39,9 @@ from blockflow_mcp.client import BackendClient, ToolFailure, checked
 KINDS = ("image", "video", "audio")
 KIND_ALIASES = {"voice": "audio"}  # the old voice kind is audio
 ROLES = ("reference", "first_frame", "last_frame")
+FRAME_HELP = ('In image_to_video, give the starting image "role": "first_frame" (for example {"kind": "image", "path": '
+              '"/outputs/start.png", "role": "first_frame"}) and, if the model allows one, the ending image '
+              '"role": "last_frame". It takes no other references: for those, use mode omni_reference_to_video.')
 # Same extensions as the loader blocks (frontend/src/lib/byok/loader-items.ts).
 EXTENSIONS: dict[str, frozenset[str]] = {
     "image": frozenset({"jpg", "jpeg", "png", "webp", "bmp", "tiff", "tif", "gif", "heic", "heif"}),
@@ -111,13 +114,14 @@ def check_file(kind: str, raw: str, fail: Callable[[str, str], ToolFailure]) -> 
     try:
         resolved = path.resolve(strict=True)
     except (OSError, RuntimeError):
-        raise fail("missing_file", f"{raw} does not exist.") from None
+        raise fail("missing_file", f"{raw} does not exist on the computer running BlockFlow Studio.") from None
     if not resolved.is_file():
         raise fail("missing_file", f"{raw} is not a regular file.")
     ext = resolved.suffix.lower().lstrip(".")
     if ext not in EXTENSIONS[kind]:
         allowed = ", ".join(sorted(EXTENSIONS[kind]))
-        raise fail("wrong_type", f"{resolved.name} is not a {kind} file (allowed: {allowed}).")
+        raise fail("wrong_type", f"{resolved.name} is not {'a' if kind == 'video' else 'an'} {kind} file "
+                                 f"(allowed: {allowed}).")
     size = resolved.stat().st_size
     if size == 0:
         raise fail("empty_file", f"{resolved.name} is empty.")
@@ -239,7 +243,8 @@ def normalize_references(client: BackendClient, references: Any) -> list[dict[st
             raise _fail(i, "invalid_reference", "give exactly one of 'path', 'url' or 'character'.")
         role = ref.get("role") or "reference"
         if role not in ROLES:
-            raise _fail(i, "invalid_reference", f"'role' must be one of {', '.join(ROLES)}.")
+            raise _fail(i, "invalid_reference", f"'role' must be one of {', '.join(ROLES)}. Use first_frame and "
+                                                  "last_frame only in image_to_video.")
         # A `name` (an old voice's speaker name) is ignored: nothing names a reference any more.
         item: dict[str, Any] = {"kind": kind, "role": role, **SOURCES[sources[0]](client, i, ref, root, cache)}
         out.append(item)

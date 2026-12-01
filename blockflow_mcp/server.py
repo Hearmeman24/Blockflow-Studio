@@ -7,6 +7,7 @@ module to ``TOOL_GROUPS``. Tools reach the backend through
 ``references.normalize_references``.
 """
 
+import asyncio
 import atexit
 import io
 import os
@@ -23,6 +24,8 @@ from blockflow_mcp import (
     tools_jobs,
     tools_runs,
 )
+from blockflow_mcp.argument_errors import argument_error
+from blockflow_mcp.client import add_mcp_budget
 
 SERVER_NAME = "blockflow-studio"
 
@@ -63,6 +66,13 @@ URL, or a saved character's file. Sound is one kind, audio (a voice is an
 audio clip): it is sent to the model as audio and the prompt says what to do
 with it.
 
+In image_to_video, give the starting image "role": "first_frame" and leave out
+all other references except an ending image ("role": "last_frame", if the
+model allows one). For other references use omni_reference_to_video.
+
+A refused call says what was wrong and how to fix it: fix that before calling
+again. Pass only the arguments a tool lists.
+
 Characters are named people or subjects kept on the app's Characters page, each
 with image, video and audio files. list_characters and get_character read them;
 create_character makes a new one (a name and a face image, plus an optional
@@ -84,8 +94,28 @@ def tool_functions() -> list[Any]:
 
 def build_server() -> Any:
     from fastmcp import FastMCP
+    from fastmcp.exceptions import ValidationError
+    from fastmcp.server.middleware import Middleware
+    from fastmcp.tools import ToolResult
 
-    mcp = FastMCP(SERVER_NAME, instructions=INSTRUCTIONS)
+    class ArgumentErrors(Middleware):
+        """Answers a call FastMCP refused for its arguments like any other
+        refusal. The tool never ran: tools turn their own errors into results."""
+
+        async def on_call_tool(self, context: Any, call_next: Any) -> Any:
+            try:
+                return await call_next(context)
+            except ValidationError as exc:
+                problems = getattr(exc.__cause__, "errors", None)
+                found = await mcp.get_tool(context.message.name)
+                if problems is None or found is None:
+                    raise
+                result = argument_error(context.message.name, found.parameters,
+                                        problems(include_url=False, include_context=False, include_input=False))
+                # The budget is read over HTTP, so not on the event loop.
+                return ToolResult(structured_content=await asyncio.to_thread(add_mcp_budget, result))
+
+    mcp = FastMCP(SERVER_NAME, instructions=INSTRUCTIONS, middleware=[ArgumentErrors()])
     for fn in tool_functions():
         mcp.tool(fn, annotations=getattr(fn, "mcp_annotations", None))
     return mcp

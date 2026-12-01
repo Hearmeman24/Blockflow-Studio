@@ -115,7 +115,7 @@ def get_run(run_id: str) -> dict[str, Any]:
         raise ToolFailure("invalid_run_id", "'run_id' is required.")
     status, body = get_client().get(f"/api/runs/{run_id.strip()}")
     if status == 404:
-        raise ToolFailure("not_found", f"No run with id {run_id!r}.")
+        raise ToolFailure("not_found", f"No run with id {run_id!r}. Use list_runs to see the ids.")
     run = checked(status, body, "Reading the run")["run"]
     return {"ok": True, "run": {**summarize_run(run), "flow_snapshot": run.get("flow_snapshot"),
                                 "block_results": run.get("block_results")}}

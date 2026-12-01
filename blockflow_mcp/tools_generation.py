@@ -96,6 +96,32 @@ def build_request(provider: str, model: str, mode: str, prompt: str | None, dura
             "references": reference_input.normalize_references(get_client(), refs)}
 
 
+_LIST_MODELS = "Use list_models to see the models, and the providers and modes of each."
+_GET_MODEL = "Use get_model to see what this model accepts."
+# The next step for a validation issue. The backend's messages are shared with
+# the app's own pages, so what only an MCP client can do is added here.
+_HINTS = {
+    "unknown_model": _LIST_MODELS, "unknown_provider": _LIST_MODELS, "unknown_mode": _LIST_MODELS,
+    "model_not_offered": _LIST_MODELS, "mode_unsupported": _LIST_MODELS,
+    "unknown_setting": _GET_MODEL, "invalid_setting": _GET_MODEL, "unknown_parameter": _GET_MODEL,
+    "media_kind_not_accepted": _GET_MODEL,
+    "reference_missing_local": "Check the path: /outputs/... must name a file in the BlockFlow output folder.",
+}
+_FRAME_CODES = {"invalid_reference_role", "first_frame_required", "last_frame_not_supported", "duplicate_frame"}
+
+
+def _hint(code: Any, mode: str) -> str | None:
+    if code in _FRAME_CODES:
+        return reference_input.FRAME_HELP if mode == "image_to_video" else 'Give it "role": "reference", or no role.'
+    return _HINTS.get(code)
+
+
+def _explain(issues: list[dict[str, Any]]) -> str:
+    """Every message, then each hint once."""
+    hints = dict.fromkeys(i["hint"] for i in issues if i.get("hint"))
+    return " ".join(["; ".join(str(i.get("message")) for i in issues), *hints])
+
+
 def _issues(body: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     issues = body.get("issues") or []
     return ([i for i in issues if i.get("severity") == "error"], [i for i in issues if i.get("severity") != "error"])
@@ -107,6 +133,7 @@ def _validate(request: dict[str, Any]) -> dict[str, Any]:
         raise ToolFailure("backend", f"Validation could not run (HTTP {status}).",
                           **({"issues": body.get("issues")} if isinstance(body, dict) and body.get("issues") else {}))
     errors, warnings = _issues(body)
+    errors = [{**e, "hint": hint} if (hint := _hint(e.get("code"), request["mode"])) else e for e in errors]
     return {"valid": not errors, "errors": errors, "warnings": warnings}
 
 
@@ -115,6 +142,19 @@ def _estimate(request: dict[str, Any]) -> dict[str, Any]:
     status, body = get_client().post("/api/generation/estimate", json_body={**request, "source": SOURCE})
     body = checked(status, body, "Estimating the cost")
     return {"estimate": body.get("estimate"), "unavailable": body.get("unavailable")}
+
+
+def _with_problems(request: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """An estimate reply without an estimate, with what is wrong with the request."""
+    try:
+        problems = _validate(request)["errors"]
+    except Exception:  # noqa: BLE001 - only an explanation: the reply stands without it
+        return result
+    if not problems:
+        return result
+    unavailable = {"code": "invalid_request", **(result["unavailable"] or {}),
+                   "message": f"There is no estimate, and generate would refuse this request: {_explain(problems)}"}
+    return {**result, "unavailable": unavailable, "problems": problems}
 
 
 def estimate_usd(estimate: dict[str, Any] | None) -> float | None:
@@ -143,7 +183,7 @@ def _require_valid(request: dict[str, Any]) -> list[dict[str, Any]]:
     """The warnings of a valid request; refuses an invalid one."""
     validation = _validate(request)
     if not validation["valid"]:
-        raise ToolFailure("validation", "; ".join(str(e.get("message")) for e in validation["errors"]),
+        raise ToolFailure("validation", _explain(validation["errors"]),
                           issues=validation["errors"] + validation["warnings"])
     return validation["warnings"]
 
@@ -183,7 +223,7 @@ def validate_generation(provider: str, model: str, mode: str, prompt: str = "", 
                         references: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Check a request against the model's limits without running it or
     spending anything. Returns `valid`, `errors` and `warnings` (each with
-    code, field and message). Same parameters as `generate`, including
+    code, field and message, and some errors a `hint` on how to fix them). Same parameters as `generate`, including
     character references."""
     request = build_request(provider, model, mode, prompt, duration, resolution, aspect_ratio, settings, references)
     return {"ok": True, **_validate(request), "references": request["references"]}
@@ -198,11 +238,14 @@ def estimate_cost(provider: str, model: str, mode: str, prompt: str = "", durati
     contacts the provider and never spends anything. Returns `estimate`
     (`amount`, `unit` such as credits or usd, `usd_equivalent`, `basis`,
     `confidence`, `source`) or `estimate: null` with `unavailable.message`
-    explaining why there is none. When the cost depends on a reference video's
+    explaining why there is none; `problems` then lists what `generate` would
+    refuse, if anything. When the cost depends on a reference video's
     length, the app measures local files; a `url` video has no estimate. Same
     parameters as `generate`, including character references."""
     request = build_request(provider, model, mode, prompt, duration, resolution, aspect_ratio, settings, references)
     result = _estimate(request)
+    if result["estimate"] is None:
+        result = _with_problems(request, result)
     return {"ok": True, **result, "usd": estimate_usd(result["estimate"])}
 
 
@@ -240,8 +283,10 @@ def generate(provider: str, model: str, mode: str, prompt: str = "", duration: i
       {kind: "video"|"audio"|"image", character: "Mia", media: "<file label or
       media id>"} one specific file (video always needs `media`). Character
       files are used where they are; they go through the same validation and
-      cost checks. `role`: reference (default), first_frame or last_frame
-      (Image to Video). Audio (speech, music, ambience) is sent to the model as
+      cost checks. `role`: reference (default), first_frame or last_frame.
+      image_to_video needs "role": "first_frame" on the starting image, allows
+      "role": "last_frame" on an ending image if the model does, and takes no
+      other references (omni_reference_to_video does). Audio (speech, music, ambience) is sent to the model as
       audio; say in the prompt what to do with it, mentioning it as `get_model`
       shows (e.g. `@sound_1` for Kling 4.0 on Kie). The old kind "voice" is read
       as audio and a `name` is ignored.
