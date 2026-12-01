@@ -92,6 +92,12 @@ def test_refuses_a_bad_manifest_with_a_short_printable_reason(path, value):
     assert str(err.value).isprintable()
 
 
+def test_refuses_more_stages_than_a_job_record_keeps():
+    api = {**manifest()["api"], **{f"s{i}": {"class_type": "A", "inputs": {}} for i in range(65)}}
+    with pytest.raises(ManifestError, match="stages has more than 64"):
+        parse_manifest(manifest(api=api, stages={f"s{i}": "Stage" for i in range(65)}))
+
+
 @pytest.mark.parametrize("doc", [None, [], "x", 5, True, {}])
 def test_refuses_what_is_not_a_manifest(doc):
     with pytest.raises(ManifestError):

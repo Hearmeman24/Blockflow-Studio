@@ -25,6 +25,7 @@ from backend.byok import pricing_routes as byok_pricing_routes
 from backend.byok import routes as byok_routes
 from backend.byok import service as byok_service
 from backend.remote_comfyui import routes as remote_comfyui_routes
+from backend.remote_comfyui import service as remote_comfyui_service
 
 app = FastAPI(title="BlockFlow API")
 
@@ -109,6 +110,24 @@ def _resume_generation_jobs_on_startup() -> dict[str, list[str]] | None:
     return summary
 
 
+def _resume_remote_comfyui_jobs_on_startup() -> dict[str, list[str]] | None:
+    """Follow the Remote ComfyUI jobs a previous process left active, or fail
+    them (never resubmitting). Runs before the resume above, which leaves them
+    alone. Never raises; only an error's type is printed."""
+    try:
+        summary = remote_comfyui_service.resume_pending()
+    except Exception as exc:
+        print(f"[jobs] Remote ComfyUI resume failed: {type(exc).__name__}", flush=True)
+        return None
+    if summary["failed"] or summary["resumed"]:
+        print(
+            f"[jobs] Remote ComfyUI: {len(summary['failed'])} interrupted job(s) marked failed, "
+            f"{len(summary['resumed'])} resumed",
+            flush=True,
+        )
+    return summary
+
+
 def _save_mcp_runs_on_startup():
     """Save an Artifacts run whenever an MCP job ends (backend/mcp_runs.py):
     listen first, so jobs resumed below are covered, then save runs for MCP
@@ -130,6 +149,7 @@ def _save_mcp_runs_on_startup():
 if "pytest" not in sys.modules:
     app_update_routes.on_startup()  # report how an update before a restart ended
     _save_mcp_runs_on_startup()
+    _resume_remote_comfyui_jobs_on_startup()
     _resume_generation_jobs_on_startup()
 
 

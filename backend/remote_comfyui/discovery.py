@@ -93,7 +93,9 @@ def _read(client: PodClient, path: str) -> _File:
         manifest = parse_manifest(extra["blockflow"])
     except ManifestError as err:
         return _File(reason=str(err))
-    if _address(client.pod).search(json.dumps(manifest.public(), ensure_ascii=False)):
+    # What replies, job records and progress messages are made of.
+    kept = [manifest.public(), manifest.stages, manifest.output.node]
+    if _address(client.pod).search(json.dumps(kept, ensure_ascii=False)):
         return _File(reason="Its labels contain the pod's address.")
     return _File(manifest=manifest)
 

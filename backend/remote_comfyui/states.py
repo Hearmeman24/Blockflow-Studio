@@ -1,6 +1,7 @@
-"""The connection and readiness lifecycles. The states are declared in
-``backend/statuses.py`` (they cross the API); the events and the transitions
-are declared here. A pair that is not listed is refused."""
+"""The connection, readiness and run lifecycles. The states of the first two
+are declared in ``backend/statuses.py`` (they cross the API); a run's states
+are kept in memory only. The events and the transitions are declared here. A
+pair that is not listed is refused."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -72,5 +73,85 @@ READINESS_TRANSITIONS: Mapping[Readiness, Mapping[ReadinessEvent, Readiness]] = 
 def next_readiness(state: Readiness, event: ReadinessEvent) -> Readiness:
     try:
         return READINESS_TRANSITIONS[state][event]
+    except KeyError:
+        raise InvalidTransition(f"{event} is not allowed while {state}") from None
+
+
+class RunState(StrEnum):
+    """What the worker of one job is doing. Never stored: after a restart a
+    job starts in ``following`` if ComfyUI had accepted it, else in
+    ``confirming``."""
+
+    PREPARING = "preparing"      # uploading; nothing has been queued
+    SUBMITTING = "submitting"    # the one POST /prompt is in flight
+    CONFIRMING = "confirming"    # its reply was lost: looking the id up
+    FOLLOWING = "following"      # ComfyUI has the job
+    DOWNLOADING = "downloading"  # it finished; saving the output
+    EXPIRING = "expiring"        # over the time limit: stopping it on the pod
+    CANCELLING = "cancelling"    # cancelled by the user: stopping it on the pod
+    COMPLETED = "completed"
+    FAILED = "failed"
+    TIMED_OUT = "timed_out"
+    CANCELLED = "cancelled"
+
+
+class RunEvent(StrEnum):
+    SEND = "send"
+    ACCEPT = "accept"          # ComfyUI has our id
+    LOSE_REPLY = "lose_reply"  # it may or may not have it
+    FINISH = "finish"
+    SAVE = "save"
+    FAIL = "fail"
+    EXPIRE = "expire"
+    CANCEL = "cancel"
+    STOP_ENDED = "stop_ended"  # the attempt to stop it on the pod ended, confirmed or not
+
+
+# Nothing leads back to ``submitting``: a job is sent at most once.
+RUN_TRANSITIONS: Mapping[RunState, Mapping[RunEvent, RunState]] = {
+    RunState.PREPARING: {
+        RunEvent.SEND: RunState.SUBMITTING,
+        RunEvent.FAIL: RunState.FAILED,
+        RunEvent.CANCEL: RunState.CANCELLED,
+    },
+    RunState.SUBMITTING: {
+        RunEvent.ACCEPT: RunState.FOLLOWING,
+        RunEvent.LOSE_REPLY: RunState.CONFIRMING,
+        RunEvent.FAIL: RunState.FAILED,
+        RunEvent.CANCEL: RunState.CANCELLING,
+    },
+    RunState.CONFIRMING: {
+        RunEvent.ACCEPT: RunState.FOLLOWING,
+        RunEvent.FAIL: RunState.FAILED,
+        RunEvent.EXPIRE: RunState.EXPIRING,
+        RunEvent.CANCEL: RunState.CANCELLING,
+    },
+    RunState.FOLLOWING: {
+        RunEvent.FINISH: RunState.DOWNLOADING,
+        RunEvent.FAIL: RunState.FAILED,
+        RunEvent.EXPIRE: RunState.EXPIRING,
+        RunEvent.CANCEL: RunState.CANCELLING,
+    },
+    RunState.DOWNLOADING: {
+        RunEvent.SAVE: RunState.COMPLETED,
+        RunEvent.FAIL: RunState.FAILED,
+        RunEvent.CANCEL: RunState.CANCELLED,
+    },
+    RunState.EXPIRING: {
+        RunEvent.STOP_ENDED: RunState.TIMED_OUT,
+        RunEvent.FAIL: RunState.FAILED,
+        RunEvent.CANCEL: RunState.CANCELLING,
+    },
+    RunState.CANCELLING: {RunEvent.STOP_ENDED: RunState.CANCELLED},
+    RunState.COMPLETED: {},
+    RunState.FAILED: {},
+    RunState.TIMED_OUT: {},
+    RunState.CANCELLED: {},
+}
+
+
+def next_run(state: RunState, event: RunEvent) -> RunState:
+    try:
+        return RUN_TRANSITIONS[state][event]
     except KeyError:
         raise InvalidTransition(f"{event} is not allowed while {state}") from None

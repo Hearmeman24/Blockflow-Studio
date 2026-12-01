@@ -21,6 +21,7 @@ MAX_CLASSES = 100
 MAX_FIELDS = 16
 MAX_OPTIONS = 200
 MAX_MODELS = 100
+MAX_STAGES = 64  # a job record keeps them, so a restart needs no graph
 MAX_LABEL = 120
 MAX_NAME = 300  # option, node class, node input and model names
 
@@ -288,6 +289,8 @@ def parse_manifest(value: Any) -> Manifest:
     stages = doc["stages"]
     if not isinstance(stages, dict):
         _fail("stages", "must be an object")
+    if len(stages) > MAX_STAGES:
+        _fail("stages", f"has more than {MAX_STAGES} entries")
     models = tuple(_model(v, f"models[{i}]") for i, v in enumerate(_list(doc["models"], "models", MAX_MODELS)))
     _unique(list(models), "models")
     return Manifest(

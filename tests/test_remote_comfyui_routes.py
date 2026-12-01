@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from remote_comfyui_fakes import HOST, ORIGIN, POD_ID, RATIOS, STATS, FakePod, manifest, ok, workflow
 
 from backend import origin_guard, settings_store
-from backend.remote_comfyui import connection, routes
+from backend.remote_comfyui import connection, routes, service
 from backend.remote_comfyui.client import HttpResponse, PodError
 
 BASE = "/api/remote-comfyui"
@@ -28,7 +28,7 @@ def pod(tmp_path, monkeypatch):
     monkeypatch.setattr(settings_store, "DB_PATH", tmp_path / "settings.db")
     settings_store.init_db()
     fake = FakePod()
-    monkeypatch.setattr(routes, "transport", fake)
+    monkeypatch.setattr(service, "transport", fake)
     return fake
 
 
@@ -210,7 +210,7 @@ def test_a_pod_that_stops_after_the_first_answer_is_not_an_empty_pod(connected, 
         pod.stopped = True
         return reply
 
-    monkeypatch.setattr(routes, "transport", answer_once)
+    monkeypatch.setattr(service, "transport", answer_once)
     assert connected.get(f"{BASE}/workflows").status_code == 502
 
 
@@ -372,7 +372,7 @@ def test_waiting_for_the_pod_does_not_block_other_requests(pod, monkeypatch):
         assert release.wait(5)
         return ok(STATS) if args[1].endswith("/system_stats") else ok([])
 
-    monkeypatch.setattr(routes, "transport", slow)
+    monkeypatch.setattr(service, "transport", slow)
     app = FastAPI()
     app.include_router(routes.router)
 

@@ -84,7 +84,7 @@ class JobPhase(StrEnum):
 class ErrorKind(StrEnum):
     """``error.kind`` on a failed job. The first ten are what a provider error
     may carry (``backend.byok.errors.ERROR_KINDS``); ``interrupted`` is
-    written only by the job store's restart recovery."""
+    written only by restart recovery (the job store's and Remote ComfyUI's)."""
 
     AUTH = "auth"
     INSUFFICIENT_CREDITS = "insufficient_credits"

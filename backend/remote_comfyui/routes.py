@@ -6,8 +6,15 @@
   GET    /api/remote-comfyui/workflows   -> {ok, workflows: [metadata], skipped: [{path, reason}]}
   GET    /api/remote-comfyui/workflows/{id}/readiness
          -> {ok, readiness: {workflow_id, status, missing: [{kind, name, where}], message}}
+  POST   /api/remote-comfyui/runs
+         {"workflow_id", "inputs": {name: text, or one /outputs/ path}, "settings": {name: value},
+          "client_request_id"?} -> {ok, job}
+         422 validation, with `issues` whose field is "inputs.<name>" or "settings.<name>";
+         409 not_ready, with `readiness`; 409 conflict. A refusal makes no job.
+         A null or absent seed is a random one. The job is followed and
+         cancelled at /api/jobs (backend/job_routes.py).
 
-Errors are {ok: false, error, kind}. Both workflow routes answer 409
+Errors are {ok: false, error, kind}. The workflow and run routes answer 409
 ``not_configured`` or ``invalid_connection`` without a usable connection. The
 list answers 504 ``timeout`` or 502 (``client.ERROR_MESSAGES``) when the pod
 cannot be read; readiness reports that as its ``cannot_connect`` status.
@@ -18,25 +25,25 @@ pod runs in the thread pool.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from backend.remote_comfyui import connection, discovery, readiness
-from backend.remote_comfyui.client import HttpTransport, PodClient, PodError, Transport
+from backend.remote_comfyui import connection, discovery, readiness, service
+from backend.remote_comfyui.client import PodClient, PodError
 from backend.statuses import RemoteConnectionStatus
 
 router = APIRouter(prefix="/api/remote-comfyui", tags=["remote-comfyui"])
 
-# Replaced by tests; nothing else talks to the pod.
-transport: Transport = HttpTransport()
-
-_STATUS_BY_KIND = {"validation": 422, "not_configured": 409, "invalid_connection": 409, "timeout": 504}
+_STATUS_BY_KIND = {"validation": 422, "not_configured": 409, "invalid_connection": 409, "not_ready": 409,
+                   "conflict": 409, "timeout": 504}
 
 
-def _error(kind: str, message: str) -> JSONResponse:
-    return JSONResponse({"ok": False, "error": message, "kind": kind}, status_code=_STATUS_BY_KIND.get(kind, 502))
+def _error(kind: str, message: str, **extra: Any) -> JSONResponse:
+    return JSONResponse({"ok": False, "error": message, "kind": kind, **extra},
+                        status_code=_STATUS_BY_KIND.get(kind, 502))
 
 
 def _connection() -> JSONResponse:
@@ -45,8 +52,8 @@ def _connection() -> JSONResponse:
 
 def _no_pod(status: RemoteConnectionStatus) -> JSONResponse:
     if status is RemoteConnectionStatus.INVALID:
-        return _error("invalid_connection", "The saved pod address is not valid. Paste it again.")
-    return _error("not_configured", "Connect a RunPod pod first.")
+        return _error("invalid_connection", service.INVALID_CONNECTION)
+    return _error("not_configured", service.NOT_CONFIGURED)
 
 
 @router.get("/connection")
@@ -84,7 +91,7 @@ def list_workflows() -> JSONResponse:
     if saved.pod is None:
         return _no_pod(saved.status)
     try:
-        found = discovery.discover(PodClient(saved.pod, transport))
+        found = discovery.discover(PodClient(saved.pod, service.transport))
     except PodError as err:
         return _error(err.kind, err.message)
     return JSONResponse({
@@ -99,5 +106,21 @@ def workflow_readiness(workflow_id: str) -> JSONResponse:
     saved = connection.load()
     if saved.pod is None:
         return _no_pod(saved.status)
-    result = readiness.check(PodClient(saved.pod, transport), workflow_id)
+    result = readiness.check(PodClient(saved.pod, service.transport), workflow_id)
     return JSONResponse({"ok": True, "readiness": result.public(workflow_id)})
+
+
+@router.post("/runs")
+async def start_run(request: Request) -> JSONResponse:
+    try:
+        payload = json.loads(await request.body())
+    except (ValueError, RecursionError):
+        payload = None  # refused below, and never echoed
+    try:
+        job = await run_in_threadpool(service.submit, payload)
+    except service.RunRefused as err:
+        extra: dict[str, Any] = {"issues": err.issues}
+        if err.readiness is not None:
+            extra["readiness"] = err.readiness
+        return _error(err.kind, err.message, **extra)
+    return JSONResponse({"ok": True, "job": job})
