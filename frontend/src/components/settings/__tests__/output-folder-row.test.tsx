@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 const toastMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }))
 vi.mock('sonner', () => ({ toast: toastMocks }))
 
-import { OutputFolderSetting } from '../output-folder-setting'
+import { FilesSection } from '../files-section'
 import { createFakeBackend, DEFAULT_FOLDER, json, type FakeBackend } from './fake-settings-backend'
 
 let backend: FakeBackend
@@ -15,11 +15,11 @@ function setup(configure?: (b: FakeBackend) => void) {
   configure?.(backend)
   vi.stubGlobal('fetch', backend.fetch)
   const user = userEvent.setup()
-  render(<OutputFolderSetting />)
+  render(<FilesSection />)
   return {
     user,
     input: () => screen.getByLabelText(/^output folder$/i),
-    save: () => screen.getByRole('button', { name: /save folder/i }),
+    save: () => screen.getByRole('button', { name: 'Save output folder' }),
     choose: () => screen.getByRole('button', { name: /choose folder/i }),
   }
 }
@@ -31,7 +31,7 @@ const folderPuts = () => backend.fetch.mock.calls
 beforeEach(() => Object.values(toastMocks).forEach((m) => m.mockReset()))
 afterEach(() => vi.unstubAllGlobals())
 
-describe('OutputFolderSetting', () => {
+describe('Output folder and earlier folders', () => {
   test('loading skeleton, then the folder in use and a pre-filled field', async () => {
     let release!: () => void
     const { input } = setup((b) => b.override('GET /api/settings/output-folder', () => new Promise((resolve) => {
@@ -43,7 +43,10 @@ describe('OutputFolderSetting', () => {
     expect(screen.getByText(/loading the output folder/i)).toBeInTheDocument()
     release()
     await waitFor(() => expect(input()).toHaveValue(DEFAULT_FOLDER))
-    expect(screen.getByText(/in use now/i)).toHaveTextContent(DEFAULT_FOLDER)
+    // The path in use is the field's value: it is not repeated as text.
+    expect(document.body).not.toHaveTextContent(DEFAULT_FOLDER)
+    expect(input()).toHaveAccessibleDescription(/new files are saved here, on the computer running blockflow\./i)
+    expect(screen.queryByRole('button', { name: /use default/i })).not.toBeInTheDocument()
     expect(screen.getByText(/earlier files stay where they are and remain available/i)).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/restart/i)
   })
@@ -74,10 +77,12 @@ describe('OutputFolderSetting', () => {
     await user.click(save())
 
     await waitFor(() => expect(folderPuts()).toEqual([chosen]))
-    await waitFor(() => expect(screen.getByText(/in use now/i)).toHaveTextContent(chosen))
+    await waitFor(() => expect(save()).toBeDisabled())
+    expect(input()).toHaveValue(chosen)
+    expect(document.body).not.toHaveTextContent(/in use now/i)
     expect(toastMocks.success).toHaveBeenCalledWith(expect.stringMatching(/new files are saved to/i))
     expect(toastMocks.success.mock.calls[0][0]).not.toMatch(/restart/i)
-    const earlier = screen.getByRole('list', { name: /earlier output folders/i })
+    const earlier = await screen.findByRole('list', { name: /earlier output folders/i })
     expect(earlier).toHaveTextContent(DEFAULT_FOLDER)
   })
 
@@ -94,7 +99,7 @@ describe('OutputFolderSetting', () => {
 
   test('use default folder clears the saved choice', async () => {
     const { user } = setup((b) => b.prefs.set('output_dir', '/Volumes/Ext/Out'))
-    await user.click(await screen.findByRole('button', { name: /use default folder/i }))
+    await user.click(await screen.findByRole('button', { name: 'Use default output folder' }))
     await waitFor(() => expect(folderPuts()).toEqual(['']))
     expect(backend.prefs.get('output_dir')).toBe('')
   })
@@ -117,7 +122,11 @@ describe('OutputFolderSetting', () => {
       in_use: DEFAULT_FOLDER, default: DEFAULT_FOLDER, configured: '/Volumes/Unplugged/Out',
       configured_unavailable: true, previous: [], picker: { available: true, reason: null },
     })))
-    expect(await screen.findByText(/isn't available/i)).toHaveTextContent('/Volumes/Unplugged/Out')
+    const warning = await screen.findByText(/isn't available/i)
+    expect(warning).toHaveTextContent('/Volumes/Unplugged/Out')
+    expect(warning).toHaveTextContent(`New files go to ${DEFAULT_FOLDER} until it is back.`)
+    expect(screen.getByLabelText(/^output folder$/i)).toHaveValue('/Volumes/Unplugged/Out')
+    expect(screen.getAllByText(DEFAULT_FOLDER)).toHaveLength(1)
   })
 
   test('earlier folders: stop reading one after a confirmation', async () => {
@@ -186,7 +195,8 @@ describe('OutputFolderSetting', () => {
     await user.clear(input())
     await user.type(input(), '/Users/ana/B')
     release!()
-    await waitFor(() => expect(screen.getByText(/in use now/i)).toHaveTextContent('/Users/ana/A'))
+    // The re-read landed: a saved folder can be reset to the default.
+    await screen.findByRole('button', { name: 'Use default output folder' })
     expect(input()).toHaveValue('/Users/ana/B')
   })
 
@@ -218,5 +228,27 @@ describe('OutputFolderSetting', () => {
     const { input } = setup()
     await waitFor(() => expect(input()).toHaveValue(DEFAULT_FOLDER))
     expect(screen.queryByRole('list', { name: /earlier output folders/i })).not.toBeInTheDocument()
+  })
+
+  test('an earlier folder that is missing says Not found', async () => {
+    setup((b) => b.override('GET /api/settings/output-folder', () => json({
+      in_use: DEFAULT_FOLDER, default: DEFAULT_FOLDER, configured: null, configured_unavailable: false,
+      previous: [{ path: '/Volumes/Gone', available: false }, { path: '/Users/ana/Old', available: true }],
+      picker: { available: true, reason: null },
+    })))
+    const list = await screen.findByRole('list', { name: /earlier output folders/i })
+    const [gone, kept] = within(list).getAllByRole('listitem')
+    expect(gone).toHaveTextContent('/Volumes/Gone')
+    expect(within(gone).getByText('Not found')).toBeInTheDocument()
+    expect(within(kept).queryByText('Not found')).not.toBeInTheDocument()
+    expect(screen.getByText('BlockFlow still reads these, so older runs keep working.')).toBeInTheDocument()
+  })
+
+  test('the folder in use is shown when it differs from the saved one for another reason', async () => {
+    setup((b) => b.override('GET /api/settings/output-folder', () => json({
+      in_use: '/Users/ana/Now', default: DEFAULT_FOLDER, configured: '/Users/ana/Saved',
+      configured_unavailable: false, previous: [], picker: { available: true, reason: null },
+    })))
+    expect(await screen.findByText(/in use now/i)).toHaveTextContent('/Users/ana/Now')
   })
 })

@@ -1,18 +1,20 @@
 'use client'
 
 /**
- * Settings → App: "MCP budget". Optional US dollar limits per hour, day and
+ * Settings → Costs: "MCP budget". Optional US dollar limits per hour, day and
  * month on generations started through MCP (not runs started in the app).
- * Next to each limit: what is left and when it resets, in the server's time
- * zone. Empty means no limit; 0 blocks all MCP generations.
+ * Next to each saved limit: how much is spent, what is left and when it
+ * resets, in the server's time zone. Empty means no limit; 0 blocks all MCP
+ * generations.
  */
 import { useId, useState } from 'react'
 import { toast } from 'sonner'
 
 import { AlertPanel } from '@/components/alert-panel'
 import { Button } from '@/components/ui/button'
+import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMutation } from '@/lib/mutation'
 import { useResource } from '@/lib/resource'
@@ -20,24 +22,27 @@ import {
   formatReset,
   formatUsd,
   getMcpBudget,
+  limitStatus,
   limitText,
   parseLimit,
   PERIODS,
   putMcpBudget,
+  spentPercent,
   type BudgetSnapshot,
   type Limits,
+  type LimitStatus,
   type Period,
-  type PeriodSpend,
-  type Spending,
 } from '@/lib/settings/mcp-budget'
+
+import { SettingsGroup, SettingsLoadError, SettingsPanel, SettingsRow } from './settings-ui'
 
 type Draft = Record<Period, string>
 type FieldErrors = Partial<Record<Period, string>>
 
 const PERIOD_LABEL: Record<Period, string> = {
-  hour: 'Per hour (USD)',
-  day: 'Per day (USD)',
-  month: 'Per month (USD)',
+  hour: 'Per hour',
+  day: 'Per day',
+  month: 'Per month',
 }
 
 const EMPTY_DRAFT: Draft = { hour: '', day: '', month: '' }
@@ -62,60 +67,82 @@ function parseDraft(draft: Draft): { kind: 'ok'; limits: Limits } | { kind: 'inv
   return Object.keys(errors).length > 0 ? { kind: 'invalid', errors } : { kind: 'ok', limits }
 }
 
-function spendText(spend: PeriodSpend): string {
-  // A limit of 0 still blocks after the reset, so no reset time is shown.
-  if (spend.limit_usd === 0) return 'Blocks all MCP generations.'
-  return `${formatUsd(spend.remaining_usd)} left of ${formatUsd(spend.limit_usd)}. Resets ${formatReset(spend.resets_at)}.`
-}
-
-function spendHint(spending: Spending, period: Period): React.ReactNode {
-  switch (spending.kind) {
-    case 'periods': {
-      const spend = spending.periods[period]
-      return spend ? spendText(spend) : null
+function statusText(status: LimitStatus): string | null {
+  switch (status.kind) {
+    case 'no_limit':
+      return 'No limit'
+    case 'blocks_all':
+      // A limit of 0 still blocks after the reset, so no reset time is shown.
+      return 'Blocks all MCP generations.'
+    case 'spending': {
+      const { remaining_usd, limit_usd, resets_at } = status.spend
+      return `${formatUsd(remaining_usd)} left of ${formatUsd(limit_usd)}. Resets ${formatReset(resets_at)}.`
     }
-    case 'not_set':
-    case 'unavailable':
+    case 'unknown':
       return null
   }
 }
 
-function BudgetField({
-  period, value, error, hint, disabled, onChange,
+function BudgetRow({
+  period, status, value, error, disabled, onChange,
 }: {
   period: Period
+  /** The saved limit's status, not what is being typed. */
+  status: LimitStatus
   value: string
   error: string | undefined
-  hint: React.ReactNode
   disabled: boolean
   onChange: (value: string) => void
 }) {
   const id = useId()
-  const hintId = `${id}-hint`
+  const nameId = `${id}-name`
+  const unitId = `${id}-unit`
+  const helpId = `${id}-help`
   const errorId = `${id}-error`
-  const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined
+  const help = statusText(status)
+  const spent = status.kind === 'spending' ? spentPercent(status.spend) : null
+  const describedBy = [help ? helpId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <Label htmlFor={id}>{PERIOD_LABEL[period]}</Label>
-      <Input
-        id={id}
-        type="text"
-        inputMode="decimal"
-        autoComplete="off"
-        value={value}
-        disabled={disabled}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {hint && <p id={hintId} className="text-xs text-muted-foreground">{hint}</p>}
-      {error && <p id={errorId} className="text-xs text-destructive">{error}</p>}
-    </div>
+    <SettingsRow
+      title={PERIOD_LABEL[period]}
+      titleId={nameId}
+      htmlFor={id}
+      help={help}
+      helpId={helpId}
+      details={spent !== null && (
+        // The shared Progress does not pass its value on, so the state is set here.
+        <Progress
+          value={spent}
+          aria-label={`${PERIOD_LABEL[period]} limit spent`}
+          aria-valuenow={spent}
+          aria-valuetext={`${spent}% spent`}
+        />
+      )}
+      control={(
+        <>
+          <span id={unitId} className="text-muted-foreground">USD</span>
+          <Input
+            id={id}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            value={value}
+            disabled={disabled}
+            aria-labelledby={`${nameId} ${unitId}`}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={describedBy}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-28"
+          />
+        </>
+      )}
+    >
+      {error && <FieldError id={errorId}>{error}</FieldError>}
+    </SettingsRow>
   )
 }
 
 export function McpBudgetSetting() {
-  const headingId = useId()
   const { resource: load, retry, setData } = useResource(() => getMcpBudget(), [])
   // What the user typed; null follows the saved limits.
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -149,79 +176,92 @@ export function McpBudgetSetting() {
     toast.success('MCP budget saved.')
   }
 
-  const snap = load.kind === 'ready' ? load.data : null
-  const spending: Spending = snap?.kind === 'ready' ? snap.spending : { kind: 'not_set' }
-
-  return (
-    <section className="space-y-3" aria-labelledby={headingId}>
-      <h2 id={headingId} className="text-base font-semibold">MCP budget</h2>
-      <p className="text-xs text-muted-foreground">
-        This counts and limits only generations started through MCP, not runs started in the app.
-        {!corrupt && ' Empty means no limit. 0 blocks all MCP generations.'}
-      </p>
-
-      {load.kind === 'loading' && (
-        <div data-testid="mcp-budget-loading" aria-busy="true" className="grid gap-4 sm:grid-cols-3">
-          <span className="sr-only">Loading the MCP budget…</span>
-          {PERIODS.map((p) => (
-            <div key={p} className="space-y-1.5">
-              <Skeleton className="h-3.5 w-28" />
-              <Skeleton className="h-9 w-full" />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {load.kind === 'error' && (
-        <AlertPanel variant="error" title="Could not load the MCP budget">
-          <p>{load.message}</p>
-          <Button type="button" size="sm" variant="outline" className="mt-2" onClick={retry}>
-            Retry
-          </Button>
-        </AlertPanel>
-      )}
-
-      {load.kind === 'ready' && (
-        <form
-          className="space-y-3"
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault()
-            void submit()
-          }}
-        >
-          {snap?.kind === 'corrupt' && (
-            <AlertPanel variant="error" title="The saved limits could not be read">
-              <p>{snap.message}</p>
-              <p>MCP generations are blocked until you save new limits. A field left empty is saved as no limit.</p>
-            </AlertPanel>
-          )}
-          {spending.kind === 'unavailable' && (
-            <AlertPanel variant="warning" title="Spending couldn't be read">
-              <p>{spending.message ?? 'Your limits are saved, but what is left is not shown.'}</p>
-            </AlertPanel>
-          )}
-          <div className="grid gap-4 sm:grid-cols-3">
+  const body = () => {
+    switch (load.kind) {
+      case 'loading':
+        return (
+          <SettingsPanel data-testid="mcp-budget-loading" loading="Loading the MCP budget…">
             {PERIODS.map((p) => (
-              <BudgetField
+              <SettingsRow
                 key={p}
-                period={p}
-                value={values[p]}
-                error={fieldErrors[p]}
-                hint={spendHint(spending, p)}
-                disabled={save.pending}
-                onChange={(text) => edit(p, text)}
+                title={PERIOD_LABEL[p]}
+                details={<Skeleton className="h-5 w-48 max-w-full" />}
+                control={<Skeleton className="h-9 w-28" />}
               />
             ))}
-          </div>
-          {save.state.kind === 'error' && (
-            <p role="alert" className="text-xs text-destructive">{save.state.message}</p>
-          )}
-          <Button type="submit" size="sm" variant="outline" disabled={!canSave}>
-            {save.pending ? 'Saving…' : 'Save'}
-          </Button>
-        </form>
-      )}
-    </section>
+            <SettingsRow><Skeleton className="h-9 w-24" /></SettingsRow>
+          </SettingsPanel>
+        )
+      case 'error':
+        return <SettingsLoadError title="Could not load the MCP budget" message={load.message} onRetry={retry} />
+      case 'ready':
+        return (
+          <form
+            className="flex flex-col gap-3"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              void submit()
+            }}
+          >
+            <BudgetNotice snap={load.data} />
+            <SettingsPanel>
+              {PERIODS.map((p) => (
+                <BudgetRow
+                  key={p}
+                  period={p}
+                  status={limitStatus(load.data, p)}
+                  value={values[p]}
+                  error={fieldErrors[p]}
+                  disabled={save.pending}
+                  onChange={(text) => edit(p, text)}
+                />
+              ))}
+              <SettingsRow>
+                {save.state.kind === 'error' && <FieldError>{save.state.message}</FieldError>}
+                <div className="flex">
+                  <Button type="submit" variant="outline" disabled={!canSave}>
+                    {save.pending ? 'Saving…' : 'Save limits'}
+                  </Button>
+                </div>
+              </SettingsRow>
+            </SettingsPanel>
+          </form>
+        )
+    }
+  }
+
+  return (
+    <SettingsGroup
+      title="MCP budget"
+      help={corrupt
+        ? 'Limits only generations started through MCP.'
+        : 'Limits only generations started through MCP. Leave empty for no limit. 0 blocks them all.'}
+    >
+      {body()}
+    </SettingsGroup>
   )
+}
+
+/** Why the limits or the spending can't be shown, when one of them can't. */
+function BudgetNotice({ snap }: { snap: BudgetSnapshot }) {
+  if (snap.kind === 'corrupt') {
+    return (
+      <AlertPanel variant="error" title="The saved limits could not be read" className="text-sm">
+        <p>{snap.message}</p>
+        <p>MCP generations are blocked until you save new limits. A field left empty is saved as no limit.</p>
+      </AlertPanel>
+    )
+  }
+  switch (snap.spending.kind) {
+    case 'unavailable':
+      return (
+        <AlertPanel variant="warning" title="Spending couldn't be read" className="text-sm">
+          <p>{snap.spending.message ?? 'Your limits are saved, but what is left is not shown.'}</p>
+        </AlertPanel>
+      )
+    case 'not_set':
+    case 'periods':
+      return null
+  }
 }

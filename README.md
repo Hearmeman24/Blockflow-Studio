@@ -101,7 +101,7 @@ The model and provider selectors on each block show what your keys can run.
 Cost estimates come from a price list bundled with the app and refreshed from
 [Hearmeman24/blockflow-prices](https://github.com/Hearmeman24/blockflow-prices).
 The app checks for new releases and can update a git checkout in place
-(**Settings, then App**).
+(**Settings, then Updates & about**).
 
 ## Bugs
 

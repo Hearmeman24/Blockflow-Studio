@@ -38,7 +38,7 @@ describe('PriceUpdatesSetting', () => {
     const toggle = await screen.findByRole('switch', { name: 'Keep cost estimates current' })
     expect(toggle).toBeChecked()
     expect(toggle).toBeEnabled()
-    expect(screen.getByText(/downloads a public price list/i)).toHaveTextContent(/sends nothing about you/i)
+    expect(screen.getByText(/downloads public prices/i)).toHaveTextContent(/at most twice a day.*sends nothing about you, your keys or your runs/i)
     expect(screen.getByText(/bundled with this version.*2026-11-15/i)).toBeInTheDocument()
   })
 
@@ -80,7 +80,7 @@ describe('PriceUpdatesSetting', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(status())))
     render(<PriceUpdatesSetting />)
     await screen.findByRole('switch', { name: 'Keep cost estimates current' })
-    expect(screen.getByText(/downloads a public price list/i)).toHaveTextContent('Hearmeman24/blockflow-prices')
+    expect(screen.getByText(/downloads public prices/i)).toHaveTextContent('Hearmeman24/blockflow-prices')
   })
 
   test('says quietly when the online list is not available yet', async () => {

@@ -1,5 +1,5 @@
 """Remote asset upload provider selection for loader blocks, and the one
-reader of the Settings, then Storage mode (``storage_mode()``), which the
+reader of the Settings, then Files & history mode (``storage_mode()``), which the
 generation service (``backend.byok.service``) uses too."""
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ def storage_mode() -> StorageMode:
     """The saved storage mode, with one failure rule: fail closed.
 
     ``tmpfiles`` only when the user chose exactly that in Settings, then
-    Storage. Anything else is ``local_only``: unset, unknown (older builds
+    Files & history. Anything else is ``local_only``: unset, unknown (older builds
     offered other modes, for example a signed-bucket one; such a value reads
     as the default instead of breaking uploads), or a settings store that
     cannot be read. Local files then only ever go to the chosen provider's

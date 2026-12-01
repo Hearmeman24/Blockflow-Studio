@@ -249,7 +249,7 @@ def test_openrouter_without_key_is_unavailable():
     hosted = FakeTransport()
     result = service.generate(payload(), make_deps(key=None, hosted=hosted))
     assert result == {"ok": False, "kind": "unavailable",
-                      "message": "No OpenRouter API key is saved. Add one in Settings → API keys."}
+                      "message": "No OpenRouter API key is saved. Add one in Settings → Prompt Writer."}
     assert hosted.calls == []
 
 

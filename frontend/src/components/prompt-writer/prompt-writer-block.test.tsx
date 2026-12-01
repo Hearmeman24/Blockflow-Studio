@@ -250,7 +250,8 @@ describe('provider list', () => {
     backend.providers = [OPENROUTER_NO_KEY, OLLAMA_DOWN, LMSTUDIO_DOWN]
     const { run } = renderBlock()
     expect(await screen.findByText('Set up a model to write prompts')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '/settings')
+    expect(screen.getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '/settings?tab=prompt-writer')
+    expect(screen.getByText(/save an OpenRouter API key in Settings → Prompt Writer/)).toBeInTheDocument()
     expect(screen.getByText(/ollama pull llama3.2/)).toBeInTheDocument()
     expect(screen.getByText(/start the local server/)).toBeInTheDocument()
     expect(screen.getByText('Ollama is not running at http://localhost:11434.')).toBeInTheDocument()
@@ -366,7 +367,7 @@ describe('running', () => {
   })
 
   it.each([
-    ['auth', 'The API key was rejected', 'OpenRouter rejected the API key. Check it in Settings → API keys.'],
+    ['auth', 'The API key was rejected', 'OpenRouter rejected the API key. Check it in Settings → Prompt Writer.'],
     ['rate_limited', 'Rate limited', 'OpenRouter is rate limiting requests. Try again shortly.'],
     ['unavailable', 'The provider is not available', 'Ollama is not running at http://localhost:11434.'],
     ['model_not_found', 'Model not found', 'Model "x" is not available on OpenRouter.'],
@@ -387,7 +388,10 @@ describe('running', () => {
     expect(within(status).getByText(message)).toBeInTheDocument()
     expect(screen.getByTestId('run-error-kind')).toHaveAttribute('data-kind', kind)
     expect(props.setOutput).not.toHaveBeenCalled()
-    if (kind === 'auth') expect(within(status).getByRole('link', { name: 'Open Settings' })).toBeInTheDocument()
+    if (kind === 'auth') {
+      expect(within(status).getByRole('link', { name: 'Open Settings' }))
+        .toHaveAttribute('href', '/settings?tab=prompt-writer')
+    }
     if (kind === 'unavailable') expect(within(status).getByRole('button', { name: 'Re-check' })).toBeInTheDocument()
   })
 

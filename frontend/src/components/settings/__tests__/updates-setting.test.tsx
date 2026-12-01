@@ -36,6 +36,7 @@ vi.mock('@/lib/app-update/client', () => ({
 }))
 vi.mock('@/lib/settings/client', () => ({ setAppPref: vi.fn() }))
 
+import * as updateClient from '@/lib/app-update/client'
 import * as settingsClient from '@/lib/settings/client'
 import { UpdatesSetting } from '../updates-setting'
 
@@ -49,6 +50,8 @@ beforeEach(() => {
   checkNow.mockReset().mockResolvedValue(undefined)
   refresh.mockReset().mockResolvedValue(undefined)
   vi.mocked(settingsClient.setAppPref).mockReset().mockResolvedValue(undefined)
+  vi.mocked(updateClient.fetchVersion).mockReset().mockResolvedValue(
+    { version: '0.1.15', commit: 'abc', branch: 'main' } as updateClient.VersionInfo)
 })
 
 describe('UpdatesSetting actions', () => {
@@ -97,5 +100,38 @@ describe('UpdatesSetting actions', () => {
     await user.click(checkButton())
     expect(screen.queryByText('Could not check for updates. Try again.')).not.toBeInTheDocument()
     expect(screen.getByText('Could not save this setting. Try again.')).toBeInTheDocument()
+  })
+})
+
+describe('the version row', () => {
+  test('shows the version once, with the commit and branch as a detail', async () => {
+    render()
+    expect(await screen.findByText('Commit abc on main')).toBeInTheDocument()
+    expect(screen.getAllByText('0.1.15')).toHaveLength(1)
+    expect(screen.getByRole('group', { name: 'BlockFlow Studio 0.1.15' })).toBeInTheDocument()
+  })
+
+  test('still shows the version when /api/app/version fails', async () => {
+    vi.mocked(updateClient.fetchVersion).mockRejectedValue(new Error('blocked'))
+    render()
+    await vi.waitFor(() => expect(updateClient.fetchVersion).toHaveBeenCalled())
+    expect(screen.getAllByText('0.1.15')).toHaveLength(1)
+    expect(screen.queryByText(/unavailable|commit/i)).not.toBeInTheDocument()
+  })
+
+  test.each([
+    [{ commit: 'abc', branch: null }, 'Commit abc'],
+    [{ commit: null, branch: 'main' }, 'Branch main'],
+  ])('shows only what is known: %j', async (known, text) => {
+    vi.mocked(updateClient.fetchVersion).mockResolvedValue({ version: '0.1.15', ...known } as updateClient.VersionInfo)
+    render()
+    expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+
+  test('says what each update setting does and sends', () => {
+    render()
+    expect(toggle()).toHaveAccessibleDescription('Checks GitHub at most every 6 hours and sends nothing about you.')
+    expect(screen.getByRole('combobox', { name: 'Update channel' }))
+      .toHaveAccessibleDescription('Beta includes pre-releases. Stable has full releases only.')
   })
 })
