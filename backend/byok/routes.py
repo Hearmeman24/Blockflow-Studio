@@ -4,7 +4,9 @@ served by ``backend/job_routes.py`` at ``/api/jobs*``.
   GET  /api/providers/catalog                -> ledger.catalog_payload(configured)
   GET  /api/providers/balances[?refresh=1]   -> {ok, balances: [...]} (see balances.py; ~30 s cache)
   POST /api/generation/estimate              -> {ok, estimate: {...}} | {ok, estimate: null, unavailable:
-                                               {code, message}} (price ledger; no provider call)
+                                               {code, message}} (price ledger; no provider call).
+                                               With source "mcp", local reference videos are measured,
+                                               as for the MCP budget
   POST /api/providers/{provider}/validate-key -> {ok, valid, message, balance?, balance_unit?}
   POST /api/generation/validate              -> {ok, issues}
   POST /api/generation/submit                -> {ok: true, job} | 422/400/409 {ok: false, error, kind, issues}
@@ -35,7 +37,7 @@ from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from backend.byok import balances, ledger, pricing, references, service
+from backend.byok import balances, ledger, references, service
 from backend.byok.errors import ProviderError, redact
 from backend.byok.spec import canonical_reference
 
@@ -86,7 +88,7 @@ async def estimate_generation(request: Request) -> JSONResponse:
         return error
     if not isinstance(payload, dict):
         return _bad_body("The request body must be a JSON object.")
-    result = await run_in_threadpool(pricing.estimate_response, payload)
+    result = await run_in_threadpool(service.estimate_generation, payload)
     return JSONResponse({"ok": True, **result})
 
 

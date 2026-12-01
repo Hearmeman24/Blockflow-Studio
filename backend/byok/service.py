@@ -3,6 +3,7 @@
 Public API (no FastAPI imports; callable from routes, MCP or scripts):
 
 - ``validate_generation(payload) -> list[issue]``
+- ``estimate_generation(payload) -> estimate reply``
 - ``submit_generation(payload) -> job snapshot`` (raises ``GenerationError``)
 - ``submit_batch(payload) -> [job snapshot]``, all or nothing (same)
 - ``wait_for_job(job_id, timeout=None) -> job snapshot | None``
@@ -278,16 +279,33 @@ class _VideoLengths:
         return self._known[path]
 
 
+def _measured_estimate(payload: Mapping[str, Any], refs: Sequence[Reference],
+                       lengths: _VideoLengths) -> dict[str, Any]:
+    """``pricing.estimate_response`` with reference videos billed for their
+    measured length (of the file that is sent), never one from the payload.
+    ``refs`` are the payload's references, in order."""
+    return pricing.estimate_response(
+        payload, video_lengths=[lengths.of(ref.url) if ref.kind == "video" else None for ref in refs])
+
+
+def estimate_generation(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """The estimate route's reply. A request with ``source: "mcp"`` is priced as
+    the MCP budget prices the job, so cost caps and the budget agree. It may be
+    incomplete (no prompt, for example). No job, no provider call."""
+    if payload.get("source") != mcp_budget.SOURCE:
+        return pricing.estimate_response(payload)
+    raw = payload.get("references")
+    raw = raw if isinstance(raw, list) else []
+    return _measured_estimate(payload, [_coerce_reference(i, r, [])[0] for i, r in enumerate(raw)], _VideoLengths())
+
+
 def _estimate_usd(plan: _Plan, lengths: _VideoLengths) -> float | None:
-    """The backend's own estimate in US dollars; None when there is none. Priced
-    by the estimate route's code, except that reference videos are billed for
-    their measured length (of the file that is sent), never one from the
-    payload. Never fails the request."""
+    """The backend's own estimate in US dollars, the one an MCP estimate request
+    gets; None when there is none. Never fails the request."""
     try:
-        result = pricing.estimate_response(
+        result = _measured_estimate(
             {"provider": plan.provider, "model": plan.model, "mode": plan.mode, "params": plan.params,
-             "references": plan.raw_refs},
-            video_lengths=[lengths.of(ref.url) if ref.kind == "video" else None for ref in plan.refs])
+             "references": plan.raw_refs}, plan.refs, lengths)
         code = (result.get("unavailable") or {}).get("code")
         plan.video_length_unknown = code == pricing.INPUT_VIDEO_LENGTH_UNKNOWN
         return mcp_budget.usd_value(result["estimate"])

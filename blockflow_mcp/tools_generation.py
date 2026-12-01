@@ -111,7 +111,8 @@ def _validate(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _estimate(request: dict[str, Any]) -> dict[str, Any]:
-    status, body = get_client().post("/api/generation/estimate", json_body=request)
+    # The source makes the backend measure reference videos, as for the MCP budget.
+    status, body = get_client().post("/api/generation/estimate", json_body={**request, "source": SOURCE})
     body = checked(status, body, "Estimating the cost")
     return {"estimate": body.get("estimate"), "unavailable": body.get("unavailable")}
 
@@ -197,8 +198,9 @@ def estimate_cost(provider: str, model: str, mode: str, prompt: str = "", durati
     contacts the provider and never spends anything. Returns `estimate`
     (`amount`, `unit` such as credits or usd, `usd_equivalent`, `basis`,
     `confidence`, `source`) or `estimate: null` with `unavailable.message`
-    explaining why there is none. Same parameters as `generate`, including
-    character references."""
+    explaining why there is none. When the cost depends on a reference video's
+    length, the app measures local files; a `url` video has no estimate. Same
+    parameters as `generate`, including character references."""
     request = build_request(provider, model, mode, prompt, duration, resolution, aspect_ratio, settings, references)
     result = _estimate(request)
     return {"ok": True, **result, "usd": estimate_usd(result["estimate"])}
@@ -220,10 +222,10 @@ def generate(provider: str, model: str, mode: str, prompt: str = "", duration: i
     `max_cost_usd`. Also refused when it does not fit the user's MCP budget
     (see `mcp_budget` in every result): `budget_exceeded` (`error.budget` has
     `requested_usd` and, per limit in `exceeded`, what is left and when it
-    resets), `budget_unknown_cost` (a limit is set and there is no estimate, or
-    the cost depends on a reference video whose length the app could not
-    measure, such as a `url` one, even if `estimate_cost` gives a price;
+    resets), `budget_unknown_cost` (a limit is set and there is no estimate;
     `allow_unknown_cost` does not override it) or `budget_unavailable`.
+    There is no estimate when the cost depends on a reference video whose
+    length the app could not measure, such as a `url` one: use a local file.
 
     - provider / model / mode: from `list_models` / `get_model`.
     - prompt, duration (seconds), resolution, aspect_ratio, settings

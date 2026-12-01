@@ -141,6 +141,7 @@ def test_estimate_maps_parameters_and_returns_usd(backend):
                       "mcp_budget": "not_set"}
     [body] = backend.bodies("/api/generation/estimate")
     assert body == {"provider": "kie", "model": "seedance-2", "mode": "text_to_video", "references": [],
+                    "source": "mcp",  # priced as the MCP budget prices it
                     "params": {"prompt": "a fox", "duration": 5, "resolution": "720p", "aspect_ratio": "16:9",
                                "settings": {"generate_audio": False}}}
     assert "/api/generation/submit" not in backend.paths()

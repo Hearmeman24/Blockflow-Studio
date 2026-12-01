@@ -116,7 +116,7 @@ needs their explicit yes.
 |---|---|
 | `uv run app.py` exits 1 with "Port … is already in use", or doctor: `backend_port` or `frontend_port` `fail` (the message says whether it is another program, another BlockFlow copy, or this app failing), often the original BlockFlow app | Stop the other program, or start this one with `BACKEND_PORT=48001 FRONTEND_PORT=48000 uv run app.py` and register the MCP server with `-e BLOCKFLOW_URL=http://127.0.0.1:48001`. |
 | MCP tools missing, or every tool returns `error.kind: "backend_unreachable"` | The app must be running (step 2), and the client must be restarted after `claude mcp add`. Check `claude mcp list`; the `--directory` path must be the absolute repository path. |
-| `generate` refuses with `auth`, `unknown_cost`, `over_budget` or a `budget_...` error | `auth`: no key for that provider, back to step 3. `unknown_cost`: pick a model with an estimate. `over_budget`: the cap is below the estimate; ask the user before raising it. `budget_exceeded`, `budget_unknown_cost`, `budget_unavailable`: the user's MCP budget blocked it (`backend/mcp_budget.py`); only the user changes it, in the app. |
+| `generate` refuses with `auth`, `unknown_cost`, `over_budget` or a `budget_...` error | `auth`: no key for that provider, back to step 3. `unknown_cost`: pick a model with an estimate; when the error names a reference video's length, use a local file and check that ffprobe is installed. `over_budget`: the cap is below the estimate; ask the user before raising it. `budget_exceeded`, `budget_unknown_cost`, `budget_unavailable`: the user's MCP budget blocked it (`backend/mcp_budget.py`); only the user changes it, in the app. |
 
 ## Commands
 

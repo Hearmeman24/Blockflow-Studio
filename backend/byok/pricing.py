@@ -447,7 +447,8 @@ def explain_cost(provider: str, model_id: str, mode: str, params: Mapping[str, A
         estimate = _run(ctx, provider, model_id, mode, params, references)
         if ctx.video_lengths is not None and ctx.input_length_unknown:
             return None, {"code": INPUT_VIDEO_LENGTH_UNKNOWN,
-                          "message": "The cost depends on the length of a reference video, which is not known."}
+                          "message": "The cost depends on the length of a reference video, which could not be "
+                                     "measured (only local video files can be, and that needs ffprobe)."}
         return estimate, None
     except _Unpriceable as exc:
         try:
@@ -489,7 +490,7 @@ def estimate_response(payload: Any, *, video_lengths: Sequence[float | None] | N
     """``POST /api/generation/estimate`` body (same shape as validate) ->
     ``{"estimate": {...}}`` or ``{"estimate": None, "unavailable": {code, message}}``.
 
-    ``video_lengths`` (the MCP budget; the route never passes it) has one entry
+    ``video_lengths`` (MCP requests and the MCP budget only) has one entry
     per reference: the seconds to bill a video for, whatever its ``duration_s``
     says, or None when not known. A price that needs an unknown length is then
     unavailable (``INPUT_VIDEO_LENGTH_UNKNOWN``), not a lower bound."""

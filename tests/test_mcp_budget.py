@@ -599,11 +599,11 @@ def test_without_a_listed_price_the_length_is_not_blamed(kie, ffprobe):
     assert err.kind == "budget_unknown_cost" and "reference video" not in err.message
 
 
-def test_pipeline_jobs_and_the_estimate_route_never_run_ffprobe(kie, api, ffprobe):
-    payload = omni(local_video())
+def test_pipeline_jobs_and_estimates_never_run_ffprobe(kie, api, ffprobe):
+    payload = omni(local_video(), source="pipeline")
     route = api.post("/api/generation/estimate", json=payload).json()["estimate"]
     assert route["usd_equivalent"] == 0.95 and route["confidence"] == "partial"  # as before
-    job = service.submit_generation({**payload, "source": "pipeline"})
+    job = service.submit_generation(payload)
     assert "estimate_usd" not in job["request"] and ffprobe.calls == []
 
 
