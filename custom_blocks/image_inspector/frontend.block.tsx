@@ -1,7 +1,9 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { copyText } from '@/lib/clipboard'
 import { useSessionState } from '@/lib/use-session-state'
 import { pickFiles } from '@/lib/file-picker'
 import { postFile } from '@/lib/post-file'
@@ -13,6 +15,15 @@ import {
 
 const SAVE_LOCAL_ENDPOINT = '/api/blocks/upload_image_to_tmpfiles/save-local'
 const FILE_META_ENDPOINT = '/api/file-metadata'
+
+async function copyPrompt(prompt: string) {
+  try {
+    await copyText(prompt)
+    toast.success('Prompt copied.')
+  } catch {
+    toast.error('Could not copy the prompt. Select the text and copy it instead.')
+  }
+}
 
 interface ImageMeta {
   prompt?: string
@@ -243,7 +254,7 @@ function ImageInspectorBlock({ blockId, setOutput, registerExecute, setStatusMes
                         <button
                           type="button"
                           className="text-[9px] text-muted-foreground hover:text-foreground transition-colors"
-                          onClick={() => navigator.clipboard.writeText(current.meta!.prompt!)}
+                          onClick={() => void copyPrompt(current.meta!.prompt!)}
                         >
                           Copy
                         </button>

@@ -13,6 +13,7 @@ import { ChipTooltip } from '@/components/chip-tooltip'
 import { FavoriteButton } from '@/components/favorite-button'
 import { Button } from '@/components/ui/button'
 import { toggleRunFavorite } from '@/lib/api'
+import { copyText } from '@/lib/clipboard'
 import { useMutation } from '@/lib/mutation'
 import { usePipelineTabs } from '@/lib/pipeline/tabs-context'
 import type { RunEntry } from '@/lib/types'
@@ -93,7 +94,7 @@ export function CopyPromptButton({ name, prompt, className }: { name: string; pr
   }, [copied])
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(prompt)
+      await copyText(prompt)
       setCopied(true)
       toast.success('Prompt copied.')
     } catch {
