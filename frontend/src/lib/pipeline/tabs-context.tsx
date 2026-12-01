@@ -51,6 +51,8 @@ interface PipelineTabsContextValue {
   tabRunStates: Record<string, TabRunState>
   /** How each tab's last run ended (`cancelled` while a cancelled run unwinds). */
   tabRunOutcomes: Record<string, RunOutcome | null>
+  /** Tabs whose run is being checked before it starts; their run state is `running`. */
+  checkingTabs: Record<string, true>
   isAnyRunning: boolean
   availableFlows: FlowEntry[]
   setActiveTabId: (id: string) => void
@@ -177,6 +179,7 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
   const [availableFlows, setAvailableFlows] = useState<FlowEntry[]>([])
   const [tabRuntimeInfos, setTabRuntimeInfos] = useState<Record<string, TabRuntimeInfo>>({})
   const [tabRunOutcomes, setTabRunOutcomes] = useState<Record<string, RunOutcome | null>>({})
+  const [checkingTabs, setCheckingTabs] = useState<Record<string, true>>({})
   const [loopStates, setLoopStates] = useState<Record<string, LoopState>>({})
   const loopStatesRef = useRef<Record<string, LoopState>>({})
   /** Tabs closed in this session: a run that unwinds after its tab closed publishes nothing. */
@@ -324,6 +327,12 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
         delete nextOutcomes[id]
         return nextOutcomes
       })
+      setCheckingTabs((prevChecking) => {
+        if (!(id in prevChecking)) return prevChecking
+        const nextChecking = { ...prevChecking }
+        delete nextChecking[id]
+        return nextChecking
+      })
       setTabRuntimeInfos((prevInfos) => {
         const nextInfos = { ...prevInfos }
         delete nextInfos[id]
@@ -358,6 +367,13 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
     if (removedTabsRef.current.has(tabId)) return
     setTabRunStates((prev) => (prev[tabId] === run.state ? prev : { ...prev, [tabId]: run.state }))
     setTabRunOutcomes((prev) => (prev[tabId] === run.outcome ? prev : { ...prev, [tabId]: run.outcome }))
+    setCheckingTabs((prev) => {
+      if ((prev[tabId] ?? false) === (run.checking ?? false)) return prev
+      const next = { ...prev }
+      if (run.checking) next[tabId] = true
+      else delete next[tabId]
+      return next
+    })
     // Whoever cancelled the run (Stop, the job manager, closing the tab), the loop stops.
     if (run.outcome === 'cancelled') dispatchLoop(tabId, { type: 'runCancelled' })
   }, [dispatchLoop])
@@ -606,6 +622,7 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
         activeTabId,
         tabRunStates,
         tabRunOutcomes,
+        checkingTabs,
         isAnyRunning,
         availableFlows,
         setActiveTabId,

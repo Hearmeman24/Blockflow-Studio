@@ -31,6 +31,7 @@ import {
 } from './registry'
 import { toast } from 'sonner'
 import {
+  exportBlockConfig,
   exportFlow as exportFlowIO,
   importFlowWithReport,
   type FlowImportOutcome,
@@ -38,7 +39,8 @@ import {
 import { findRunBlockingUnsupportedBlocks, formatUnsupportedRunMessage } from './legacy-blocks'
 import { createRunSnapshot, holdsGeneratedOutput } from './run-snapshot'
 import { selectedSourceIds } from './source-resolution'
-import { findRunBlockers, formatRunBlockerMessage } from './run-blockers'
+import { findRunBlockers, formatRunBlockerMessage, type FoundRunBlocker } from './run-blockers'
+import { getRunPreflight, runPreflights, type PlannedPreflight } from './run-preflight'
 import {
   walkBlocks,
   findBlockInTree,
@@ -55,7 +57,6 @@ import { abortPoll, hasActivePoll, subscribePolls } from './job-poller'
 import {
   canStartRun,
   initialRunPhase,
-  isCurrentRun,
   runtimeOf,
   tabRunOf,
   transitionRun,
@@ -196,6 +197,163 @@ function sameItems(a: unknown[], b: unknown[]): boolean {
   } catch {
     return false
   }
+}
+
+// ---- What a run does with each block ----
+//
+// The runner and the plan of which blocks to check before a run both use
+// these, so they cannot disagree about what Continue runs again.
+
+type ReadonlyBlockStates = ReadonlyMap<string, BlockState>
+
+/** Whether a Continue run keeps a block: it completed, with outputs. */
+function isKeptByContinue(state: BlockState | undefined): state is BlockState {
+  return state?.status === 'completed' && Object.keys(state.outputs).length > 0
+}
+
+/** The states a run starts from: Continue keeps completed blocks, everything else is reset. */
+function startingStates(blocks: PipelineBlock[], prevStates: ReadonlyBlockStates, continueMode: boolean): Map<string, BlockState> {
+  const states = new Map<string, BlockState>()
+  for (const block of walkBlocks(blocks)) {
+    const prev = prevStates.get(block.id)
+    states.set(block.id, continueMode && isKeptByContinue(prev) ? prev : { status: 'idle', outputs: {} })
+  }
+  return states
+}
+
+/** The iterator's list, or null when its output is not a list of several items. */
+function iterationInput(block: PipelineBlock, states: ReadonlyBlockStates): { portName: string; items: unknown[] } | null {
+  const iterDef = getBlockDef(block.type)
+  if (!iterDef?.iterator) return null
+  // Auto-detect which output port has an array if iteratorOutput is not specified
+  let portName = iterDef.iteratorOutput ?? ''
+  const blockOutputs = states.get(block.id)?.outputs ?? {}
+  if (!portName) {
+    // Find the first output port that contains an array with >1 items
+    for (const port of iterDef.outputs) {
+      const val = blockOutputs[port.name]
+      if (Array.isArray(val) && val.length > 1) {
+        portName = port.name
+        break
+      }
+    }
+    // Fallback to first output port
+    if (!portName) portName = iterDef.outputs[0]?.name ?? ''
+  }
+  const items = blockOutputs[portName]
+  return Array.isArray(items) && items.length > 1 ? { portName, items } : null
+}
+
+/** Every block the iteration of `chain[idx]` runs once per item: the rest of the chain and the iterator's branches. */
+function iterationDownstream(chain: PipelineBlock[], idx: number): PipelineBlock[] {
+  const blocks = [...walkBlocks(chain.slice(idx + 1))]
+  for (const branch of chain[idx].branches ?? []) blocks.push(...walkBlocks(branch))
+  return blocks
+}
+
+/**
+ * Whether Continue has work in a completed iterator's iteration: an item
+ * that did not complete last time, or (with no record of the last
+ * iteration, as after a reload) a downstream block that did not complete.
+ */
+function iterationNeedsContinue(
+  chain: PipelineBlock[],
+  idx: number,
+  items: unknown[],
+  states: ReadonlyBlockStates,
+  previous: IterationRecord | undefined,
+): boolean {
+  if (previous && sameItems(previous.items, items)) return previous.completed.some((outputs) => outputs === null)
+  return iterationDownstream(chain, idx).some((b) => {
+    if (b.disabled) return false
+    const status = states.get(b.id)?.status
+    return status !== 'completed' && status !== 'skipped'
+  })
+}
+
+/**
+ * The blocks a run that starts from `states` executes, in order. A disabled
+ * block is skipped with its branches, and a block Continue keeps is skipped but
+ * not its branches. An iteration resets the blocks after it, kept ones too: one
+ * that Continue picks up again, or that of an iterator about to run. How many
+ * items that iterator will give is not known yet, so its blocks are included.
+ */
+function blocksToRun(
+  blocks: PipelineBlock[],
+  states: ReadonlyBlockStates,
+  iterations: ReadonlyMap<string, IterationRecord>,
+): PipelineBlock[] {
+  const found: PipelineBlock[] = []
+  const visit = (chain: PipelineBlock[], iterated: boolean) => {
+    let resets = iterated
+    chain.forEach((block, idx) => {
+      if (block.disabled) return
+      if (resets || !isKeptByContinue(states.get(block.id))) {
+        found.push(block)
+        if (getBlockDef(block.type)?.iterator) resets = true
+      } else {
+        const input = iterationInput(block, states)
+        if (input) resets = iterationNeedsContinue(chain, idx, input.items, states, iterations.get(block.id))
+      }
+      for (const branch of block.branches ?? []) visit(branch, resets)
+    })
+  }
+  visit(blocks, false)
+  return found
+}
+
+/** The preflights registered for these blocks. */
+function planPreflights(blocks: PipelineBlock[]): PlannedPreflight[] {
+  const planned: PlannedPreflight[] = []
+  for (const block of blocks) {
+    const check = getRunPreflight(block.id)
+    if (check) planned.push({ blockId: block.id, label: block.label || getNodeType(block.type)?.label || block.type, check })
+  }
+  return planned
+}
+
+/** What stops a run from starting right now, as the message to show, or null. `refusals` are the preflights'. */
+function startProblem(blocks: PipelineBlock[], refusals: readonly FoundRunBlocker[] = []): string | null {
+  // A block with no registered type has no execute function; the runner
+  // would silently pass through it. Refuse to start instead.
+  const unsupported = findRunBlockingUnsupportedBlocks(blocks)
+  if (unsupported.length > 0) return formatUnsupportedRunMessage(unsupported)
+  // Broken references and over-limit loaders would fail mid-run; say so up front.
+  const found = new Map(findRunBlockers(blocks).map((blocker) => [blocker.blockId, blocker]))
+  for (const refusal of refusals) {
+    // A block may report the same problem both ways.
+    const messages = new Set([...found.get(refusal.blockId)?.messages ?? [], ...refusal.messages])
+    found.set(refusal.blockId, { ...refusal, messages: [...messages] })
+  }
+  return found.size > 0 ? formatRunBlockerMessage([...found.values()]) : null
+}
+
+const PIPELINE_CHANGED_MESSAGE = 'Pipeline not started: the pipeline changed while it was being checked. Run it again.'
+
+/**
+ * What each block is about to run with, by id and in order: its settings and
+ * the blocks each of its inputs reads. Not its label, which changes nothing it
+ * runs, nor the result it writes itself (`resultConfigKeys`).
+ */
+function describeRun(
+  planned: PipelineBlock[],
+  blocks: PipelineBlock[],
+  hints: Record<string, string>,
+): Map<string, string> {
+  return new Map(planned.map((block) => {
+    const ancestors = findBlockInTree(blocks, block.id)?.ancestors ?? []
+    const kinds = getProvidedOutputKinds(ancestors, hints)
+    const inputs = (getNodeType(block.type)?.inputs ?? []).map((port) => {
+      const producers = ancestors
+        .filter((a, i) => !a.disabled && kinds[i].includes(canonicalizePortKind(port.kind)))
+        .map((a) => a.id)
+      const sources = selectedSourceIds(block, port.name, producers).filter((id) => producers.includes(id))
+      return [port.name, block.sourceModes?.[port.name] ?? 'closest', sources]
+    })
+    const results = getBlockDef(block.type)?.resultConfigKeys ?? []
+    const settings = Object.entries(exportBlockConfig(block) ?? {}).filter(([key]) => !results.includes(key))
+    return [block.id, JSON.stringify([settings, inputs])]
+  }))
 }
 
 // ---- Upstream producer info (for source selector UI) ----
@@ -369,6 +527,7 @@ interface PipelineContextValue {
   registerBlockExecute: (blockId: string, fn: ExecuteFn) => void
   /** Hint which output port is active for a block (narrows add-block menu). */
   setOutputHint: (blockId: string, activePortName: string) => void
+  /** `hadError` is also true when the run did not start: something blocks it, or its checks were stopped. */
   runPipeline: (opts?: { continueFromExisting?: boolean }) => Promise<{ hadError: boolean }>
   cancelPipeline: () => void
   /** Whether any block has completed outputs from a previous run (enables "Continue" mode). */
@@ -489,6 +648,8 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
   ))
   const runPhaseRef = useRef<RunPhase>(runPhase)
   const lastRunIdRef = useRef(0)
+  /** The last run that started (a run being checked has not): the one that may write the block states. */
+  const statesRunIdRef = useRef(0)
   const { isRunning, runningBlockId } = runtimeOf(runPhase)
   const [pipeline, setPipeline] = useState<Pipeline>(() => {
     // If flowJson provided, import it immediately. Callers that open flows
@@ -548,7 +709,9 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     persistRuntimeSnapshot(blockStatesRef.current, next)
     const before = tabRunOf(prev)
     const after = tabRunOf(next)
-    if (before.state !== after.state || before.outcome !== after.outcome) publishTabRun(tabId, after)
+    if (before.state !== after.state || before.outcome !== after.outcome || before.checking !== after.checking) {
+      publishTabRun(tabId, after)
+    }
     return next
   }, [persistRuntimeSnapshot, publishTabRun, tabId])
 
@@ -565,8 +728,8 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     if (leftoverSweepRef.current) clearTimeout(leftoverSweepRef.current)
     leftoverSweepRef.current = setTimeout(() => {
       leftoverSweepRef.current = null
-      // A run started since then owns the block states.
-      if (runPhaseRef.current.kind !== 'idle') return
+      // A run started since then owns the block states; one being checked has not started.
+      if (runPhaseRef.current.kind !== 'idle' && runPhaseRef.current.kind !== 'checking') return
       const next = interruptRunningBlocks(blockStatesRef.current, end)
       if (next === blockStatesRef.current) return
       blockStatesRef.current = next
@@ -612,6 +775,11 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
   useEffect(() => {
     blockStatesRef.current = blockStates
   }, [blockStates])
+
+  const outputHintsRef = useRef(outputHints)
+  useEffect(() => {
+    outputHintsRef.current = outputHints
+  }, [outputHints])
 
   useEffect(() => {
     savePipelineRuntime(tabId, {
@@ -749,6 +917,10 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     },
     [resolveInputsForBlocks],
   )
+  const resolveInputsRef = useRef(resolveInputs)
+  useEffect(() => {
+    resolveInputsRef.current = resolveInputs
+  }, [resolveInputs])
 
   const getInputsForBlock = useCallback(
     (blockId: string): Record<string, unknown> => {
@@ -1133,6 +1305,12 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
 
   const cancelPipeline = useCallback(() => {
     const phase = runPhaseRef.current
+    // No block has run, so there are no polls or block states to end.
+    if (phase.kind === 'checking') {
+      phase.controller.abort()
+      dispatchRun({ type: 'cancel' })
+      return
+    }
     // Abort only polls belonging to this tab's blocks (not all tabs), including
     // the blocks a reload resumed, which a flow import may have replaced.
     const pollBlockIds = new Set([...walkBlocks(pipelineRef.current.blocks)].map((block) => block.id))
@@ -1147,17 +1325,9 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
 
   const runPipeline = useCallback(async (opts?: { continueFromExisting?: boolean }): Promise<{ hadError: boolean }> => {
     if (!canStartRun(runPhaseRef.current)) return { hadError: false }
-    // A block with no registered type has no execute function; the runner
-    // would silently pass through it. Refuse to start instead.
-    const unsupportedBlockers = findRunBlockingUnsupportedBlocks(pipelineRef.current.blocks)
-    if (unsupportedBlockers.length > 0) {
-      toast.error(formatUnsupportedRunMessage(unsupportedBlockers))
-      return { hadError: true }
-    }
-    // Broken references and over-limit loaders would fail mid-run; say so up front.
-    const knownBlockers = findRunBlockers(pipelineRef.current.blocks)
-    if (knownBlockers.length > 0) {
-      toast.error(formatRunBlockerMessage(knownBlockers))
+    const problem = startProblem(pipelineRef.current.blocks)
+    if (problem) {
+      toast.error(problem)
       return { hadError: true }
     }
     const continueMode = opts?.continueFromExisting ?? false
@@ -1166,26 +1336,64 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     // This run's own signal: every cancel check in this run reads it, never shared state.
     const signal = runAbortController.signal
 
+    // Until every preflight has passed, no block runs and nothing the previous
+    // run left changes. With no preflight, nothing here waits.
+    const planRun = () => {
+      const current = pipelineRef.current.blocks
+      const toRun = blocksToRun(
+        current,
+        startingStates(current, blockStatesRef.current, continueMode),
+        iterationRecordsRef.current,
+      )
+      return {
+        preflights: planPreflights(toRun),
+        describe: () => describeRun(toRun, current, outputHintsRef.current),
+      }
+    }
+    const { preflights, describe } = planRun()
+    const withPreflights = preflights.length > 0
+    if (withPreflights) {
+      const before = describe()
+      let passed = false
+      dispatchRun({ type: 'start', runId, controller: runAbortController, withPreflights })
+      try {
+        const refusals = await runPreflights(preflights, signal)
+        // Stopped. `hadError`, so a loop does not go on: nothing ran.
+        if (refusals === null || signal.aborted) return { hadError: true }
+
+        // The pipeline may have been edited meanwhile: a refusal counts only
+        // while its block is still about to run with what was checked.
+        const now = planRun()
+        const after = now.describe()
+        const changed = JSON.stringify([...before]) !== JSON.stringify([...after])
+          || preflights.map((p) => p.blockId).join() !== now.preflights.map((p) => p.blockId).join()
+        const stillTrue = refusals.filter(({ blockId }) => before.get(blockId) === after.get(blockId))
+        const refusal = startProblem(pipelineRef.current.blocks, stillTrue) ?? (changed ? PIPELINE_CHANGED_MESSAGE : null)
+        if (refusal) {
+          toast.error(refusal)
+          return { hadError: true }
+        }
+        passed = true
+      } finally {
+        // Also if anything above throws. Nothing to do after a Stop.
+        if (!passed) dispatchRun({ type: 'refused', runId })
+      }
+    }
+    // After a wait, the inputs are resolved with the output hints as they are now.
+    const resolveRunInputs = withPreflights ? resolveInputsRef.current : resolveInputs
+
     const blocks = pipelineRef.current.blocks
     // The saved run describes these blocks, whatever is added, removed or edited mid-run.
     const runSnapshot = createRunSnapshot(pipelineRef.current)
-    dispatchRun({ type: 'start', runId, controller: runAbortController })
+    dispatchRun(withPreflights ? { type: 'passed', runId } : { type: 'start', runId, controller: runAbortController })
+    statesRunIdRef.current = runId
     const startTime = Date.now()
 
     // A fresh run forgets earlier iterations; a Continue run picks them up.
     if (!continueMode) iterationRecordsRef.current.clear()
 
     // In continue mode, preserve completed blocks; otherwise reset all
-    const freshStates = new Map<string, BlockState>()
-    const prevStates = blockStatesRef.current
-    for (const block of walkBlocks(blocks)) {
-      const prev = prevStates.get(block.id)
-      if (continueMode && prev && prev.status === 'completed' && Object.keys(prev.outputs).length > 0) {
-        freshStates.set(block.id, prev)
-      } else {
-        freshStates.set(block.id, { status: 'idle', outputs: {} })
-      }
-    }
+    const freshStates = startingStates(blocks, blockStatesRef.current, continueMode)
     setBlockStates(freshStates)
     blockStatesRef.current = freshStates
     persistRuntimeSnapshot(freshStates)
@@ -1204,8 +1412,10 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     // shared block states cannot change what this run saves.
     const record = new Map<string, BlockState>(freshStates)
     // Whether this run still owns the tab's block states: false once a newer
-    // run has started, and then this run writes only to its own record.
-    const ownsStates = () => isCurrentRun(runPhaseRef.current, runId)
+    // run has started, and then this run writes only to its own record. A
+    // newer run that is only being checked has not started, so a cancelled run
+    // can still mark the block it interrupted.
+    const ownsStates = () => statesRunIdRef.current === runId
 
     const writeStatus = (blockId: string, status: BlockStatus, error?: string) => {
       const owns = ownsStates()
@@ -1250,51 +1460,6 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         }
       }
       return `Item ${index + 1}`
-    }
-
-    /** The iterator's list, or null when its output is not a list of several items. */
-    function iterationInput(block: PipelineBlock): { portName: string; items: unknown[] } | null {
-      const iterDef = getBlockDef(block.type)
-      if (!iterDef?.iterator) return null
-      // Auto-detect which output port has an array if iteratorOutput is not specified
-      let portName = iterDef.iteratorOutput ?? ''
-      const blockOutputs = record.get(block.id)?.outputs ?? {}
-      if (!portName) {
-        // Find the first output port that contains an array with >1 items
-        for (const port of iterDef.outputs) {
-          const val = blockOutputs[port.name]
-          if (Array.isArray(val) && val.length > 1) {
-            portName = port.name
-            break
-          }
-        }
-        // Fallback to first output port
-        if (!portName) portName = iterDef.outputs[0]?.name ?? ''
-      }
-      const items = blockOutputs[portName]
-      return Array.isArray(items) && items.length > 1 ? { portName, items } : null
-    }
-
-    /** Every block the iteration of `chain[idx]` runs once per item: the rest of the chain and the iterator's branches. */
-    function iterationDownstream(chain: PipelineBlock[], idx: number): PipelineBlock[] {
-      const blocks = [...walkBlocks(chain.slice(idx + 1))]
-      for (const branch of chain[idx].branches ?? []) blocks.push(...walkBlocks(branch))
-      return blocks
-    }
-
-    /**
-     * Whether Continue has work in a completed iterator's iteration: an item
-     * that did not complete last time, or (with no record of the last
-     * iteration, as after a reload) a downstream block that did not complete.
-     */
-    function iterationNeedsContinue(chain: PipelineBlock[], idx: number, items: unknown[]): boolean {
-      const previous = iterationRecordsRef.current.get(chain[idx].id)
-      if (previous && sameItems(previous.items, items)) return previous.completed.some((outputs) => outputs === null)
-      return iterationDownstream(chain, idx).some((b) => {
-        if (b.disabled) return false
-        const status = record.get(b.id)?.status
-        return status !== 'completed' && status !== 'skipped'
-      })
     }
 
     /**
@@ -1474,12 +1639,11 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         }
 
         // In continue mode, skip blocks that already completed with outputs
-        const existingState = record.get(block.id)
-        if (continueMode && existingState?.status === 'completed' && Object.keys(existingState.outputs).length > 0) {
+        if (continueMode && isKeptByContinue(record.get(block.id))) {
           completedBlockExecutions++
           // A completed iterator whose iteration has unfinished items runs those items again.
-          const input = iterationInput(block)
-          if (input && iterationNeedsContinue(chain, idx, input.items)) {
+          const input = iterationInput(block, record)
+          if (input && iterationNeedsContinue(chain, idx, input.items, record, iterationRecordsRef.current.get(block.id))) {
             const outcome = await iterate(chain, idx, input, true)
             chainError ??= outcome.error
             break
@@ -1499,7 +1663,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         setTabRuntimeInfo(tabId, { runningBlockLabel: block.label || blockDef_?.label || block.type })
 
         const executeFn = executeFns.current.get(block.id)
-        const freshInputs = resolveInputs(block.id, blockStatesRef.current)
+        const freshInputs = resolveRunInputs(block.id, blockStatesRef.current)
         runSnapshot.started(block)
         try {
           validateBindingRequirements(block, freshInputs)
@@ -1549,7 +1713,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         }
 
         // After executing this block, check if it's an iterator
-        const input = iterationInput(block)
+        const input = iterationInput(block, record)
         if (input) {
           const outcome = await iterate(chain, idx, input, false)
           chainError ??= outcome.error
@@ -1629,7 +1793,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       return { hadError }
     } finally {
       // A run cancelled and replaced by a newer one leaves that run's state alone.
-      if (isCurrentRun(runPhaseRef.current, runId)) {
+      if (ownsStates()) {
         setIterationStates(new Map())
         setTabRuntimeInfo(tabId, {})
       }
@@ -1797,6 +1961,11 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
   useEffect(() => { runPipelineRef.current = runPipeline }, [runPipeline])
   const cancelPipelineRef = useRef(cancelPipeline)
   useEffect(() => { cancelPipelineRef.current = cancelPipeline }, [cancelPipeline])
+
+  // A tab that unmounts while its run is checked never starts that run.
+  useEffect(() => () => {
+    if (runPhaseRef.current.kind === 'checking') cancelPipelineRef.current()
+  }, [])
 
   // Register actions with tabs context
   useEffect(() => {

@@ -1,8 +1,9 @@
 'use client'
 
-import { fetchReadiness } from '@/lib/remote-comfyui/api'
+import { RefreshCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import type { MissingItem, Readiness } from '@/lib/remote-comfyui/types'
-import { useResource, type Resource } from '@/lib/resource'
+import type { Resource } from '@/lib/resource'
 import type { RemoteReadinessStatus } from '@/lib/status'
 import { cn } from '@/lib/utils'
 
@@ -48,18 +49,27 @@ function view(resource: Resource<Readiness>): { tone: string; text: string } {
   }
 }
 
-/** One workflow's readiness, checked once when mounted. Render it with
- * `key={workflowId}` and only while the workflow list is current, so a result
- * never shows for another workflow or from before a refresh. */
-export function WorkflowReadiness({ workflowId }: { workflowId: string }) {
-  const { resource } = useResource((signal) => fetchReadiness(workflowId, signal), [workflowId])
-  return <ReadinessLine resource={resource} />
-}
-
-/** The line itself. While the workflow list refreshes it is shown as loading. */
-export function ReadinessLine({ resource }: { resource: Resource<Readiness> }) {
-  const { tone, text } = view(resource)
+/** Whether the chosen workflow can run now, with a way to check again (models may still be downloading). */
+export function WorkflowReadiness({ readiness, onRecheck }: { readiness: Resource<Readiness>; onRecheck: () => void }) {
+  const { tone, text } = view(readiness)
   return (
-    <p role="status" data-testid="remote-readiness" className={cn('text-2xs break-words', tone)}>{text}</p>
+    <div className="flex min-w-0 items-center justify-between gap-2">
+      <p role="status" data-testid="remote-readiness" className={cn('text-2xs min-w-0 break-words', tone)}>{text}</p>
+      {readiness.kind === 'error' ? (
+        <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={onRecheck}>Try again</Button>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          className="shrink-0"
+          aria-label="Check readiness again"
+          disabled={readiness.kind === 'loading'}
+          onClick={onRecheck}
+        >
+          <RefreshCw aria-hidden className={cn(readiness.kind === 'loading' && 'motion-safe:animate-spin')} />
+        </Button>
+      )}
+    </div>
   )
 }

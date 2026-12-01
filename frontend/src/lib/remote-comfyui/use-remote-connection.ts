@@ -1,5 +1,6 @@
 'use client'
 
+import { useCallback } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 import { useMutation } from '@/lib/mutation'
 import { fromSWR } from '@/lib/resource'
@@ -7,33 +8,30 @@ import { CONNECTION_URL, clearConnection, fetchConnection, saveConnection } from
 import type { RemoteConnection } from './types'
 
 /**
- * `revision` goes up with every save or removal in this page. Two pods can
- * have the same masked label, so it is what tells blocks to read everything
- * from the pod again.
+ * The connection every Remote ComfyUI block shares, cached by SWR, which reads
+ * it again when the page gets focus. Another page or device can change it:
+ * its `key` says whether it is still the same pod (two pods can have the same
+ * label).
  */
-export interface SharedConnection {
-  connection: RemoteConnection
-  revision: number
-}
-
-let revision = 0
-
-/** The connection every Remote ComfyUI block shares, cached by SWR. */
 export function useRemoteConnection() {
   const { mutate: mutateCache } = useSWRConfig()
-  const { data, error, mutate } = useSWR<SharedConnection, Error>(
-    CONNECTION_URL,
-    async () => ({ connection: await fetchConnection(), revision }),
-    { shouldRetryOnError: false },
-  )
+  const { data, error, mutate } = useSWR<RemoteConnection, Error>(CONNECTION_URL, fetchConnection, {
+    shouldRetryOnError: false,
+  })
   const share = async (write: Promise<RemoteConnection>) => {
-    const connection = await write
-    revision += 1
-    await mutateCache(CONNECTION_URL, { connection, revision }, { revalidate: false })
+    await mutateCache(CONNECTION_URL, await write, { revalidate: false })
   }
+  /** Read it again now. Never rejects: a failure keeps what is known. */
+  const reread = useCallback(async () => {
+    try {
+      await mutate()
+    } catch {
+      // The connection on screen stays.
+    }
+  }, [mutate])
   return {
     resource: fromSWR({ data, error }),
-    retry: () => void mutate(),
+    reread,
     save: useMutation((url: string) => share(saveConnection(url))),
     clear: useMutation(() => share(clearConnection())),
   }

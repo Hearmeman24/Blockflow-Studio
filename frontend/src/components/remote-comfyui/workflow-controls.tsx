@@ -20,10 +20,12 @@ interface WorkflowControlsProps {
   controls: RemoteControl[]
   drafts: ControlDrafts
   onChange: (name: string, draft: ControlDraft) => void
+  /** What the backend said about a control's current value. */
+  serverError: (name: string) => string | null
 }
 
 /** One field per control in the workflow's manifest. */
-export function WorkflowControls({ controls, drafts, onChange }: WorkflowControlsProps) {
+export function WorkflowControls({ controls, drafts, onChange, serverError }: WorkflowControlsProps) {
   if (controls.length === 0) return null
   return (
     <div className="grid grid-cols-2 gap-2">
@@ -33,6 +35,7 @@ export function WorkflowControls({ controls, drafts, onChange }: WorkflowControl
           control={control}
           draft={controlDraft(drafts, control.name)}
           onChange={(draft) => onChange(control.name, draft)}
+          serverError={serverError(control.name)}
         />
       ))}
     </div>
@@ -43,13 +46,14 @@ interface FieldProps<C extends RemoteControl> {
   control: C
   draft: ControlDraft | undefined
   onChange: (draft: ControlDraft) => void
+  serverError: string | null
 }
 
-function ControlField({ control, draft, onChange }: FieldProps<RemoteControl>) {
+function ControlField({ control, ...field }: FieldProps<RemoteControl>) {
   switch (control.type) {
-    case 'select': return <SelectField control={control} draft={draft} onChange={onChange} />
-    case 'integer': return <IntegerField control={control} draft={draft} onChange={onChange} />
-    case 'seed': return <SeedField control={control} draft={draft} onChange={onChange} />
+    case 'select': return <SelectField control={control} {...field} />
+    case 'integer': return <IntegerField control={control} {...field} />
+    case 'seed': return <SeedField control={control} {...field} />
     default: {
       const unknown: never = control
       return unknown
@@ -57,14 +61,15 @@ function ControlField({ control, draft, onChange }: FieldProps<RemoteControl>) {
   }
 }
 
-function errorOf(control: RemoteControl, draft: ControlDraft | undefined): string | null {
+function errorOf({ control, draft, serverError }: FieldProps<RemoteControl>): string | null {
   const read = readControl(control, draft)
-  return read.ok ? null : read.message
+  return read.ok ? serverError : read.message
 }
 
-function SelectField({ control, draft, onChange }: FieldProps<SelectControl>) {
+function SelectField(props: FieldProps<SelectControl>) {
+  const { control, draft, onChange } = props
   const id = useId()
-  const error = errorOf(control, draft)
+  const error = errorOf(props)
   const value = String(draft === undefined ? control.default : draft)
   const listed = control.options.includes(value)
   return (
@@ -118,7 +123,8 @@ function WholeNumberInput({ id, control, value, error, onChange }: {
   )
 }
 
-function IntegerField({ control, draft, onChange }: FieldProps<IntegerControl>) {
+function IntegerField(props: FieldProps<IntegerControl>) {
+  const { control, draft, onChange } = props
   const id = useId()
   return (
     <BlockField label={control.unit ? `${control.label} (${control.unit})` : control.label} htmlFor={id}>
@@ -126,16 +132,18 @@ function IntegerField({ control, draft, onChange }: FieldProps<IntegerControl>) 
         id={id}
         control={control}
         value={String(draft === undefined ? control.default : draft ?? '')}
-        error={errorOf(control, draft)}
+        error={errorOf(props)}
         onChange={onChange}
       />
     </BlockField>
   )
 }
 
-function SeedField({ control, draft, onChange }: FieldProps<SeedControl>) {
+function SeedField(props: FieldProps<SeedControl>) {
+  const { control, draft, onChange } = props
   const id = useId()
   const random = draft === undefined || draft === null
+  const error = errorOf(props)
   return (
     <div className="col-span-2 space-y-2">
       <label className="text-2xs flex items-center justify-between gap-2">
@@ -147,9 +155,11 @@ function SeedField({ control, draft, onChange }: FieldProps<SeedControl>) {
           onCheckedChange={(on) => onChange(on ? null : randomSeed(control))}
         />
       </label>
-      {!random && (
+      {random ? (
+        <FieldError id={`${id}-error`} message={error} />
+      ) : (
         <BlockField label={control.label} htmlFor={id}>
-          <WholeNumberInput id={id} control={control} value={String(draft)} error={errorOf(control, draft)} onChange={onChange} />
+          <WholeNumberInput id={id} control={control} value={String(draft)} error={error} onChange={onChange} />
         </BlockField>
       )}
     </div>

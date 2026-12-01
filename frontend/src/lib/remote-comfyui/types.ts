@@ -6,6 +6,8 @@ export interface RemoteConnection {
   configured: boolean
   /** Masked: the pod's address itself never reaches the frontend. */
   label: string | null
+  /** Changes exactly when the pod's address does. Null unless configured. */
+  key: string | null
 }
 
 export const REMOTE_INPUT_KINDS = ['text', 'image', 'video', 'audio'] as const
@@ -48,6 +50,20 @@ export interface SeedControl {
 
 export type RemoteControl = SelectControl | IntegerControl | SeedControl
 
+/** The limits of a workflow's LoRA list. `min` and `max_strength` are for the strength, `max` for the number of LoRAs. */
+export interface RemoteLoras {
+  max: number
+  min: number
+  max_strength: number
+  step: number
+  default: number
+}
+
+export interface RunLora {
+  name: string
+  strength: number
+}
+
 export interface RemoteWorkflow {
   id: string
   version: number
@@ -55,6 +71,10 @@ export interface RemoteWorkflow {
   inputs: RemoteInput[]
   controls: RemoteControl[]
   output_kind: RemoteOutputKind
+  /** Null when the user can't add LoRAs to it. */
+  loras: RemoteLoras | null
+  /** Changes when anything in the labelled workflow does. */
+  digest: string
 }
 
 export interface SkippedWorkflow {
@@ -63,6 +83,10 @@ export interface SkippedWorkflow {
 }
 
 export interface WorkflowList {
+  /** The `key` of the connection it was read from. */
+  pod: string
+  /** A workflow may be missing: something on the pod could not be read. */
+  incomplete: boolean
   workflows: RemoteWorkflow[]
   skipped: SkippedWorkflow[]
 }
@@ -76,7 +100,42 @@ export interface MissingItem {
 
 export interface Readiness {
   workflow_id: string
+  /** The `key` of the connection it was checked on. */
+  pod: string
+  /** Of the workflow that was checked; null when it was not found. */
+  digest: string | null
   status: RemoteReadinessStatus
   missing: MissingItem[]
   message: string | null
+  /** The exact names on the pod. Null when the workflow takes none or they could not be read. */
+  loras: string[] | null
+  /** There are more LoRAs than `loras` lists. */
+  loras_truncated: boolean
+}
+
+/**
+ * One problem with a run request. `field` is "inputs.<name>", "settings.<name>",
+ * "loras", "loras.<index>.name", "loras.<index>.strength" or something else.
+ */
+export interface RunIssue {
+  field: string
+  message: string
+}
+
+export interface RemoteRunRequest {
+  workflow_id: string
+  /** The pod and the workflow the user was looking at: the backend refuses anything else. */
+  pod: string
+  digest: string
+  inputs: Record<string, string>
+  /** A null seed is a random one, drawn by the backend. */
+  settings: Record<string, string | number | null>
+  /** In the order they are applied. */
+  loras: RunLora[]
+}
+
+/** What the check before a run sends. `POST /runs` itself refuses `pending_inputs`. */
+export interface RemoteRunCheck extends RemoteRunRequest {
+  /** Inputs that get their value from an earlier block in this run. They have none in `inputs`. */
+  pending_inputs: string[]
 }

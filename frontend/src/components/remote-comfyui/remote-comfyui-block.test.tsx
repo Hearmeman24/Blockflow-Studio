@@ -3,99 +3,35 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import '@/components/pipeline/custom_blocks/_register'
 import { getBlockDef } from '@/lib/pipeline/registry'
 import { getRunBlockers } from '@/lib/pipeline/run-blockers'
-import type { Readiness, RemoteConnection, RemoteWorkflow } from '@/lib/remote-comfyui/types'
-import { blockProps, latestExecute, renderGenerationBlock } from '@/test-utils/byok-harness'
-
-const URL_TEXT = 'https://abc123def456gh-8188.proxy.runpod.net'
-const CONFIGURED: RemoteConnection = { status: 'configured', configured: true, label: 'RunPod …56gh, port 8188' }
-const NONE: RemoteConnection = { status: 'not_configured', configured: false, label: null }
-const I2V: RemoteWorkflow = {
-  id: 'i2v', version: 1, title: 'Image to Video', output_kind: 'video',
-  inputs: [{ name: 'prompt', kind: 'text', required: true }, { name: 'image', kind: 'image', required: true }],
-  controls: [
-    { name: 'aspect_ratio', type: 'select', label: 'Aspect ratio', options: ['1:1', '9:16'], default: '9:16' },
-    { name: 'duration', type: 'integer', label: 'Duration', unit: 's', min: 1, max: 15, default: 5 },
-    { name: 'seed', type: 'seed', label: 'Seed', min: 0, max: Number.MAX_SAFE_INTEGER },
-  ],
-}
-const UPSCALE: RemoteWorkflow = {
-  id: 'upscale', version: 1, title: 'Upscale', output_kind: 'image', controls: [],
-  inputs: [{ name: 'image', kind: 'image', required: true }],
-}
-
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status })
-}
-
-/** A backend whose answers a test can change. */
-function backend() {
-  const state = {
-    connection: CONFIGURED,
-    workflows: [I2V, UPSCALE],
-    skipped: [] as { path: string; reason: string }[],
-    listError: null as string | null,
-    readiness: { status: 'ready', missing: [], message: null } as Omit<Readiness, 'workflow_id'>,
-    hold: {} as Record<string, Promise<void>>,
-    holdList: undefined as Promise<void> | undefined,
-    calls: [] as string[],
-  }
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
-    const method = init?.method ?? 'GET'
-    state.calls.push(`${method} ${url}`)
-    if (url === '/api/remote-comfyui/connection') {
-      if (method === 'PUT') {
-        const body = JSON.parse(String(init?.body)) as { url: string }
-        if (body.url !== URL_TEXT) return json({ ok: false, error: 'Paste the address RunPod shows.', kind: 'validation' }, 422)
-        state.connection = CONFIGURED
-      }
-      if (method === 'DELETE') state.connection = NONE
-      return json({ ok: true, connection: state.connection })
-    }
-    if (url === '/api/remote-comfyui/workflows') {
-      // Decided now, so a held answer is the one from before.
-      const answer = state.listError
-        ? json({ ok: false, error: state.listError, kind: 'unreachable' }, 502)
-        : json({ ok: true, workflows: state.workflows, skipped: state.skipped })
-      await state.holdList
-      return answer
-    }
-    const match = /^\/api\/remote-comfyui\/workflows\/([^/]+)\/readiness$/.exec(url)
-    if (match) {
-      const answer = { ...state.readiness }
-      await state.hold[match[1]]
-      return json({ ok: true, readiness: { workflow_id: match[1], ...answer } })
-    }
-    return json({ ok: true, prompts: [] })
-  }))
-  return state
-}
+import { blockProps, latestExecute } from '@/test-utils/byok-harness'
+import {
+  CHECK, CONFIGURED, CONNECTION, I2V, LIST, NONE, SAME_LABEL, UPSCALE, URL_TEXT, held, remoteBackend, renderRemote,
+  type RemoteBackend,
+} from '@/test-utils/remote-comfyui-harness'
 
 const def = () => getBlockDef('remoteComfyui')!
 const save = (key: string, value: unknown) => sessionStorage.setItem(`block_rc_${key}`, JSON.stringify(value))
 const saved = (key: string) => JSON.parse(sessionStorage.getItem(`block_rc_${key}`) ?? 'null')
-
-const LIST = 'GET /api/remote-comfyui/workflows'
-const CHECK = 'GET /api/remote-comfyui/workflows/i2v/readiness'
 const refreshButton = () => screen.getByRole('button', { name: 'Refresh workflows' })
-
-/** A promise and the function that resolves it. */
-function held() {
-  let release = () => {}
-  const promise = new Promise<void>((resolve) => { release = resolve })
-  return { promise, release }
-}
+const readinessLine = () => screen.getByTestId('remote-readiness')
 
 function renderBlock(props = blockProps('rc')) {
-  return { props, ...renderGenerationBlock(def().component, props) }
+  return { props, ...renderRemote(def().component, props) }
+}
+
+/** The page is shown again, so SWR reads the connection again. */
+function focusPage() {
+  act(() => {
+    window.dispatchEvent(new Event('focus'))
+  })
 }
 
 describe('Remote ComfyUI block', () => {
-  let api: ReturnType<typeof backend>
+  let api: RemoteBackend
 
   beforeEach(() => {
     sessionStorage.clear()
-    api = backend()
+    api = remoteBackend()
   })
 
   afterEach(() => {
@@ -103,15 +39,18 @@ describe('Remote ComfyUI block', () => {
     vi.unstubAllGlobals()
   })
 
-  it('is hidden for now, takes every kind optionally and spawns no loader', () => {
-    expect(def()).toMatchObject({ label: 'Remote ComfyUI', advanced: true, role: 'video' })
+  it('takes every kind optionally and spawns no loader', () => {
+    expect(def()).toMatchObject({ label: 'Remote ComfyUI', role: 'video' })
+    expect(def().advanced).toBeUndefined()
     expect(def().inputs.map((p) => [p.name, p.kind, p.required])).toEqual([
       ['text', 'text', false], ['image', 'image', false], ['video', 'video', false], ['audio', 'audio', false],
     ])
-    expect(def().outputs.map((p) => [p.name, p.kind])).toEqual([['image', 'image'], ['video', 'video']])
+    expect(def().outputs.map((p) => [p.name, p.kind])).toEqual([
+      ['image', 'image'], ['video', 'video'], ['metadata', 'metadata'],
+    ])
     expect(def().starterPrereqs).toBeUndefined()
     expect(def().suggestedUpstream).toContain('textToImage')
-    expect(def().configKeys).toEqual(['workflow_id', 'prompt', 'use_upstream_prompt', 'settings'])
+    expect(def().configKeys).toEqual(['workflow_id', 'prompt', 'use_upstream_prompt', 'settings', 'loras'])
   })
 
   it('connects with a pasted address, then finds workflows by itself and stores no URL', async () => {
@@ -139,7 +78,7 @@ describe('Remote ComfyUI block', () => {
   })
 
   it('asks for the address again when the stored one is not valid', async () => {
-    api.connection = { status: 'invalid', configured: false, label: null }
+    api.connection = { status: 'invalid', configured: false, label: null, key: null }
     renderBlock()
     expect(await screen.findByLabelText('Pod address')).toBeInTheDocument()
     expect(screen.getByText(/saved address is not valid/)).toBeInTheDocument()
@@ -158,7 +97,7 @@ describe('Remote ComfyUI block', () => {
         <section aria-label="two"><Component {...blockProps('rc2')} /></section>
       </>
     )
-    renderGenerationBlock(Both, props)
+    renderRemote(Both, props)
     const one = within(screen.getByRole('region', { name: 'one' }))
     const two = within(screen.getByRole('region', { name: 'two' }))
     await two.findByText(CONFIGURED.label!)
@@ -170,6 +109,7 @@ describe('Remote ComfyUI block', () => {
     renderBlock()
     await screen.findByLabelText('Workflow')
     api.workflows = []
+    api.nextConnection = SAME_LABEL
     fireEvent.click(screen.getByRole('button', { name: 'Change' }))
     fireEvent.change(screen.getByLabelText('Pod address'), { target: { value: URL_TEXT } })
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
@@ -350,6 +290,7 @@ describe('Remote ComfyUI block', () => {
     fireEvent.click(refreshButton())
     const newPod = held()
     api.holdList = newPod.promise
+    api.nextConnection = SAME_LABEL
     api.workflows = [UPSCALE]
     fireEvent.click(screen.getByRole('button', { name: 'Change' }))
     fireEvent.change(screen.getByLabelText('Pod address'), { target: { value: URL_TEXT } })
@@ -460,12 +401,258 @@ describe('Remote ComfyUI block', () => {
     expect(screen.queryByLabelText('Prompt')).toBeNull()
   })
 
-  it('cannot run yet, and stops the pipeline before an earlier block can spend anything', async () => {
-    const { props, unmount } = renderBlock()
-    await expect(latestExecute(props)({}, new AbortController().signal)).rejects.toThrow(/can't run workflows yet/)
-    expect(getRunBlockers('rc')).toEqual(["can't run workflows yet"])
-    expect(props.setOutput).not.toHaveBeenCalled()
+  it('says once, while connected, that the pod keeps charging', async () => {
+    renderBlock()
+    expect(await screen.findAllByText(/keeps charging until you stop it on RunPod/)).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
+    await screen.findByLabelText('Pod address')
+    expect(screen.queryByText(/keeps charging/)).toBeNull()
+  })
+
+  it('can check the pod again without reading the list again, as models finish downloading', async () => {
+    save('workflow_id', 'i2v')
+    api.readiness = { status: 'missing', missing: [{ kind: 'model', name: 'x', where: 'vae' }], message: null }
+    renderBlock()
+    await waitFor(() => expect(readinessLine()).toHaveTextContent('Missing: x (vae)'))
+    api.readiness = { status: 'ready', missing: [], message: null }
+    const check = held()
+    api.hold.i2v = check.promise
+    const before = api.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Check readiness again' }))
+    expect(readinessLine()).toHaveTextContent('Checking')
+    await act(async () => check.release())
+    expect(await screen.findByText('Ready')).toBeInTheDocument()
+    expect(api.calls.slice(before)).toEqual([CHECK])
+  })
+})
+
+describe('Remote ComfyUI run blockers', () => {
+  let api: RemoteBackend
+
+  beforeEach(() => {
+    sessionStorage.clear()
+    api = remoteBackend()
+    save('workflow_id', 'i2v')
+    save('prompt', 'A fox')
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  const withSources = () => {
+    const props = blockProps('rc')
+    props.hasUpstreamProducer = vi.fn((...args: unknown[]) => args[0] === 'image')
+    return props
+  }
+
+  it('clears only once everything is ready, and never waits for a source to have run', async () => {
+    const { unmount } = renderBlock(withSources())
+    expect(getRunBlockers('rc')).toHaveLength(1)
+    await screen.findByText('Ready')
+    await waitFor(() => expect(getRunBlockers('rc')).toEqual([]))
     unmount()
     expect(getRunBlockers('rc')).toEqual([])
+  })
+
+  it.each<[string, () => void, RegExp]>([
+    ['no connection', () => { api.connection = NONE }, /not connected to a pod/],
+    ['an invalid connection', () => { api.connection = { ...NONE, status: 'invalid' } }, /needs its pod address again/],
+    ['a list that fails', () => { api.listError = 'No.' }, /can't read the workflows/],
+    ['missing models', () => { api.readiness = { status: 'missing', missing: [], message: null } }, /missing something/],
+    ['a workflow that is gone', () => { api.workflows = [] }, /not on the connected pod/],
+    ['an invalid setting', () => save('settings', { i2v: { duration: 16 } }), /Duration must be a whole number/],
+    ['no prompt', () => save('prompt', ' '), /needs a prompt/],
+  ])('stops the pipeline for %s, and execute sends nothing', async (_name, change, message) => {
+    change()
+    const { props } = renderBlock(withSources())
+    await waitFor(() => expect(getRunBlockers('rc').join(' ')).toMatch(message))
+    await expect(latestExecute(props)({}, new AbortController().signal)).rejects.toThrow()
+    expect(api.runs).toEqual([])
+  })
+
+  it('stops the pipeline without a source for the image', async () => {
+    renderBlock()
+    await waitFor(() => expect(getRunBlockers('rc')).toEqual(['needs an image from a block before it']))
+  })
+})
+
+describe('Remote ComfyUI pod and workflow changes', () => {
+  let api: RemoteBackend
+
+  beforeEach(() => {
+    sessionStorage.clear()
+    api = remoteBackend()
+    save('workflow_id', 'i2v')
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ['the same label', SAME_LABEL],
+    ['another label', { ...SAME_LABEL, label: 'RunPod …zzzz, port 8188' }],
+  ])('a pod connected in another page (%s) replaces everything that was read', async (_name, connection) => {
+    renderBlock()
+    await screen.findByText('Ready')
+    api.connection = connection
+    api.workflows = [UPSCALE]
+    api.readiness = { status: 'unavailable', missing: [], message: 'Not on this pod.' }
+    const list = held()
+    api.holdList = list.promise
+    focusPage()
+    await waitFor(() => expect(screen.queryByText('Ready')).toBeNull())
+    expect(screen.queryByLabelText('Duration (s)')).toBeNull()
+    await act(async () => list.release())
+    await waitFor(() => expect(screen.getByLabelText('Workflow')).toHaveTextContent('i2v (not available)'))
+    expect(await screen.findByText('Not on this pod.')).toBeInTheDocument()
+    expect(screen.getByText(connection.label!)).toBeInTheDocument()
+  })
+
+  it('a connection that did not change keeps the fields as they are', async () => {
+    renderBlock()
+    await screen.findByText('Ready')
+    const duration = screen.getByLabelText('Duration (s)')
+    const before = api.calls.length
+    focusPage()
+    await waitFor(() => expect(api.calls.slice(before)).toContain(CONNECTION))
+    expect(screen.getByLabelText('Duration (s)')).toBe(duration)
+    expect(screen.getByText('Ready')).toBeInTheDocument()
+    expect(api.calls.slice(before)).toEqual([CONNECTION])
+  })
+
+  it('a list from another pod is never shown: the connection is read again', async () => {
+    api.answersFrom = 'pod-b'
+    api.onCheck = () => { throw new Error('nothing to check') }
+    const { props } = renderBlock()
+    expect(await screen.findByText(/connected pod changed/i)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Duration (s)')).toBeNull()
+    expect(props.setOutputHint).not.toHaveBeenCalledWith('video')
+    expect(api.count(CONNECTION)).toBe(2)
+    expect(api.count(LIST)).toBe(1)
+    // Once the connection says the same, everything loads.
+    api.answersFrom = null
+    api.onCheck = undefined
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Ready')).toBeInTheDocument()
+  })
+
+  it('a refreshed list from another pod moves the block to that pod', async () => {
+    renderBlock()
+    await screen.findByText('Ready')
+    api.connection = SAME_LABEL
+    api.workflows = [UPSCALE]
+    api.readiness = { status: 'unavailable', missing: [], message: 'Not on this pod.' }
+    fireEvent.click(refreshButton())
+    await waitFor(() => expect(screen.getByLabelText('Workflow')).toHaveTextContent('i2v (not available)'))
+    expect(await screen.findByText('Not on this pod.')).toBeInTheDocument()
+    expect(screen.queryByText(/connected pod changed/i)).toBeNull()
+  })
+
+  it("a readiness answer from another pod is never shown as this pod's", async () => {
+    api.hold.i2v = Promise.resolve()
+    renderBlock()
+    await screen.findByText('Ready')
+    api.answersFrom = 'pod-b'
+    fireEvent.click(screen.getByRole('button', { name: 'Check readiness again' }))
+    expect(await screen.findByText(/connected pod changed/i)).toBeInTheDocument()
+    expect(screen.queryByText('Ready')).toBeNull()
+    expect(api.count(CONNECTION)).toBe(2)
+  })
+
+  it('a workflow that changed on the pod refreshes the list once, then checks again', async () => {
+    const changed = { ...I2V, digest: 'i2v-2', controls: I2V.controls.filter((c) => c.name !== 'duration') }
+    api.checkedDigest = 'i2v-2'
+    const firstCheck = held()
+    api.hold.i2v = firstCheck.promise
+    renderBlock()
+    await screen.findByLabelText('Duration (s)')
+    api.workflows = [changed, UPSCALE]
+    const list = held()
+    api.holdList = list.promise
+    await act(async () => firstCheck.release())
+    await waitFor(() => expect(api.count(LIST)).toBe(2))
+    expect(readinessLine()).toHaveTextContent('Checking')
+    expect(screen.queryByText('Ready')).toBeNull()
+    await act(async () => list.release())
+    expect(await screen.findByText('Ready')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Duration (s)')).toBeNull()
+    expect([api.count(LIST), api.count(CHECK)]).toEqual([2, 2])
+  })
+
+  it('a workflow that appears on the pod after the list was read is found the same way', async () => {
+    api.workflows = [UPSCALE]
+    api.checkedDigest = 'i2v-1'
+    api.onCheck = () => { api.workflows = [I2V, UPSCALE] }
+    renderBlock()
+    expect(await screen.findByText('Ready')).toBeInTheDocument()
+    expect(screen.getByLabelText('Duration (s)')).toBeInTheDocument()
+    expect([api.count(LIST), api.count(CHECK)]).toEqual([2, 2])
+  })
+
+  it('a workflow that keeps changing shows one error and does not loop; Try again can settle it', async () => {
+    api.checkedDigest = 'never-listed'
+    renderBlock()
+    expect(await screen.findAllByText(/keeps changing on the pod/)).toHaveLength(1)
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)) })
+    expect([api.count(LIST), api.count(CHECK)]).toEqual([2, 2])
+    expect(screen.queryByText('Ready')).toBeNull()
+    expect(getRunBlockers('rc')).not.toEqual([])
+    api.checkedDigest = undefined
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Ready')).toBeInTheDocument()
+    expect(api.count(LIST)).toBe(2)
+  })
+
+  it.each([[[I2V]], [[]]])('an incomplete first list shows what was found and one error, never an empty pod', async (workflows) => {
+    api.incomplete = true
+    api.workflows = workflows
+    renderBlock()
+    expect(await screen.findAllByText(/Not every workflow on the pod could be read/)).toHaveLength(1)
+    expect(screen.queryByText(/No labelled workflows/)).toBeNull()
+    expect(screen.queryByText(/not available/)).toBeNull()
+    expect(screen.queryByText('Ready')).toBeNull()
+    expect(screen.queryAllByLabelText('Duration (s)')).toHaveLength(workflows.length)
+    expect(api.count(CHECK)).toBe(0)
+    expect(getRunBlockers('rc')).toEqual(["can't read every workflow on the pod"])
+    api.incomplete = false
+    api.workflows = [I2V]
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Ready')).toBeInTheDocument()
+    expect(screen.queryByText(/Not every workflow/)).toBeNull()
+  })
+
+  it('an incomplete first list that nothing was chosen from is not an empty pod either', async () => {
+    sessionStorage.clear()
+    api.incomplete = true
+    api.workflows = []
+    renderBlock()
+    expect(await screen.findByText(/Not every workflow on the pod could be read/)).toBeInTheDocument()
+    expect(screen.queryByText(/No labelled workflows/)).toBeNull()
+  })
+
+  it('an incomplete refresh keeps the list on screen, with one error and no old Ready', async () => {
+    renderBlock()
+    await screen.findByText('Ready')
+    const duration = screen.getByLabelText('Duration (s)')
+    api.incomplete = true
+    api.workflows = []
+    fireEvent.click(refreshButton())
+    expect(await screen.findAllByText(/Not every workflow on the pod could be read/)).toHaveLength(1)
+    expect(screen.getByLabelText('Workflow')).toHaveTextContent('Image to Video')
+    expect(screen.getByLabelText('Duration (s)')).toBe(duration)
+    expect(screen.queryByText('Ready')).toBeNull()
+    expect(screen.queryByTestId('remote-readiness')).toBeNull()
+    // Still incomplete: still one error.
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(api.count(LIST)).toBe(3))
+    expect(await screen.findAllByText(/Not every workflow on the pod could be read/)).toHaveLength(1)
+    api.incomplete = false
+    api.workflows = [I2V]
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Ready')).toBeInTheDocument()
   })
 })
