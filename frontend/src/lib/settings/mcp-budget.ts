@@ -31,6 +31,35 @@ export type BudgetSnapshot =
   /** The saved setting is corrupt: MCP generations are blocked until new limits are saved. */
   | { kind: 'corrupt'; message: string }
 
+/** What a period's saved limit means right now. */
+export type LimitStatus =
+  | { kind: 'no_limit' }
+  | { kind: 'blocks_all' }
+  | { kind: 'spending'; spend: PeriodSpend }
+  /** The limit or what was spent could not be read; the panel says why. */
+  | { kind: 'unknown' }
+
+export function limitStatus(snap: BudgetSnapshot, period: Period): LimitStatus {
+  if (snap.kind === 'corrupt') return { kind: 'unknown' }
+  const limit = snap.limits[period]
+  if (limit === null) return { kind: 'no_limit' }
+  if (limit === 0) return { kind: 'blocks_all' }
+  switch (snap.spending.kind) {
+    case 'periods': {
+      const spend = snap.spending.periods[period]
+      return spend ? { kind: 'spending', spend } : { kind: 'unknown' }
+    }
+    case 'not_set':
+    case 'unavailable':
+      return { kind: 'unknown' }
+  }
+}
+
+/** The share of a limit above 0 that is spent, as a whole percentage from 0 to 100. */
+export function spentPercent(spend: PeriodSpend): number {
+  return Math.round(Math.min(100, Math.max(0, (spend.spent_usd / spend.limit_usd) * 100)))
+}
+
 type Body = {
   ok?: boolean
   error?: string

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, act, waitFor } from '@testing-library/react'
-import { KeyboardTab } from './keyboard-tab'
+import { render, screen, act, waitFor, within } from '@testing-library/react'
+import { KeyboardSection } from '../keyboard-section'
 import { ShortcutPrefsProvider } from '@/lib/settings/shortcuts-client'
 import { KEYMAP } from '@/lib/pipeline/keymap'
 
@@ -16,16 +16,16 @@ beforeEach(() => {
 function renderTab() {
   return render(
     <ShortcutPrefsProvider>
-      <KeyboardTab />
+      <KeyboardSection />
     </ShortcutPrefsProvider>,
   )
 }
 
-describe('KeyboardTab', () => {
+describe('KeyboardSection', () => {
   it('renders a row per KEYMAP entry, plus the master row', async () => {
     renderTab()
     await waitFor(() =>
-      expect(screen.getByLabelText('Enable keyboard shortcuts')).toBeTruthy(),
+      expect(screen.getByLabelText('Use keyboard shortcuts')).toBeTruthy(),
     )
     for (const def of KEYMAP) {
       expect(screen.getByTestId(`shortcut-row-${def.id}`)).toBeTruthy()
@@ -36,7 +36,7 @@ describe('KeyboardTab', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     renderTab()
     const masterSwitch = await waitFor(() =>
-      screen.getByLabelText('Enable keyboard shortcuts'),
+      screen.getByLabelText('Use keyboard shortcuts'),
     )
     await act(async () => {
       masterSwitch.click()
@@ -82,5 +82,29 @@ describe('KeyboardTab', () => {
       )
       expect(putCalls.length).toBeGreaterThan(0)
     })
+  })
+
+  it('shows keys as symbols, with readable names for screen readers', () => {
+    renderTab()
+    const keys = (id: string) => screen.getByTestId(`shortcut-row-${id}`)
+    const shown = (id: string) => [...keys(id).querySelectorAll('kbd')].map((k) => k.textContent)
+    expect(shown('nav-right')).toEqual(['→'])
+    expect(shown('nav-left')).toEqual(['←'])
+    expect(shown('nav-up')).toEqual(['↑'])
+    expect(shown('nav-down')).toEqual(['↓'])
+    expect(shown('clear-selection')).toEqual(['Esc'])
+    expect(shown('insert-downstream')).toEqual(['A'])
+    expect(shown('insert-upstream')).toEqual(['Shift', 'A'])
+    const described = (id: string) => within(keys(id)).getByRole('switch')
+    expect(described('nav-right')).toHaveAccessibleDescription('Right arrow')
+    expect(described('nav-up')).toHaveAccessibleDescription('Up arrow')
+    expect(described('clear-selection')).toHaveAccessibleDescription('Escape')
+    expect(described('insert-upstream')).toHaveAccessibleDescription('Shift + A')
+    for (const def of KEYMAP) expect(described(def.id)).toHaveAccessibleName(def.description)
+  })
+
+  it('leaves the stored combos as they are', () => {
+    expect(KEYMAP.map((k) => k.combo)).toEqual(
+      ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Escape', 'A', 'Shift+A'])
   })
 })

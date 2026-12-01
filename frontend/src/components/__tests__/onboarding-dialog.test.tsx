@@ -332,9 +332,30 @@ describe('OnboardingDialog output folder', () => {
     expect(folderInput()).toHaveAttribute('type', 'text')
     expect(chooseButton()).toBeEnabled()
     expect(dialog).toHaveTextContent(
-      /generated images and videos and the files you add to loaders are saved here/i)
+      /generated images and videos and the files you add to loaders are saved here, on the computer running blockflow/i)
     expect(dialog).toHaveTextContent(/earlier files stay where they are and remain available/i)
     expect(dialog.textContent).not.toMatch(/restart/i)
+  })
+
+  test('on another host there is no choose button; the path is typed', async () => {
+    vi.stubGlobal('location', { ...window.location, hostname: '100.64.0.1' })
+    const { user, dialog, folderInput, save } = setup((b) => {
+      b.folder.picker = { available: false, reason: 'There is no desktop display for a folder dialog.' }
+    })
+    await waitFor(() => expect(folderInput()).toHaveValue(DEFAULT_FOLDER))
+    expect(within(dialog).queryByRole('button', { name: /choose folder/i })).not.toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent(/no desktop display/i)
+    await user.clear(folderInput())
+    await user.type(folderInput(), '/srv/out')
+    await user.click(save())
+    await waitFor(() => expect(folderPuts()).toEqual(['/srv/out']))
+    expect(toastMocks.info).toHaveBeenCalledWith(expect.stringContaining('Settings → Files & history'))
+  })
+
+  test('says where keys are kept, without "this machine"', () => {
+    const { dialog } = setup()
+    expect(dialog).toHaveTextContent('keys are stored only on the computer running BlockFlow')
+    expect(dialog).not.toHaveTextContent(/this machine|this computer/i)
   })
 
   test('saving keys with the default folder does not store a folder', async () => {

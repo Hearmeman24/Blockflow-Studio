@@ -13,7 +13,7 @@ const toastMocks = vi.hoisted(() => ({
 }))
 vi.mock('sonner', () => ({ toast: toastMocks }))
 
-import { ApiKeysTab } from '../api-keys-tab'
+import { ApiKeysSection } from '../api-keys-section'
 import { createFakeBackend, json, type FakeBackend } from './fake-settings-backend'
 
 const KIE_KEY = 'kie-SECRET-0123456789abWXYZ'
@@ -25,11 +25,16 @@ function setup(initial: Record<string, string> = {}) {
   backend = createFakeBackend(initial)
   vi.stubGlobal('fetch', backend.fetch)
   const user = userEvent.setup()
-  const view = render(<ApiKeysTab />)
+  const view = render(<ApiKeysSection />)
   return { user, ...view }
 }
 
-const card = (name: RegExp) => screen.findByRole('region', { name })
+const row = (name: RegExp) => screen.getByRole('group', { name })
+/** A provider's row, once its status has loaded. */
+const card = async (name: RegExp) => {
+  await waitFor(() => expect(within(row(name)).getByText(/^(no key|key saved)$/i)).toBeInTheDocument())
+  return row(name)
+}
 
 beforeEach(() => {
   swrMocks.mutate.mockReset()
@@ -40,21 +45,25 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('ApiKeysTab states', () => {
-  test('shows a skeleton while loading, then the cards', async () => {
+describe('ApiKeysSection states', () => {
+  test('shows a skeleton while loading, then the rows', async () => {
     let release!: () => void
     backend = createFakeBackend()
     backend.override('GET /api/settings/credentials', () => new Promise<Response>((resolve) => {
       release = () => resolve(json({ credentials: [] }))
     }))
     vi.stubGlobal('fetch', backend.fetch)
-    render(<ApiKeysTab />)
+    render(<ApiKeysSection />)
 
+    // The rows keep their place; only the status and the actions are missing.
     expect(screen.getByText(/loading api keys/i)).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: /^kie$/i })).not.toBeInTheDocument()
+    const kie = row(/^kie$/i)
+    expect(kie.querySelector('[data-slot="skeleton"]')).not.toBeNull()
+    expect(within(kie).queryByText(/no key|key saved/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
 
     release()
-    expect(await card(/^kie$/i)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Add key for Kie' })).toBeInTheDocument()
     expect(screen.queryByText(/loading api keys/i)).not.toBeInTheDocument()
   })
 
@@ -70,7 +79,7 @@ describe('ApiKeysTab states', () => {
     })
     vi.stubGlobal('fetch', backend.fetch)
     const user = userEvent.setup()
-    render(<ApiKeysTab />)
+    render(<ApiKeysSection />)
 
     expect(await screen.findByText(/could not load your api keys/i)).toBeInTheDocument()
     expect(screen.getByText(/database is locked/i)).toBeInTheDocument()
@@ -78,17 +87,16 @@ describe('ApiKeysTab states', () => {
     fail = false
     await user.click(screen.getByRole('button', { name: /retry/i }))
 
-    const kie = await card(/^kie$/i)
-    expect(within(kie).getByText('Configured')).toBeInTheDocument()
+    expect(await screen.findByText('Key saved')).toBeInTheDocument()
     expect(screen.queryByText(/could not load your api keys/i)).not.toBeInTheDocument()
   })
 
   test('explains BYOK, local storage and Kie-only models', async () => {
     setup()
-    await card(/^kie$/i)
-    expect(screen.getByText(/pay the provider directly/i)).toBeInTheDocument()
-    expect(screen.getAllByText(/stored locally on this machine/i).length).toBeGreaterThan(0)
-    expect(screen.getByText(/some models are only available with a kie key/i)).toBeInTheDocument()
+    expect(screen.getByText(/you pay each provider directly/i))
+      .toHaveTextContent('Keys stay on the computer running BlockFlow.')
+    expect(screen.getByText(/some models need a kie key/i)).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/this machine|this computer/i)
   })
 
   test('has no wording from the removed services', async () => {
@@ -98,28 +106,28 @@ describe('ApiKeysTab states', () => {
   })
 })
 
-describe('provider cards', () => {
+describe('provider rows', () => {
   test('not configured: status text, badge and an add action, no masked key', async () => {
     setup()
     const kie = await card(/^kie$/i)
-    expect(within(kie).getByText('Not configured')).toBeInTheDocument()
-    expect(within(kie).getByRole('button', { name: /add key/i })).toBeInTheDocument()
+    expect(within(kie).getByText('No key')).toBeInTheDocument()
+    expect(within(kie).getByRole('button', { name: /^add key for (kie|piapi)$/i })).toBeInTheDocument()
     expect(within(kie).queryByRole('button', { name: /remove/i })).not.toBeInTheDocument()
-    expect(within(kie).queryByRole('button', { name: /check key/i })).not.toBeInTheDocument()
+    expect(within(kie).queryByRole('button', { name: /^check (kie|piapi) key$/i })).not.toBeInTheDocument()
     expect(within(kie).queryByText(/••••/)).not.toBeInTheDocument()
 
     const piapi = await card(/^piapi$/i)
-    expect(within(piapi).getByText('Not configured')).toBeInTheDocument()
+    expect(within(piapi).getByText('No key')).toBeInTheDocument()
   })
 
   test('configured: masked key with last four, replace/remove/check actions', async () => {
     setup({ kie_api_key: KIE_KEY })
     const kie = await card(/^kie$/i)
-    expect(within(kie).getByText('Configured')).toBeInTheDocument()
+    expect(within(kie).getByText('Key saved')).toBeInTheDocument()
     expect(within(kie).getByText('••••WXYZ')).toBeInTheDocument()
-    expect(within(kie).getByRole('button', { name: /replace key/i })).toBeInTheDocument()
+    expect(within(kie).getByRole('button', { name: /^replace (kie|piapi) key$/i })).toBeInTheDocument()
     expect(within(kie).getByRole('button', { name: /remove/i })).toBeInTheDocument()
-    expect(within(kie).getByRole('button', { name: /check key/i })).toBeInTheDocument()
+    expect(within(kie).getByRole('button', { name: /^check (kie|piapi) key$/i })).toBeInTheDocument()
   })
 
   test('a short configured key shows bullets only', async () => {
@@ -133,16 +141,16 @@ describe('provider cards', () => {
     const { user, container } = setup()
     const kie = await card(/^kie$/i)
 
-    await user.click(within(kie).getByRole('button', { name: /add key/i }))
+    await user.click(within(kie).getByRole('button', { name: /^add key for (kie|piapi)$/i }))
     const input = within(kie).getByLabelText(/kie api key/i)
     expect(input).toHaveAttribute('type', 'password')
     expect(input).toHaveValue('')
-    expect(within(kie).getByText(/stored locally on this machine/i)).toBeInTheDocument()
+    expect(within(kie).getByText(/stays on the computer running blockflow.*isn't shown again/i)).toBeInTheDocument()
 
     await user.type(input, KIE_KEY)
     await user.click(within(kie).getByRole('button', { name: /save key/i }))
 
-    await waitFor(() => expect(within(kie).getByText('Configured')).toBeInTheDocument())
+    await waitFor(() => expect(within(kie).getByText('Key saved')).toBeInTheDocument())
     expect(backend.keys.get('kie_api_key')).toBe(KIE_KEY)
     expect(within(kie).getByText('••••WXYZ')).toBeInTheDocument()
     expect(within(kie).queryByLabelText(/kie api key/i)).not.toBeInTheDocument()
@@ -154,7 +162,7 @@ describe('provider cards', () => {
   test('keyboard flow: open the form, type, Enter saves, focus returns', async () => {
     const { user } = setup()
     const piapi = await card(/^piapi$/i)
-    const add = within(piapi).getByRole('button', { name: /add key/i })
+    const add = within(piapi).getByRole('button', { name: /^add key for (kie|piapi)$/i })
     add.focus()
 
     await user.keyboard('{Enter}')
@@ -164,13 +172,13 @@ describe('provider cards', () => {
     await user.keyboard(`${PIAPI_KEY}{Enter}`)
 
     await waitFor(() => expect(backend.keys.get('piapi_api_key')).toBe(PIAPI_KEY))
-    await waitFor(() => expect(within(piapi).getByRole('button', { name: /replace key/i })).toHaveFocus())
+    await waitFor(() => expect(within(piapi).getByRole('button', { name: /^replace (kie|piapi) key$/i })).toHaveFocus())
   })
 
   test('Escape cancels the form without saving', async () => {
     const { user } = setup()
     const kie = await card(/^kie$/i)
-    await user.click(within(kie).getByRole('button', { name: /add key/i }))
+    await user.click(within(kie).getByRole('button', { name: /^add key for (kie|piapi)$/i }))
     await user.type(within(kie).getByLabelText(/kie api key/i), 'abc{Escape}')
     expect(within(kie).queryByLabelText(/kie api key/i)).not.toBeInTheDocument()
     expect(backend.fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
@@ -179,7 +187,7 @@ describe('provider cards', () => {
   test('save is disabled for blank input', async () => {
     const { user } = setup()
     const kie = await card(/^kie$/i)
-    await user.click(within(kie).getByRole('button', { name: /add key/i }))
+    await user.click(within(kie).getByRole('button', { name: /^add key for (kie|piapi)$/i }))
     expect(within(kie).getByRole('button', { name: /save key/i })).toBeDisabled()
     await user.type(within(kie).getByLabelText(/kie api key/i), '   ')
     expect(within(kie).getByRole('button', { name: /save key/i })).toBeDisabled()
@@ -189,7 +197,7 @@ describe('provider cards', () => {
     const { user, container } = setup({ kie_api_key: KIE_KEY })
     const kie = await card(/^kie$/i)
 
-    await user.click(within(kie).getByRole('button', { name: /replace key/i }))
+    await user.click(within(kie).getByRole('button', { name: /^replace (kie|piapi) key$/i }))
     const input = within(kie).getByLabelText(/new kie api key/i)
     expect(input).toHaveValue('')
 
@@ -209,13 +217,13 @@ describe('provider cards', () => {
       json({ detail: 'API key must not contain spaces or line breaks.' }, 422))
     const kie = await card(/^kie$/i)
 
-    await user.click(within(kie).getByRole('button', { name: /add key/i }))
+    await user.click(within(kie).getByRole('button', { name: /^add key for (kie|piapi)$/i }))
     await user.type(within(kie).getByLabelText(/kie api key/i), 'bad key')
     await user.click(within(kie).getByRole('button', { name: /save key/i }))
 
     expect(await within(kie).findByRole('alert')).toHaveTextContent(/must not contain spaces/i)
     expect(within(kie).getByLabelText(/kie api key/i)).toHaveValue('bad key')
-    expect(within(kie).getByText('Not configured')).toBeInTheDocument()
+    expect(within(kie).getByText('No key')).toBeInTheDocument()
     expect(swrMocks.mutate).not.toHaveBeenCalled()
   })
 
@@ -230,7 +238,7 @@ describe('provider cards', () => {
     await user.click(within(dialog).getByRole('button', { name: /cancel/i }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(backend.keys.get('kie_api_key')).toBe(KIE_KEY)
-    expect(within(kie).getByText('Configured')).toBeInTheDocument()
+    expect(within(kie).getByText('Key saved')).toBeInTheDocument()
   })
 
   test('remove confirmed: key deleted, status updated, catalog revalidated', async () => {
@@ -241,7 +249,7 @@ describe('provider cards', () => {
     const dialog = await screen.findByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: /remove key/i }))
 
-    await waitFor(() => expect(within(kie).getByText('Not configured')).toBeInTheDocument())
+    await waitFor(() => expect(within(kie).getByText('No key')).toBeInTheDocument())
     expect(backend.keys.has('kie_api_key')).toBe(false)
     expect(within(kie).queryByText(/••••/)).not.toBeInTheDocument()
     expect(swrMocks.mutate).toHaveBeenCalledWith('/api/providers/catalog')
@@ -257,7 +265,7 @@ describe('provider cards', () => {
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /remove key/i }))
 
     await waitFor(() => expect(toastMocks.error).toHaveBeenCalledWith(expect.stringMatching(/disk full/)))
-    expect(within(kie).getByText('Configured')).toBeInTheDocument()
+    expect(within(kie).getByText('Key saved')).toBeInTheDocument()
     expect(swrMocks.mutate).not.toHaveBeenCalled()
   })
 })
@@ -268,7 +276,7 @@ describe('check key', () => {
     backend.checks.set('kie', { ok: true, valid: true, message: 'Key accepted.', balance: 42.5, balance_unit: 'credits' })
     const kie = await card(/^kie$/i)
 
-    await user.click(within(kie).getByRole('button', { name: /check key/i }))
+    await user.click(within(kie).getByRole('button', { name: /^check (kie|piapi) key$/i }))
 
     const status = within(kie).getByRole('status')
     await waitFor(() => expect(status).toHaveTextContent(/valid/i))
@@ -281,7 +289,7 @@ describe('check key', () => {
     backend.checks.set('piapi', { ok: true, valid: false, message: 'PiAPI rejected this key.' })
     const piapi = await card(/^piapi$/i)
 
-    await user.click(within(piapi).getByRole('button', { name: /check key/i }))
+    await user.click(within(piapi).getByRole('button', { name: /^check (kie|piapi) key$/i }))
 
     const status = within(piapi).getByRole('status')
     await waitFor(() => expect(status).toHaveTextContent(/invalid/i))
@@ -294,7 +302,7 @@ describe('check key', () => {
     backend.checks.set('kie', { ok: false, valid: null, message: 'Could not reach Kie.' })
     const kie = await card(/^kie$/i)
 
-    await user.click(within(kie).getByRole('button', { name: /check key/i }))
+    await user.click(within(kie).getByRole('button', { name: /^check (kie|piapi) key$/i }))
 
     const status = within(kie).getByRole('status')
     await waitFor(() => expect(status).toHaveTextContent(/could not reach kie/i))
@@ -314,10 +322,10 @@ describe('check key', () => {
     const release = holdCheck()
     const kie = await card(/^kie$/i)
 
-    await user.click(within(kie).getByRole('button', { name: /check key/i }))
+    await user.click(within(kie).getByRole('button', { name: /^check (kie|piapi) key$/i }))
     await user.click(within(kie).getByRole('button', { name: /remove/i }))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /remove key/i }))
-    await waitFor(() => expect(within(kie).getByText('Not configured')).toBeInTheDocument())
+    await waitFor(() => expect(within(kie).getByText('No key')).toBeInTheDocument())
 
     release()
     await new Promise((r) => setTimeout(r, 0))
@@ -331,8 +339,8 @@ describe('check key', () => {
     const release = holdCheck()
     const kie = await card(/^kie$/i)
 
-    await user.click(within(kie).getByRole('button', { name: /check key/i }))
-    await user.click(within(kie).getByRole('button', { name: /replace key/i }))
+    await user.click(within(kie).getByRole('button', { name: /^check (kie|piapi) key$/i }))
+    await user.click(within(kie).getByRole('button', { name: /^replace (kie|piapi) key$/i }))
     await user.type(within(kie).getByLabelText(/new kie api key/i), 'kie-NEW-0123456789abNEWK')
     await user.click(within(kie).getByRole('button', { name: /save key/i }))
     await waitFor(() => expect(within(kie).getByText(/NEWK/)).toBeInTheDocument())
@@ -351,8 +359,8 @@ describe('check key', () => {
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /remove key/i }))
 
     expect(await within(kie).findByRole('button', { name: /removing/i })).toBeDisabled()
-    expect(within(kie).getByRole('button', { name: /replace key/i })).toBeDisabled()
-    expect(within(kie).getByRole('button', { name: /check key/i })).toBeDisabled()
+    expect(within(kie).getByRole('button', { name: /^replace (kie|piapi) key$/i })).toBeDisabled()
+    expect(within(kie).getByRole('button', { name: /^check (kie|piapi) key$/i })).toBeDisabled()
   })
 
   test('network error shows a recoverable message', async () => {
@@ -362,11 +370,11 @@ describe('check key', () => {
     })
     const kie = await card(/^kie$/i)
 
-    await user.click(within(kie).getByRole('button', { name: /check key/i }))
+    await user.click(within(kie).getByRole('button', { name: /^check (kie|piapi) key$/i }))
 
     const status = within(kie).getByRole('status')
     await waitFor(() => expect(status).toHaveTextContent(/could not check the key/i))
-    expect(within(kie).getByRole('button', { name: /check key/i })).toBeEnabled()
+    expect(within(kie).getByRole('button', { name: /^check (kie|piapi) key$/i })).toBeEnabled()
   })
 })
 
@@ -387,14 +395,28 @@ describe('sign-up links', () => {
   })
 })
 
-describe('the two BYOK providers, then the optional Prompt Writer settings', () => {
-  test('shows the Kie and PiAPI cards first, then OpenRouter and the local servers; no tmpfiles', async () => {
-    const { container } = setup()
-    await card(/^kie$/i)
-    await screen.findByLabelText('Ollama URL')
-    const names = screen.getAllByRole('region').map((r) => r.getAttribute('aria-labelledby'))
-      .map((id) => document.getElementById(id ?? '')?.textContent)
-    expect(names).toEqual(['Kie', 'PiAPI', 'OpenRouter (optional)', 'Local LLM servers'])
-    expect(container.textContent).not.toMatch(/tmpfiles/i)
+describe('one key status per row', () => {
+  test('a saved key: "Key saved ••••1234" once and no second badge', async () => {
+    setup({ kie_api_key: 'kie-0123456789ab1234' })
+    const kie = await card(/^kie$/i)
+    expect(within(kie).getByText('Key saved')).toHaveTextContent('Key saved ••••1234')
+    expect(within(kie).getAllByText(/key saved|••••|configured|no key/i)).toHaveLength(2)
+    expect(kie.querySelector('[data-slot="badge"]')).toBeNull()
   })
+
+  test('no key: "No key" once; the sign-up link stays with and without a key', async () => {
+    setup({ kie_api_key: KIE_KEY })
+    const piapi = await card(/^piapi$/i)
+    expect(within(piapi).getAllByText(/no key|configured|key saved/i)).toHaveLength(1)
+    expect(within(piapi).getByRole('link', { name: /get a piapi api key/i })).toBeInTheDocument()
+    expect(within(await card(/^kie$/i)).getByRole('link', { name: /get a kie api key/i })).toBeInTheDocument()
+  })
+})
+
+test('lists Kie, then PiAPI, and nothing of the Prompt Writer or tmpfiles', async () => {
+  const { container } = setup()
+  await card(/^kie$/i)
+  const names = screen.getAllByRole('group').map((r) => document.getElementById(r.getAttribute('aria-labelledby') ?? '')?.textContent)
+  expect(names).toEqual(['Kie', 'PiAPI'])
+  expect(container.textContent).not.toMatch(/tmpfiles|openrouter|ollama/i)
 })

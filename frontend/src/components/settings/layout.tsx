@@ -1,63 +1,95 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import Link from 'next/link'
 
+import { CREDITS_PANEL_CLEARANCE } from '@/components/credits-panel'
 import { PageHeader } from '@/components/page-header'
+import { SIDE_NAV_CLEARANCE } from '@/components/sidebar'
+import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { cn } from '@/lib/utils'
 
-export type SettingsTabId = 'credentials' | 'storage' | 'app' | 'keyboard'
-
-type TabSpec = {
-  id: SettingsTabId
-  label: string
-  description: string
-}
-
-export const SETTINGS_TABS: readonly TabSpec[] = [
-  { id: 'credentials', label: 'API keys', description: 'Kie and PiAPI keys' },
-  { id: 'storage', label: 'Storage', description: 'Where generated media is kept' },
-  { id: 'app', label: 'App', description: 'Output dir, history retention' },
-  { id: 'keyboard', label: 'Keyboard', description: 'Shortcut bindings' },
+/** The sections in order. The ids are the `?tab=` values, so they never change. */
+export const SETTINGS_TABS = [
+  { id: 'credentials', label: 'API keys' },
+  { id: 'prompt-writer', label: 'Prompt Writer' },
+  { id: 'storage', label: 'Files & history' },
+  { id: 'costs', label: 'Costs' },
+  { id: 'keyboard', label: 'Keyboard' },
+  { id: 'app', label: 'Updates & about' },
 ] as const
+
+export type SettingsTabId = (typeof SETTINGS_TABS)[number]['id']
 
 interface Props {
   activeTab: SettingsTabId
+  hrefFor: (tab: SettingsTabId) => string
+  /** Another section was chosen in the phone menu. */
   onTabChange: (tab: SettingsTabId) => void
   children: ReactNode
 }
 
-export function SettingsLayout({ activeTab, onTabChange, children }: Props) {
+/**
+ * The /settings shell: section links beside the section from md up, a section
+ * menu above it on phones. Below lg the left inset clears the app's floating
+ * side nav; from lg the centred page already does. The top padding clears the
+ * nav bar and the credits badge.
+ */
+export function SettingsLayout({ activeTab, hrefFor, onTabChange, children }: Props) {
   return (
-    <div className="max-w-4xl mx-auto px-6 py-10">
-      <PageHeader title="Settings" className="mb-6" />
+    <div className={cn(
+      'mx-auto flex max-w-4xl flex-col gap-6 pr-4 pb-10 lg:px-6',
+      SIDE_NAV_CLEARANCE,
+      CREDITS_PANEL_CLEARANCE,
+    )}>
+      <PageHeader title="Settings" />
 
-      <div className="flex gap-6">
-        <aside className="w-56 shrink-0">
-          <nav className="flex flex-col gap-1" aria-label="Settings sections">
+      <div className="md:hidden">
+        <Select
+          value={activeTab}
+          onValueChange={(value) => {
+            const next = SETTINGS_TABS.find((tab) => tab.id === value)
+            if (next && next.id !== activeTab) onTabChange(next.id)
+          }}
+        >
+          <SelectTrigger aria-label="Settings section" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper">
+            {SETTINGS_TABS.map((tab) => <SelectItem key={tab.id} value={tab.id}>{tab.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="flex gap-8">
+        <nav aria-label="Settings sections" className="hidden w-44 shrink-0 md:block">
+          <ul className="flex flex-col gap-1">
             {SETTINGS_TABS.map((tab) => {
               const active = tab.id === activeTab
               return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    if (!active) onTabChange(tab.id)
-                  }}
-                  aria-current={active ? 'page' : undefined}
-                  className={`text-left px-3 py-2 rounded-md text-sm transition-colors ${
-                    active
-                      ? 'bg-accent text-foreground'
-                      : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
-                  }`}
-                >
-                  <div className="font-medium">{tab.label}</div>
-                  <div className="text-xs text-muted-foreground/80">{tab.description}</div>
-                </button>
+                <li key={tab.id}>
+                  <Button
+                    asChild
+                    variant="ghost"
+                    className={cn(
+                      'w-full justify-start px-3',
+                      active
+                        ? 'bg-accent text-accent-foreground dark:hover:bg-accent'
+                        : 'text-muted-foreground',
+                    )}
+                  >
+                    <Link href={hrefFor(tab.id)} replace aria-current={active ? 'page' : undefined}>
+                      {tab.label}
+                    </Link>
+                  </Button>
+                </li>
               )
             })}
-          </nav>
-        </aside>
+          </ul>
+        </nav>
 
-        <section className="flex-1 min-w-0">{children}</section>
+        <div className="min-w-0 flex-1">{children}</div>
       </div>
     </div>
   )

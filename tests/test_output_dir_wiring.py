@@ -1,4 +1,4 @@
-"""The backend honors the Settings → App tab `output_dir` pref.
+"""The backend honors the Settings → Files & history `output_dir` pref.
 
 Pre-fix: the Settings UI persists `output_dir` via setAppPref, but no
 backend code reads it — LOCAL_OUTPUT_DIR is hardcoded everywhere

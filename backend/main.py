@@ -52,7 +52,7 @@ config.migrate_legacy_user_data(
 settings_store.init_db()
 characters.init_db()
 
-# The output folder (Settings → App / onboarding) is resolved at use time by
+# The output folder (Settings → Files & history / onboarding) is resolved at use time by
 # backend.output_folder: a change applies immediately, and /outputs also
 # reads earlier output folders so existing references keep working.
 print(f"[config] output folder: {output_folder.current()}")

@@ -464,8 +464,9 @@ def test_local_only_storage_never_falls_back(env, case, mode):
     msg = final["error"]["message"]
     assert reason in msg.lower()
     assert Path(local).name in msg
-    assert "local only" in msg.lower()
-    assert '"tmpfiles"' in msg and "Settings" in msg
+    assert "did not send the file anywhere else" in msg
+    assert '"Use a temporary public link"' in msg and "Settings → Files & history" in msg
+    assert "anyone with the link can open the file" in msg
     assert "provider or plan that accepts" in msg
     assert PI_KEY not in json.dumps(final)
 
