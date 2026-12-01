@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import http.server
 import json
+import logging
 import threading
 import time
 
 import pytest
+from remote_comfyui_fakes import BAD_LOCATIONS, SECRET_HOST, redirect_server
 
-from backend.remote_comfyui.client import HttpResponse, HttpTransport, PodClient, PodError
+from backend.remote_comfyui.client import HttpResponse, HttpTransport, PodClient, PodError, StatusError
 from backend.remote_comfyui.connection import parse_origin
+from backend.remote_comfyui.discovery import in_parallel
 
 ORIGIN = "https://abc123def456gh-8188.proxy.runpod.net"
 STATS = {"system": {"comfyui_version": "0.46.0"}, "devices": []}
@@ -101,6 +104,84 @@ def test_transport_reports_a_refused_connection_without_the_address():
     assert err.value.__cause__ is None
 
 
+@pytest.mark.parametrize("location", BAD_LOCATIONS)
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_transport_never_reads_where_a_redirect_goes(status, location, caplog):
+    caplog.set_level(logging.DEBUG)
+    with redirect_server(status, location) as (base, seen):
+        assert HttpTransport()("GET", base + "/a", {}, 5, 100) == HttpResponse(status, b"")
+        assert HttpTransport()("POST", base + "/b", {"Content-Length": "4"}, 5, 100,
+                               body=iter([b"bo", b"dy"])) == HttpResponse(status, b"")
+        stream = HttpTransport().open(base + "/c", {}, 5)
+        assert (stream.status, stream.read()) == (status, b"")
+        stream.close()
+    assert seen == ["/a", "/b", "/c"]
+    assert SECRET_HOST not in caplog.text
+
+
+def test_bytes_are_counted_while_they_are_read_and_the_count_can_stop_it(server):
+    class Enough(Exception):
+        pass
+
+    counted = []
+
+    def on_bytes(count):
+        counted.append(count)
+        if sum(counted) >= 3:
+            raise Enough
+
+    started = time.monotonic()
+    with pytest.raises(Enough):
+        HttpTransport()("GET", f"http://127.0.0.1:{server.server_port}/drip", {}, 5, 1000, on_bytes=on_bytes)
+    assert 3 <= sum(counted) < 40 and time.monotonic() - started < 1.5  # the whole reply takes 2 s
+
+
+class BrokenReply:
+    status, headers = 200, {}
+
+    def __init__(self, error):
+        self.error = error
+
+    def read1(self, _size):
+        raise self.error
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        pass
+
+
+@pytest.mark.parametrize("error", [
+    ValueError(f"bad {SECRET_HOST}"),
+    UnicodeEncodeError("idna", SECRET_HOST, 0, 1, f"label of {SECRET_HOST}"),
+], ids=["value", "unicode"])
+@pytest.mark.parametrize("where", ["request", "read"])
+@pytest.mark.parametrize("use", [
+    lambda t: t("GET", "http://127.0.0.1/a", {}, 5, 100),
+    lambda t: t.open("http://127.0.0.1/a", {}, 5).read(),
+], ids=["request", "download"])
+def test_any_other_value_error_is_a_fixed_connection_error(error, where, use):
+    def opened(*_args, **_kwargs):
+        if where == "request":
+            raise error
+        return BrokenReply(error)
+
+    transport = HttpTransport()
+    transport._opener.open = opened
+    with pytest.raises(PodError) as err:
+        use(transport)
+    assert err.value.kind == "unreachable" and SECRET_HOST not in str(err.value)
+    assert err.value.__cause__ is None and err.value.__suppress_context__
+
+
+def test_a_url_the_transport_cannot_use_is_a_fixed_error_too():
+    for use in (lambda t: t("GET", SECRET_HOST, {}, 5, 100), lambda t: t.open(SECRET_HOST, {}, 5)):
+        with pytest.raises(PodError) as err:
+            use(HttpTransport())
+        assert err.value.kind == "unreachable" and SECRET_HOST not in str(err.value)
+
+
 # === client =================================================================
 
 class Fake:
@@ -163,6 +244,43 @@ def test_client_errors_have_a_kind_and_never_show_the_url_or_the_reply(response,
         pod.get_json("/queue")
     assert err.value.kind == kind
     assert "proxy.runpod.net" not in str(err.value) and "<html>" not in str(err.value)
+
+
+def test_an_http_error_is_told_apart_from_a_pod_that_cannot_be_reached():
+    pod, _ = client(reply(b"", 403), PodError("unreachable"))
+    with pytest.raises(StatusError) as err:
+        pod.get_json("/a")
+    assert (err.value.status, err.value.kind) == (403, "unreachable")
+    with pytest.raises(PodError) as err:
+        pod.get_json("/a")
+    assert not isinstance(err.value, StatusError)
+
+
+def test_replies_are_parsed_and_reduced_one_at_a_time():
+    pod, _ = client(*[reply([1])] * 8)
+    busy, most = [0], [0]
+
+    def use(doc):
+        busy[0] += 1
+        most[0] = max(most[0], busy[0])
+        time.sleep(0.01)
+        busy[0] -= 1
+        return doc[0]
+
+    assert in_parallel(lambda _: pod.get_json("/a", use=use), range(8)) == [1] * 8
+    assert most == [1]
+
+
+def test_an_error_in_parallel_does_not_keep_the_reply_it_was_about():
+    pod, _ = client(reply(b"not json"))
+    with pytest.raises(PodError) as err:
+        in_parallel(lambda _: pod.get_json("/a"), [1])
+    assert err.value.__context__ is None  # a JSON error holds the whole text
+    frames, tb = [], err.value.__traceback__
+    while tb:
+        frames.append(tb.tb_frame.f_code.co_name)
+        tb = tb.tb_next
+    assert "parse_json" not in frames and "_json" not in frames
 
 
 @pytest.mark.parametrize("body", [{}, [], "ok", {"system": {}, "devices": []}, {"system": STATS["system"]},

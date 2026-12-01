@@ -8,6 +8,7 @@ import threading
 import warnings
 
 import pytest
+from remote_comfyui_fakes import BAD_LOCATIONS, SECRET_HOST, redirect_server
 from websockets.sync.server import serve
 
 from backend.remote_comfyui import live
@@ -80,6 +81,17 @@ def test_socket_never_follows_a_redirect():
         front.shutdown()
         front.server_close()
         server.shutdown()
+
+
+@pytest.mark.parametrize("location", BAD_LOCATIONS)
+def test_socket_never_shows_where_a_redirect_goes(location, caplog, capfd):
+    caplog.set_level(logging.DEBUG)
+    with redirect_server(302, location) as (base, seen):
+        with pytest.raises(SocketClosed) as err:
+            live.connect(base.replace("http", "ws", 1) + "/ws")
+    assert seen == ["/ws"] and str(err.value) == "" and err.value.__suppress_context__
+    for text in (caplog.text, *capfd.readouterr()):
+        assert SECRET_HOST not in text
 
 
 def test_socket_ignores_proxies_and_logs_nothing(monkeypatch, caplog):

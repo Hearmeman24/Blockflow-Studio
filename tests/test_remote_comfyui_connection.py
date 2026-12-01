@@ -105,16 +105,25 @@ def test_fingerprint_is_the_sha256_of_the_origin():
     assert connection.parse_origin(ORIGIN).fingerprint == hashlib.sha256(ORIGIN.encode()).hexdigest()
 
 
+def test_the_key_changes_exactly_when_the_address_does():
+    pod = connection.parse_origin(ORIGIN)
+    assert pod.key == hashlib.sha256(ORIGIN.encode()).hexdigest()[:32]
+    assert connection.save(ORIGIN + "/").key == connection.load().pod.key == pod.key  # saved again, not changed
+    others = [ORIGIN.replace("8188", "8189"), ORIGIN.replace("abc", "abd")]
+    assert len({pod.key, *(connection.parse_origin(o).key for o in others)}) == 3
+
+
 # === storage ================================================================
 
 def test_load_save_and_clear():
     assert connection.load() == connection.Connection(RemoteConnectionStatus.NOT_CONFIGURED, None)
-    assert connection.public(connection.load()) == {"status": "not_configured", "configured": False, "label": None}
+    assert connection.public(connection.load()) == {"status": "not_configured", "configured": False, "label": None,
+                                                         "key": None}
     connection.save(ORIGIN)
     loaded = connection.load()
     assert loaded.status is RemoteConnectionStatus.CONFIGURED and loaded.pod.origin == ORIGIN
     assert connection.public(loaded) == {"status": "configured", "configured": True,
-                                         "label": "RunPod …56gh, port 8188"}
+                                         "label": "RunPod …56gh, port 8188", "key": loaded.pod.key}
     connection.clear()
     assert connection.load().status is RemoteConnectionStatus.NOT_CONFIGURED
     assert settings_store.get_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF) == ""
@@ -127,7 +136,7 @@ def test_an_invalid_stored_value_is_its_own_state_is_never_used_and_can_be_repla
     settings_store.set_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF, stored)
     loaded = connection.load()
     assert loaded == connection.Connection(RemoteConnectionStatus.INVALID, None)
-    assert connection.public(loaded) == {"status": "invalid", "configured": False, "label": None}
+    assert connection.public(loaded) == {"status": "invalid", "configured": False, "label": None, "key": None}
     connection.save(ORIGIN)
     assert connection.load().status is RemoteConnectionStatus.CONFIGURED
 

@@ -14,6 +14,7 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -21,14 +22,15 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NoReturn, Protocol
+from typing import Any, NoReturn, Protocol, TypeVar
 
 from backend.byok.http import USER_AGENT  # RunPod's proxy is behind Cloudflare too
 from backend.remote_comfyui.connection import Pod
 
 REQUEST_TIMEOUT_S = 10.0
 CHECK_BUDGET_S = 45.0
-MAX_REPLY_BYTES = 8 * 1024 * 1024
+MAX_REPLY_BYTES = 2 * 1024 * 1024
+MAX_LARGE_REPLY_BYTES = 8 * 1024 * 1024  # the queue and history hold graphs; a node can list every model
 # Just under ComfyUI's default upload limit (100 MB), which the form counts towards.
 MAX_UPLOAD_BYTES = 95 * 1024 * 1024
 UPLOAD_TIMEOUT_S = 60.0  # for one socket operation
@@ -36,6 +38,12 @@ _CHUNK = 64 * 1024
 
 # A request target: printable ASCII without spaces or "#", never "//host".
 _PATH = re.compile(r"/(?!/)[!\"$-~]*")
+
+T = TypeVar("T")
+
+# Parsed JSON can be many times larger than its text, so across the app one
+# reply at a time is parsed and reduced to what is kept of it (``use``).
+_parsing = threading.Lock()
 
 ERROR_MESSAGES: Mapping[str, str] = {
     "timeout": "Can't connect: ComfyUI did not answer in time. Check that the pod is running, then try again.",
@@ -54,6 +62,24 @@ class PodError(Exception):
         super().__init__(ERROR_MESSAGES[kind])
         self.kind = kind
         self.message = ERROR_MESSAGES[kind]
+
+
+class StatusError(PodError):
+    """An HTTP error: from ComfyUI about one request, or from the proxy of a
+    pod that cannot be reached. Only ``confirm_reachable`` tells which."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__("unreachable")
+        self.status = status
+
+
+class _CheckFailed(Exception):
+    """Carries an error of the caller's upload check through the transport,
+    which would turn some kinds into a connection problem."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error = error
 
 
 class LocalFileError(Exception):
@@ -83,14 +109,22 @@ class Stream(Protocol):
 
 class Transport(Protocol):
     def __call__(self, method: str, url: str, headers: Mapping[str, str], timeout: float, max_bytes: int, *,
-                 body: bytes | Iterable[bytes] | None = None, error_bytes: int = 0) -> HttpResponse: ...
+                 body: bytes | Iterable[bytes] | None = None, error_bytes: int = 0,
+                 on_bytes: Callable[[int], None] | None = None) -> HttpResponse:
+        """``on_bytes`` gets the size of each part of a reply as it is read,
+        and stops the reading by raising."""
+        ...
 
     def open(self, url: str, headers: Mapping[str, str], timeout: float) -> Stream: ...
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+    """Never parses Location: a malformed one raises an error that can hold the pod's host."""
+
+    def http_error_302(self, *args: Any, **kwargs: Any) -> None:
         return None  # urllib then raises the 3xx as an HTTPError
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 @contextlib.contextmanager
@@ -101,7 +135,7 @@ def _pod_errors() -> Iterator[None]:
         raise PodError("timeout") from None
     except urllib.error.URLError as exc:
         raise PodError("timeout" if isinstance(exc.reason, TimeoutError) else "unreachable") from None
-    except (OSError, http.client.HTTPException):
+    except (OSError, ValueError, http.client.HTTPException):  # a ValueError's text can hold the address
         raise PodError("unreachable") from None
 
 
@@ -129,10 +163,11 @@ class HttpTransport:
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     def __call__(self, method: str, url: str, headers: Mapping[str, str], timeout: float, max_bytes: int, *,
-                 body: bytes | Iterable[bytes] | None = None, error_bytes: int = 0) -> HttpResponse:
+                 body: bytes | Iterable[bytes] | None = None, error_bytes: int = 0,
+                 on_bytes: Callable[[int], None] | None = None) -> HttpResponse:
         deadline = time.monotonic() + timeout
-        req = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
         with _pod_errors():
+            req = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
             try:
                 resp = self._opener.open(req, timeout=timeout)
             except urllib.error.HTTPError as exc:
@@ -141,11 +176,11 @@ class HttpTransport:
             if body is not None:
                 deadline = time.monotonic() + timeout  # sending the body took its own time
             with resp:
-                return HttpResponse(resp.status, _read(resp, deadline, max_bytes))
+                return HttpResponse(resp.status, _read(resp, deadline, max_bytes, on_bytes))
 
     def open(self, url: str, headers: Mapping[str, str], timeout: float) -> Stream:
-        req = urllib.request.Request(url, headers=dict(headers))
         with _pod_errors():
+            req = urllib.request.Request(url, headers=dict(headers))
             try:
                 resp = self._opener.open(req, timeout=timeout)
             except urllib.error.HTTPError as exc:
@@ -153,11 +188,13 @@ class HttpTransport:
             return _Stream(resp, resp.status)
 
 
-def _read(resp: Any, deadline: float, max_bytes: int) -> bytes:
+def _read(resp: Any, deadline: float, max_bytes: int, on_bytes: Callable[[int], None] | None = None) -> bytes:
     """At most ``max_bytes``. The socket timeout covers one read, so a reply
     that trickles in is stopped by ``deadline``."""
     body = bytearray()
     while chunk := resp.read1(_CHUNK):
+        if on_bytes is not None:
+            on_bytes(len(chunk))
         body += chunk
         if len(body) > max_bytes:
             raise PodError("too_large")
@@ -198,7 +235,7 @@ class PodClient:
         self._deadline = clock() + budget_s
 
     def _send(self, method: str, path: str, *, timeout: float = REQUEST_TIMEOUT_S,
-              headers: Mapping[str, str] | None = None, **kwargs: Any) -> HttpResponse:
+              max_bytes: int = MAX_REPLY_BYTES, headers: Mapping[str, str] | None = None, **kwargs: Any) -> HttpResponse:
         if not _PATH.fullmatch(path):
             raise ValueError("not a valid request path")
         remaining = self._deadline - self._clock()
@@ -207,7 +244,7 @@ class PodClient:
         try:
             resp = self._transport(method, self.pod.origin + path,
                                    {"Accept": "application/json", "User-Agent": USER_AGENT, **(headers or {})},
-                                   min(timeout, remaining), MAX_REPLY_BYTES, **kwargs)
+                                   min(timeout, remaining), max_bytes, **kwargs)
         except OSError:
             raise PodError("unreachable") from None
         if 300 <= resp.status < 400:
@@ -215,22 +252,28 @@ class PodClient:
         return resp
 
     @staticmethod
-    def _json(resp: HttpResponse) -> Any:
+    def _json(resp: HttpResponse, use: Callable[[Any], T] | None = None) -> Any:
         if resp.status != 200:
-            raise PodError("unreachable")
-        return parse_json(resp.body)
+            raise StatusError(resp.status)
+        if use is None:
+            return parse_json(resp.body)
+        with _parsing:
+            return use(parse_json(resp.body))
 
-    def get_json(self, path: str) -> Any:
-        return self._json(self._send("GET", path))
+    def get_json(self, path: str, *, use: Callable[[Any], T] | None = None, **limits: Any) -> Any:
+        """The reply, or what ``use`` makes of it. ``use`` runs alone (see
+        ``_parsing``), keeps only what it needs and sends no request.
+        ``limits``: ``max_bytes`` and ``on_bytes``."""
+        return self._json(self._send("GET", path, **limits), use)
 
-    def get_json_or_none(self, path: str) -> Any | None:
+    def get_json_or_none(self, path: str, *, use: Callable[[Any], T] | None = None) -> Any | None:
         """None for a 404 from ComfyUI. A stopped pod's proxy also answers
         404, so that counts only while ComfyUI itself still answers."""
         resp = self._send("GET", path)
         if resp.status == 404:
             self.confirm_reachable()
             return None
-        return self._json(resp)
+        return self._json(resp, use)
 
     def confirm_reachable(self) -> None:
         stats = self.get_json("/system_stats")
@@ -269,7 +312,10 @@ class PodClient:
                 yield head
                 remaining = size
                 while remaining:
-                    check()
+                    try:
+                        check()
+                    except Exception as err:  # noqa: BLE001 - raised again below, as it is
+                        raise _CheckFailed(err) from None
                     try:
                         chunk = fh.read(min(_CHUNK, remaining))
                     except OSError:
@@ -280,10 +326,13 @@ class PodClient:
                     yield chunk
                 yield tail
 
-            reply = self._json(self._send("POST", "/upload/image", timeout=UPLOAD_TIMEOUT_S, body=body(), headers={
-                "Content-Type": f"multipart/form-data; boundary={boundary}",
-                "Content-Length": str(len(head) + size + len(tail)),
-            }))
+            try:
+                reply = self._json(self._send("POST", "/upload/image", timeout=UPLOAD_TIMEOUT_S, body=body(), headers={
+                    "Content-Type": f"multipart/form-data; boundary={boundary}",
+                    "Content-Length": str(len(head) + size + len(tail)),
+                }))
+            except _CheckFailed as failed:
+                raise failed.error from None
         # Another name or folder would not be the file the graph is given.
         if not isinstance(reply, dict) or (reply.get("name"), reply.get("subfolder"), reply.get("type")) != (
                 name, "", "input"):

@@ -2,6 +2,7 @@
 
 - ``submit(payload) -> job`` checks everything on the saved pod, stores a
   QUEUED job and starts its worker (raises ``RunRefused``).
+- ``validate(payload) -> readiness`` makes the same checks and nothing else.
 - ``resume_pending()`` after a restart: follows jobs on the same pod, or fails
   them. It never submits.
 - ``wait_for_job``, ``shutdown``: as in ``backend.byok.service``.
@@ -18,6 +19,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
 import random
 import re
 import threading
@@ -39,9 +41,9 @@ from backend.remote_comfyui.comfy import Place
 from backend.remote_comfyui.connection import Pod
 from backend.remote_comfyui.discovery import shown
 from backend.remote_comfyui.live import Reader, SocketClosed, SocketIdle, Step, Throttle
-from backend.remote_comfyui.manifest import OUTPUT_KINDS, Manifest, SeedControl
+from backend.remote_comfyui.manifest import OUTPUT_KINDS, Manifest, SeedControl, is_lora_key
 from backend.remote_comfyui.states import RunEvent, RunState, next_run
-from backend.remote_comfyui.validation import Issue, validate_controls, validate_inputs
+from backend.remote_comfyui.validation import Issue, validate_controls, validate_inputs, validate_loras
 from backend.statuses import ErrorKind, JobStatus, RemoteConnectionStatus, RemoteReadinessStatus
 
 logger = logging.getLogger(__name__)
@@ -79,6 +81,7 @@ choose_seed: Callable[[int, int], int] = random.SystemRandom().randint
 
 NOT_CONFIGURED = "Connect a RunPod pod first."
 INVALID_CONNECTION = "The saved pod address is not valid. Paste it again."
+CHANGED = "The pod or this workflow changed. Refresh the workflows and check the settings, then run again."
 MAY_RUN = "It may still be running on the pod."
 CANCEL_UNCONFIRMED = f"Cancelled, but the pod did not confirm that it stopped the job. {MAY_RUN}"
 LOST_SUBMIT = ("ComfyUI did not confirm that it got this job, and it may still have run. BlockFlow did not send "
@@ -108,7 +111,7 @@ _CLIENT_ID = re.compile(r"[0-9a-f]{32}")
 
 
 class RunRefused(Exception):
-    """No job was made. ``kind``: validation, conflict, not_configured,
+    """No job was made. ``kind``: validation, conflict, changed, not_configured,
     invalid_connection or not_ready (with ``readiness``)."""
 
     def __init__(self, kind: str, message: str, *, issues: Sequence[Mapping[str, Any]] = (),
@@ -138,6 +141,7 @@ class Plan:
     manifest: Manifest
     inputs: Mapping[str, str]
     settings: Mapping[str, Any]
+    loras: Sequence[Mapping[str, Any]]
     client_request_id: str | None
 
     def record(self) -> dict[str, Any]:
@@ -147,6 +151,7 @@ class Plan:
             "workflow_title": self.manifest.title,
             "inputs": dict(self.inputs),
             "settings": dict(self.settings),
+            "loras": [dict(lora) for lora in self.loras],
             "client_request_id": self.client_request_id,
             "client_id": self.target.client_id,
             "pod_fingerprint": self.target.pod.fingerprint,
@@ -168,15 +173,34 @@ def _named(group: str, issues: Sequence[Issue]) -> list[dict[str, Any]]:
     return [_issue(f"{group}.{i.field}" if i.field else group, i.code, i.message) for i in issues]
 
 
+@dataclass(frozen=True)
+class Checked:
+    """A request that passed every check, on the one pod it was checked on."""
+
+    pod: Pod
+    readiness: readiness.Readiness
+    manifest: Manifest
+    inputs: Mapping[str, str]
+    settings: Mapping[str, Any]
+    loras: Sequence[Mapping[str, Any]]
+
+
 def _parse(payload: Any) -> tuple[str, str | None]:
     """(workflow id, client_request_id), or raises ``RunRefused``."""
     if not isinstance(payload, dict):
         raise _invalid([_issue("", "invalid", "Send the run as a JSON object.")])
+    loras = payload.get("loras")
+    # Refused here to name the field: these cannot be stored, or sent in a reply.
+    issues = [_issue(f"loras.{i}.strength", "out_of_range", f"LoRA {i + 1}: the strength must be a finite number.")
+              for i, lora in enumerate(loras if isinstance(loras, list) else [])
+              if isinstance(lora, dict) and isinstance(lora.get("strength"), float)
+              and not math.isfinite(lora["strength"])]
+    if issues:
+        raise _invalid(issues)
     try:
         json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (ValueError, RecursionError):  # NaN, or text that is not valid Unicode
         raise _invalid([_issue("", "invalid", "The run has a value that cannot be stored.")]) from None
-    issues = []
     workflow_id, request_id = payload.get("workflow_id"), payload.get("client_request_id")
     if not isinstance(workflow_id, str) or not _WORKFLOW_ID.fullmatch(workflow_id):
         issues.append(_issue("workflow_id", "invalid", "Choose a workflow."))
@@ -184,6 +208,8 @@ def _parse(payload: Any) -> tuple[str, str | None]:
                                    or len(request_id) > MAX_CLIENT_REQUEST_ID):
         issues.append(_issue("client_request_id", "invalid",
                              f"'client_request_id' must be text of at most {MAX_CLIENT_REQUEST_ID} characters."))
+    issues += [_issue(name, "invalid", f"'{name}' must be text.") for name in ("pod", "digest")
+               if not isinstance(payload.get(name), str | None)]
     if issues:
         raise _invalid(issues)
     return workflow_id, request_id.strip() if request_id else None
@@ -213,7 +239,8 @@ def _media_file(value: str, kind: str) -> Path:
     return path
 
 
-def _checked_inputs(manifest: Manifest, raw: Any) -> tuple[dict[str, str], list[dict[str, Any]]]:
+def _checked_inputs(manifest: Manifest, raw: Any,
+                    pending: Sequence[str]) -> tuple[dict[str, str], list[dict[str, Any]]]:
     if not isinstance(raw, dict):
         return {}, _named("inputs", validate_inputs(manifest, raw))
     values, issues, too_many = dict(raw), [], set()
@@ -225,7 +252,12 @@ def _checked_inputs(manifest: Manifest, raw: Any) -> tuple[dict[str, str], list[
         if len(value) > 1:
             too_many.add(spec.name)
             issues.append(_issue(f"inputs.{spec.name}", "too_many", f"This workflow takes one {spec.kind}."))
-    issues += _named("inputs", [i for i in validate_inputs(manifest, values) if i.field not in too_many])
+    known = {spec.name for spec in manifest.inputs}
+    if not known.issuperset(pending):
+        issues.append(_issue("pending_inputs", "unknown", "This workflow has no such input."))
+    if any(raw.get(name) is not None for name in pending):
+        issues.append(_issue("pending_inputs", "invalid", "An input that has a value can't also come later."))
+    issues += _named("inputs", [i for i in validate_inputs(manifest, values, pending) if i.field not in too_many])
     if not issues:
         for spec in manifest.inputs:
             value = values.get(spec.name)
@@ -238,35 +270,72 @@ def _checked_inputs(manifest: Manifest, raw: Any) -> tuple[dict[str, str], list[
     return {k: v for k, v in values.items() if v is not None}, issues
 
 
-def submit(payload: Any) -> dict[str, Any]:
-    """Waits on the pod for its readiness check: call it in a worker thread."""
-    workflow_id, request_id = _parse(payload)
-    existing = _existing(workflow_id, request_id)
-    if existing is not None:
-        return existing
-
+def _check_run(payload: Mapping[str, Any], workflow_id: str, pending: Sequence[str] = ()) -> Checked:
+    """Every check of a parsed request, for ``submit`` and ``validate`` alike.
+    It reads the connection once, only reads from the pod and changes nothing.
+    ``pending``: the inputs that may still be missing."""
     saved = connection.load()
     if saved.pod is None:
         if saved.status is RemoteConnectionStatus.INVALID:
             raise RunRefused("invalid_connection", INVALID_CONNECTION)
         raise RunRefused("not_configured", NOT_CONFIGURED)
+    expected_pod, expected_digest = payload.get("pod"), payload.get("digest")
+    if expected_pod is not None and expected_pod != saved.pod.key:
+        raise RunRefused("changed", CHANGED)
     result = readiness.check(PodClient(saved.pod, transport), workflow_id)
     manifest = result.manifest
+    if expected_digest is not None:
+        # Not found means that every workflow was read. A pod that could not be read shows no change.
+        gone = result.status is RemoteReadinessStatus.UNAVAILABLE
+        if gone or (manifest is not None and manifest.digest != expected_digest):
+            raise RunRefused("changed", CHANGED)
     if result.status is not RemoteReadinessStatus.READY or manifest is None:
         raise RunRefused("not_ready", result.message or "The pod is missing something this workflow needs.",
                          readiness=result.public(workflow_id))
 
-    inputs, issues = _checked_inputs(manifest, payload.get("inputs"))
+    inputs, issues = _checked_inputs(manifest, payload.get("inputs"), pending)
     issues += _named("settings", validate_controls(manifest, payload.get("settings")))
+    loras = payload.get("loras", [])
+    issues += _named("loras", validate_loras(manifest, frozenset(result.loras or ()), loras))
     if issues:
         raise _invalid(issues)
-    settings = dict(payload["settings"])
+    return Checked(saved.pod, result, manifest, inputs, payload["settings"], loras)
+
+
+def validate(payload: Any) -> dict[str, Any]:
+    """The readiness of a run that would be accepted now, else raises
+    ``RunRefused`` as ``submit`` does, which repeats every check. Makes no job,
+    sends nothing and draws no seed. Call it in a worker thread."""
+    pending: Any = []
+    if isinstance(payload, dict):
+        pending = payload.get("pending_inputs", [])
+        payload = {k: v for k, v in payload.items() if k not in ("pending_inputs", "client_request_id")}
+    workflow_id, _ = _parse(payload)
+    if (not isinstance(pending, list) or not all(isinstance(name, str) for name in pending)
+            or len(set(pending)) != len(pending)):
+        raise _invalid([_issue("pending_inputs", "invalid", "'pending_inputs' must be a list of different names.")])
+    return _check_run(payload, workflow_id, pending).readiness.public(workflow_id)
+
+
+def submit(payload: Any) -> dict[str, Any]:
+    """Waits on the pod for its readiness check: call it in a worker thread."""
+    workflow_id, request_id = _parse(payload)
+    if "pending_inputs" in payload:
+        raise _invalid([_issue("pending_inputs", "unknown", "A run needs all its inputs: 'pending_inputs' is only "
+                                                            "for the check before it.")])
+    existing = _existing(workflow_id, request_id)
+    if existing is not None:
+        return existing
+
+    checked = _check_run(payload, workflow_id)
+    manifest = checked.manifest
+    settings = dict(checked.settings)
     for control in manifest.controls:
         if isinstance(control, SeedControl) and settings.get(control.name) is None:
             settings[control.name] = choose_seed(control.min, control.max)
 
-    plan = Plan(Target(saved.pod, str(uuid.uuid4()), uuid.uuid4().hex, manifest.output.node, manifest.output.kind,
-                       manifest.stages), manifest, inputs, settings, request_id)
+    plan = Plan(Target(checked.pod, str(uuid.uuid4()), uuid.uuid4().hex, manifest.output.node, manifest.output.kind,
+                       manifest.stages), manifest, checked.inputs, settings, checked.loras, request_id)
     with _submit_lock:
         existing = _existing(workflow_id, request_id)  # the same click, checked meanwhile
         if existing is not None:
@@ -465,6 +534,12 @@ class _Run:
                     value if spec.kind == "text" else self._upload(value, spec.kind))
         for control in plan.manifest.controls:
             graph[control.node]["inputs"][control.input] = plan.settings[control.name]
+        if plan.manifest.loras:
+            node = graph[plan.manifest.loras.node]
+            # Nothing the author left there runs, in any letter case.
+            node["inputs"] = {k: v for k, v in node["inputs"].items() if not is_lora_key(k)} | {
+                f"lora_{i}": {"on": True, "lora": lora["name"], "strength": lora["strength"]}
+                for i, lora in enumerate(plan.loras, start=1)}
 
         # Stored before the POST, so whatever happens next the job can be found.
         self._update(remote_job_id=self.target.prompt_id, remote_status=SENDING, message="Sending to ComfyUI",

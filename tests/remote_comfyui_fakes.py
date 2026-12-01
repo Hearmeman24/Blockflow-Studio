@@ -1,13 +1,15 @@
 """A small image-to-video workflow and a fake pod (mocked at the HTTP transport)."""
 from __future__ import annotations
 
+import contextlib
 import copy
+import http.server
 import json
 import threading
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
-from backend.remote_comfyui.client import HttpResponse
+from backend.remote_comfyui.client import HttpResponse, HttpTransport, PodError
 
 POD_ID = "abc123def456gh"
 HOST = f"{POD_ID}-8188.proxy.runpod.net"
@@ -56,14 +58,77 @@ def manifest(**changes: Any) -> dict[str, Any]:
     return {**copy.deepcopy(_MANIFEST), **changes}
 
 
+LORAS = {"node": "137", "max": 3, "strength": {"min": -2, "max": 2, "step": 0.05, "default": 1}}
+TURBO = {"on": True, "lora": "turbo.safetensors", "strength": 1}
+
+
+def lora_manifest(**changes: Any) -> dict[str, Any]:
+    """With LoRA controls for node 137, where its author left some, and a
+    second loader, 158, whose LoRA is locked."""
+    doc = manifest(loras=copy.deepcopy(LORAS), **changes)
+    left = {"on": True, "lora": "left.safetensors", "strength": 1}
+    doc["api"]["137"]["inputs"] = {"model": ["135", 0], "lora_1": left, "LoRa_2": left, "LORA_99": left,
+                                   "lora_": "x", "loras": "kept", "➕ Add Lora": ""}
+    doc["api"]["158"] = {"class_type": "Power Lora Loader (rgthree)", "inputs": {"lora_1": dict(TURBO)}}
+    return doc
+
+
 def workflow(blockflow: Any) -> dict[str, Any]:
     """The file ComfyUI saves: its own graph plus our section."""
     return {"nodes": [], "links": [], "extra": {"ds": {}, "blockflow": blockflow}}
 
 
+# A real server that redirects. urllib raises a ValueError, some with the host, for most of these.
+SECRET_HOST = "madeuppod123-8188.proxy.runpod.net"
+BAD_LOCATIONS = [f"http://[{SECRET_HOST}]/", "http://[", f"http://[\u2100{SECRET_HOST}]/",
+                 f"http://\u2100{SECRET_HOST}/", f"http://{SECRET_HOST}:port/", f"file:///{SECRET_HOST}"]
+
+
+@contextlib.contextmanager
+def redirect_server(status: int, location: str):
+    """(its address, the paths it was asked) of a loopback server that answers
+    everything with one redirect."""
+    seen: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - http.server hook
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            seen.append(self.path)
+            self.wfile.write(f"HTTP/1.0 {status} Moved\r\nLocation: {location}\r\n"
+                             "Content-Length: 0\r\n\r\n".encode())
+
+        do_POST = do_GET  # noqa: N815 - http.server hook
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", seen
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+class LoopbackTransport:
+    """The real transport, with the saved pod's address swapped for a loopback server's."""
+
+    def __init__(self, base: str) -> None:
+        self._base = base
+        self._real = HttpTransport()
+
+    def __call__(self, method, url, *args, **kwargs) -> HttpResponse:
+        return self._real(method, url.replace(ORIGIN, self._base), *args, **kwargs)
+
+    def open(self, url, *args):
+        return self._real.open(url.replace(ORIGIN, self._base), *args)
+
+
 class FakePod:
     """Answers like ComfyUI. ``overrides`` maps a request path to an
-    ``HttpResponse`` or an exception and wins over everything else."""
+    ``HttpResponse`` or an exception and wins over everything else. The size
+    limits apply as in the real transport; ``limits`` has each path's."""
 
     def __init__(self, files: dict[str, Any] | None = None) -> None:
         self.files: dict[str, Any] = {"i2v.json": workflow(manifest())} if files is None else files
@@ -74,13 +139,24 @@ class FakePod:
         self.overrides: dict[str, Any] = {}
         self.stopped = False
         self.paths: list[str] = []
+        self.limits: dict[str, int] = {}
         self._lock = threading.Lock()
 
-    def __call__(self, method, url, headers, timeout, max_bytes) -> HttpResponse:
+    def __call__(self, method, url, headers, timeout, max_bytes, *, on_bytes=None) -> HttpResponse:
         assert method == "GET" and url.startswith(ORIGIN + "/"), "asked something else than the saved pod"
         path = url.removeprefix(ORIGIN)
         with self._lock:
             self.paths.append(path)
+            self.limits[path] = max_bytes
+        reply = self._reply(path)
+        if reply.status == 200:
+            if on_bytes is not None:
+                on_bytes(len(reply.body))
+            if len(reply.body) > max_bytes:
+                raise PodError("too_large")
+        return reply
+
+    def _reply(self, path: str) -> HttpResponse:
         if self.stopped:
             return HttpResponse(404, b"")
         if path in self.overrides:
@@ -187,13 +263,14 @@ class FakeComfy(FakePod):
             "status": status or {"status_str": "success", "completed": True, "messages": []},
         }
 
-    def __call__(self, method, url, headers, timeout, max_bytes, *, body=None, error_bytes=0) -> HttpResponse:
+    def __call__(self, method, url, headers, timeout, max_bytes, *, body=None, error_bytes=0,
+                 on_bytes=None) -> HttpResponse:
         assert url.startswith(ORIGIN + "/"), "asked something else than the saved pod"
         path = url.removeprefix(ORIGIN)
         if method == "GET":
             if path == "/queue" and self.on_lookup is not None:
                 self.on_lookup()
-            return super().__call__(method, url, headers, timeout, max_bytes)
+            return super().__call__(method, url, headers, timeout, max_bytes, on_bytes=on_bytes)
         assert method == "POST"
         self.paths.append("POST " + path)
         if path == "/prompt":

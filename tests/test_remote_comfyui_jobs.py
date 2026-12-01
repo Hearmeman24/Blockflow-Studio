@@ -5,10 +5,23 @@ from __future__ import annotations
 import http.server
 import itertools
 import json
+import logging
 import threading
 
 import pytest
-from remote_comfyui_fakes import HOST, ORIGIN, POD_ID, FakeComfy, FakeStream, FakeTime, ok
+from remote_comfyui_fakes import (
+    BAD_LOCATIONS,
+    HOST,
+    ORIGIN,
+    POD_ID,
+    SECRET_HOST,
+    FakeComfy,
+    FakeStream,
+    FakeTime,
+    LoopbackTransport,
+    ok,
+    redirect_server,
+)
 
 from backend.remote_comfyui import comfy, download, states
 from backend.remote_comfyui.client import HttpResponse, HttpTransport, LocalFileError, PodClient, PodError
@@ -136,6 +149,13 @@ def test_an_unusable_lookup_is_never_absent(pod, client, path, reply):
     pod.overrides[path] = reply
     with pytest.raises(PodError):
         comfy.find(client, OURS)
+
+
+def test_only_the_queue_and_the_history_may_be_large(pod, client):
+    comfy.find(client, OURS)
+    client.confirm_reachable()
+    assert pod.limits == {"/queue": 8 * 1024 * 1024, f"/history/{OURS}": 8 * 1024 * 1024,
+                          "/system_stats": 2 * 1024 * 1024}
 
 
 def test_find_skips_odd_queue_items(pod, client):
@@ -395,6 +415,38 @@ def test_transport_streams_a_download_and_shows_a_cut(server):
     with pytest.raises(PodError) as err:
         HttpTransport().open("http://127.0.0.1:1/secret", {}, 1)
     assert err.value.kind == "unreachable"
+
+
+@pytest.mark.parametrize("location", BAD_LOCATIONS)
+def test_a_redirect_of_an_upload_or_a_download_is_a_fixed_error(tmp_path, location, caplog):
+    caplog.set_level(logging.DEBUG)
+    path = tmp_path / "a.png"
+    path.write_bytes(b"x")
+    with redirect_server(302, location) as (base, seen):
+        transport = LoopbackTransport(base)
+        with pytest.raises(PodError) as err:
+            PodClient(parse_origin(ORIGIN), transport).upload_input(path, "n.png", lambda: None)
+        assert err.value.kind == "redirect"
+        with pytest.raises(download.DownloadError) as failed:
+            save(transport, tmp_path)
+    assert seen == ["/upload/image", *["/view?filename=a.mp4&subfolder=&type=output"] * download.MAX_TRIES]
+    for text in (str(err.value), str(failed.value), caplog.text):
+        assert SECRET_HOST not in text and HOST not in text
+    assert leftovers(tmp_path) == []
+
+
+@pytest.mark.parametrize("error", [ValueError("ours"), OSError("ours"), LocalFileError("ours"), PodError("timeout")])
+def test_an_error_of_the_upload_check_is_never_a_connection_error(server, tmp_path, error):
+    def check():
+        raise error
+
+    server.handle_error = lambda *_args: None  # it is cut off, which it would print
+    path = tmp_path / "a.png"
+    path.write_bytes(b"x")
+    transport = LoopbackTransport(f"http://127.0.0.1:{server.server_port}")
+    with pytest.raises(type(error)) as err:
+        PodClient(parse_origin(ORIGIN), transport).upload_input(path, "n.png", check)
+    assert err.value is error
 
 
 # === download ===============================================================

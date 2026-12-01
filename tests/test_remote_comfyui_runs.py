@@ -25,6 +25,7 @@ from remote_comfyui_fakes import (
     FakeComfy,
     FakeStream,
     FakeTime,
+    lora_manifest,
     manifest,
     ok,
     workflow,
@@ -35,10 +36,15 @@ from backend.byok import service as byok_service
 from backend.remote_comfyui import PROVIDER, connection, routes, service
 from backend.remote_comfyui.client import HttpResponse, PodError
 from backend.remote_comfyui.live import SocketClosed, SocketIdle
+from backend.remote_comfyui.manifest import parse_manifest
 
 RUNS = "/api/remote-comfyui/runs"
 WAIT = 20
 OTHER_ORIGIN = "https://otherpod999999-8188.proxy.runpod.net"
+POD_KEY = connection.parse_origin(ORIGIN).key
+OTHER_KEY = connection.parse_origin(OTHER_ORIGIN).key
+DIGEST = parse_manifest(manifest()).digest
+CHANGED = "The pod or this workflow changed. Refresh the workflows and check the settings, then run again."
 OTHER_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 
 
@@ -343,6 +349,7 @@ def test_one_reference_in_a_list_is_accepted(env):
     b"", b"{", b"[]", b"5", b"\xff", b"[" * 200_000, b"{}", b'{"workflow_id": 5}', b'{"workflow_id": "../x"}',
     b'{"workflow_id": "test-i2v", "client_request_id": ""}',
     b'{"workflow_id": "test-i2v", "client_request_id": 5}',
+    b'{"workflow_id": "test-i2v", "pod": 5}', b'{"workflow_id": "test-i2v", "digest": ["x"]}',
     b'{"workflow_id": "test-i2v", "inputs": {"prompt": "\\ud800"}}',
     b'{"workflow_id": "test-i2v", "settings": {"\\ud800": 1}}',
     b'{"workflow_id": "test-i2v", "settings": {"duration": NaN}}',
@@ -374,6 +381,420 @@ def test_the_same_click_gives_the_same_job(env):
         release.set()
     env.wait(first["job_id"])
     assert len(env.store.list_jobs()) == 1 and len(env.pod.prompts) == 1
+
+
+# === the pod and the manifest the block showed ==============================
+
+@pytest.mark.parametrize("sent", [{}, {"pod": None, "digest": None}, {"pod": POD_KEY}, {"digest": DIGEST},
+                                  {"pod": POD_KEY, "digest": DIGEST}])
+def test_the_same_pod_and_manifest_run_and_neither_is_stored(env, sent):
+    finish_after(env)
+    job = env.run(**sent)
+    assert job["status"] == "COMPLETED"
+    assert not {"pod", "digest"} & set(job["request"])
+
+
+@pytest.mark.parametrize("key", [OTHER_KEY, "", POD_KEY.upper(), "é"])
+def test_a_changed_pod_is_refused_before_any_request(env, key):
+    body = refused(env, 409, "changed", env.post(pod=key, digest=DIGEST))
+    assert body["error"] == CHANGED
+    assert env.pod.paths == []
+    connection.save(OTHER_ORIGIN)
+    refused(env, 409, "changed", env.post(pod=POD_KEY))
+    assert env.pod.paths == []
+
+
+def change_api(doc):
+    doc["api"]["115"]["inputs"]["megapixels"] = 0.8
+
+
+def change_limit(doc):
+    doc["controls"][1]["max"] = 14
+
+
+@pytest.mark.parametrize("change", [change_api, change_limit])
+@pytest.mark.parametrize("ready", [True, False])
+def test_a_changed_manifest_makes_no_job(env, change, ready):
+    doc = manifest()
+    change(doc)
+    env.pod.files = {"i2v.json": workflow(doc)}
+    if not ready:
+        env.pod.models["vae"] = []  # the missing model is of the new manifest
+    body = refused(env, 409, "changed", env.post(pod=POD_KEY, digest=DIGEST))
+    assert body["error"] == CHANGED
+
+
+def test_a_manifest_that_is_gone_is_changed_only_when_a_digest_was_sent(env):
+    env.pod.files = {}
+    refused(env, 409, "changed", env.post(pod=POD_KEY, digest=DIGEST))
+    body = refused(env, 409, "not_ready", env.post(pod=POD_KEY))
+    assert (body["readiness"]["status"], body["readiness"]["digest"]) == ("unavailable", None)
+
+
+@pytest.mark.parametrize("trouble", [
+    lambda pod: setattr(pod, "stopped", True),
+    lambda pod: pod.overrides.update({"/userdata/workflows%2Fi2v.json": PodError("timeout")}),
+])
+def test_a_pod_that_cannot_be_read_is_not_a_change(env, trouble):
+    trouble(env.pod)
+    body = refused(env, 409, "not_ready", env.post(pod=POD_KEY, digest=DIGEST))
+    assert [body["readiness"][k] for k in ("status", "pod", "digest")] == ["cannot_connect", POD_KEY, None]
+
+
+def test_a_retry_of_a_running_click_gives_its_job_also_after_a_change(env):
+    entered, release = threading.Event(), threading.Event()
+
+    def on_upload():
+        entered.set()
+        assert release.wait(WAIT)
+
+    env.pod.on_upload = on_upload
+    finish_after(env)
+    sent = {"client_request_id": "click-1", "pod": POD_KEY, "digest": DIGEST}
+    first = env.post(**sent).json()["job"]
+    try:
+        assert entered.wait(WAIT)
+        connection.save(OTHER_ORIGIN)
+        env.pod.files = {}
+        again = env.post(**sent)
+        assert again.status_code == 200 and again.json()["job"]["job_id"] == first["job_id"]
+    finally:
+        release.set()
+    env.wait(first["job_id"])
+
+
+def test_a_connection_saved_during_the_check_does_not_move_the_submit(env):
+    real = env.pod._answer
+
+    def answer(path):
+        connection.save(OTHER_ORIGIN)  # FakeComfy refuses any other address
+        return real(path)
+
+    env.pod._answer = answer
+    finish_after(env)
+    job = env.run(pod=POD_KEY, digest=DIGEST)
+    assert job["status"] == "COMPLETED" and connection.load().pod.key == OTHER_KEY
+    assert job["request"]["pod_fingerprint"] == connection.parse_origin(ORIGIN).fingerprint
+    assert all(url.startswith(f"wss://{HOST}/") for url in env.urls)
+
+
+def test_a_connection_saved_between_the_pod_check_and_the_first_request(env, monkeypatch):
+    real = connection.load
+    loads = []
+
+    def load():
+        loads.append(real())
+        settings_store.set_app_pref(settings_store.REMOTE_COMFYUI_CONNECTION_PREF, OTHER_ORIGIN)
+        return loads[-1]
+
+    monkeypatch.setattr(connection, "load", load)
+    finish_after(env)
+    job = env.run(pod=POD_KEY, digest=DIGEST)
+    assert job["status"] == "COMPLETED" and len(loads) == 1
+
+
+# === LoRAs ==================================================================
+
+LORA_NAMES = ["turbo.safetensors", "other.safetensors", "sub/Style.safetensors", "a.safetensors", "b.safetensors"]
+
+
+@pytest.fixture
+def loras(env):
+    env.pod.files = {"i2v.json": workflow(lora_manifest())}
+    env.pod.models["loras"] = list(LORA_NAMES)
+    return env
+
+
+def lora(name="other.safetensors", strength=1, **extra):
+    return {"name": name, "strength": strength, **extra}
+
+
+def test_the_chosen_loras_run_in_order_and_nothing_else_changes(loras, monkeypatch):
+    from backend.remote_comfyui import readiness
+
+    checked = []
+    real = readiness.check
+    monkeypatch.setattr(readiness, "check", lambda *a: checked.append(real(*a)) or checked[-1])
+    chosen = [lora("sub/Style.safetensors", 0.35), lora("other.safetensors", -2), lora("a.safetensors", 2)]
+    finish_after(loras)
+    job = loras.run(loras=chosen)
+    assert job["status"] == "COMPLETED" and job["request"]["loras"] == chosen
+
+    [sent] = loras.pod.prompts
+    inputs = sent["prompt"]["137"]["inputs"]
+    assert inputs == {
+        "model": ["135", 0], "loras": "kept", "➕ Add Lora": "",
+        "lora_1": {"on": True, "lora": "sub/Style.safetensors", "strength": 0.35},
+        "lora_2": {"on": True, "lora": "other.safetensors", "strength": -2},
+        "lora_3": {"on": True, "lora": "a.safetensors", "strength": 2},
+    }
+    assert [k for k in inputs if k.startswith("lora_")] == ["lora_1", "lora_2", "lora_3"]
+    before = lora_manifest()["api"]
+    changed = {n for n in before if sent["prompt"][n] != before[n]}
+    assert changed == {"137", "173", "182", "115", "132", "154"}  # and the inputs and controls, not 158
+    assert checked[0].manifest.api == before
+
+
+@pytest.mark.parametrize("sent", [{}, {"loras": []}])
+def test_without_loras_nothing_the_author_left_runs(loras, sent):
+    finish_after(loras)
+    job = loras.run(**sent)
+    assert job["status"] == "COMPLETED" and job["request"]["loras"] == []
+    assert loras.pod.prompts[0]["prompt"]["137"]["inputs"] == {
+        "model": ["135", 0], "loras": "kept", "➕ Add Lora": ""}
+    assert loras.pod.prompts[0]["prompt"]["158"] == lora_manifest()["api"]["158"]
+
+
+def test_a_workflow_without_lora_controls_keeps_its_node_and_refuses_loras(env):
+    doc = lora_manifest()
+    del doc["loras"]
+    env.pod.files = {"i2v.json": workflow(doc)}
+    body = refused(env, 422, "validation", env.post(loras=[lora()]))
+    assert [i["field"] for i in body["issues"]] == ["loras"]
+    finish_after(env)
+    env.run(loras=[])
+    assert env.pod.prompts[0]["prompt"]["137"] == doc["api"]["137"]
+
+
+@pytest.mark.parametrize("value,fields", [
+    (None, ["loras"]), ({}, ["loras"]), ("x", ["loras"]), (5, ["loras"]),
+    ([None], ["loras"]), (["other.safetensors"], ["loras"]), ([lora(on=True)], ["loras"]),
+    ([lora(strengthTwo=1)], ["loras"]),
+    ([lora(n) for n in LORA_NAMES[1:]], ["loras"]),  # 4, and the limit is 3
+    ([{}], ["loras.0.name", "loras.0.strength"]), ([{"strength": 1}], ["loras.0.name"]),
+    ([{"name": "other.safetensors"}], ["loras.0.strength"]),
+    ([lora(), lora("a.safetensors"), lora()], ["loras.2.name"]),
+    ([lora(), lora("gone.safetensors", 9)], ["loras.1.name", "loras.1.strength"]),
+])
+def test_an_invalid_list_of_loras_names_its_fields(loras, value, fields):
+    body = refused(loras, 422, "validation", loras.post(loras=value))
+    assert [i["field"] for i in body["issues"]] == fields
+    assert all(i["message"] for i in body["issues"])
+
+
+@pytest.mark.parametrize("name", [
+    "other", "OTHER.safetensors", "other.SAFETENSORS", "Style.safetensors", "Style", "sub/Style", "Sub/Style.safetensors",
+    "sub\\Style.safetensors", "x/other.safetensors", "other.ckpt", "other.safetensors ", "ther.safe", "", " ",
+    "gone.safetensors", None, 5, ["other.safetensors"], {},
+    "turbo.safetensors",  # locked: the manifest lists it
+])
+def test_only_an_exact_name_from_the_live_list_is_accepted(loras, name):
+    body = refused(loras, 422, "validation", loras.post(loras=[lora(name)]))
+    assert [i["field"] for i in body["issues"]] == ["loras.0.name"]
+
+
+@pytest.mark.parametrize("value", [f"{HOST}.safetensors", "a\nb.safetensors", "x" * 301])
+def test_a_name_that_is_not_shown_cannot_be_used(loras, value):
+    loras.pod.models["loras"].append(value)
+    body = refused(loras, 422, "validation", loras.post(loras=[lora(value)]))
+    assert [i["field"] for i in body["issues"]] == ["loras.0.name"]
+    assert POD_ID not in body["error"]
+
+
+@pytest.mark.parametrize("strength", ["true", "false", '"1"', "null", "[]", "{}", "-2.0001", "2.0001", "3", "1e300",
+                                      "NaN", "Infinity", "-Infinity", "1e999", "9" * 400])
+def test_a_bad_strength_is_refused_also_in_raw_json(loras, strength):
+    text = json.dumps(loras.payload(loras=[lora("a.safetensors"), lora(strength="HERE")])).replace('"HERE"', strength)
+    body = refused(loras, 422, "validation", loras.client.post(RUNS, content=text))
+    assert [i["field"] for i in body["issues"]] == ["loras.1.strength"]
+
+
+@pytest.mark.parametrize("strength", [-2, -2.0, 0, 0.123456, 2, 2.0])
+def test_every_strength_in_range_is_used_as_it_is(loras, strength):
+    finish_after(loras)
+    job = loras.run(loras=[lora(strength=strength)])  # the step is only for the block
+    assert job["request"]["loras"][0]["strength"] == strength
+    assert loras.pod.prompts[0]["prompt"]["137"]["inputs"]["lora_1"]["strength"] == strength
+
+
+def test_a_lora_deleted_after_the_blocks_check_is_refused(loras):
+    shown = loras.client.get("/api/remote-comfyui/workflows/test-i2v/readiness").json()["readiness"]
+    assert "a.safetensors" in shown["loras"]
+    loras.pod.models["loras"].remove("a.safetensors")
+    loras.pod.paths.clear()
+    body = refused(loras, 422, "validation", loras.post(loras=[lora("a.safetensors")], pod=shown["pod"],
+                                                        digest=shown["digest"]))
+    assert [i["field"] for i in body["issues"]] == ["loras.0.name"]
+    assert loras.pod.paths.count("/models/loras") == 1
+
+
+def test_loras_that_cannot_be_read_make_no_job(loras):
+    loras.pod.overrides["/models/loras"] = HttpResponse(500, b"")
+    body = refused(loras, 409, "not_ready", loras.post(loras=[lora()]))
+    assert (body["readiness"]["status"], body["readiness"]["loras"]) == ("cannot_connect", None)
+
+
+def test_a_lora_past_the_shown_ones_can_still_be_used(loras):
+    loras.pod.models["loras"] += [f"n{i:05}.safetensors" for i in range(2500)]
+    last = "n02499.safetensors"
+    shown = loras.client.get("/api/remote-comfyui/workflows/test-i2v/readiness").json()["readiness"]
+    assert shown["loras_truncated"] is True and last not in shown["loras"]
+    finish_after(loras)
+    loras.run(loras=[lora(last)])
+    assert loras.pod.prompts[0]["prompt"]["137"]["inputs"]["lora_1"]["lora"] == last
+
+
+# === the check before a pipeline starts =====================================
+
+VALIDATE = RUNS + "/validate"
+
+
+def validate(env, **changes):
+    return env.client.post(VALIDATE, json=env.payload(**changes))
+
+
+def without(*names):
+    return {k: v for k, v in {"prompt": "x", "image": "/outputs/in/photo.PNG"}.items() if k not in names}
+
+
+@pytest.fixture
+def untouched(loras, monkeypatch):
+    """Fails the test if the check makes a job, sends anything or draws a seed."""
+    def no_seed(*_args):
+        raise AssertionError("drew a seed")
+
+    monkeypatch.setattr(service, "choose_seed", no_seed)
+    yield loras
+    assert loras.store.list_jobs() == [] and loras.events == [] and loras.urls == []
+    assert not any(p.startswith("POST ") for p in loras.pod.paths)
+    assert loras.pod.uploads == [] and loras.saved() == []
+
+
+def test_a_run_that_is_ready_passes_and_shows_the_readiness(untouched):
+    shown = untouched.client.get("/api/remote-comfyui/workflows/test-i2v/readiness").json()["readiness"]
+    assert shown["status"] == "ready"
+    for changes in ({}, {"settings": {"aspect_ratio": RATIOS[0], "duration": 5}}, {"loras": [lora()]},
+                    {"pod": shown["pod"], "digest": shown["digest"]}, {"pending_inputs": []},
+                    {"client_request_id": 5}, {"client_request_id": "\u0000" * 300}):
+        r = validate(untouched, **changes)
+        assert (r.status_code, r.json()) == (200, {"ok": True, "readiness": shown}), changes
+
+
+def spoil(**changes):
+    return lambda env: changes
+
+
+def after(change, **changes):
+    def prepare(env):
+        change(env)
+        return changes
+
+    return prepare
+
+
+def edit_manifest(env):
+    doc = lora_manifest()
+    change_api(doc)
+    env.pod.files = {"i2v.json": workflow(doc)}
+
+
+REFUSALS = {
+    "not_configured": after(lambda env: connection.clear()),
+    "invalid_connection": after(lambda env: settings_store.set_app_pref(
+        settings_store.REMOTE_COMFYUI_CONNECTION_PREF, "https://evil.example")),
+    "changed pod": spoil(pod=OTHER_KEY),
+    "changed manifest": after(edit_manifest, digest=parse_manifest(lora_manifest()).digest),
+    "manifest gone": after(lambda env: env.pod.files.clear(), digest=DIGEST),
+    "workflow unavailable": spoil(workflow_id="nope"),
+    "model missing": after(lambda env: env.pod.models.update(vae=[])),
+    "node missing": after(lambda env: env.pod.node_classes.remove("VAELoader")),
+    "option missing": after(lambda env: setattr(env.pod, "combo", [RATIOS[:-1]])),
+    "pod stopped": after(lambda env: setattr(env.pod, "stopped", True)),
+    "incomplete": after(lambda env: env.pod.files.update({"x.json": HttpResponse(502, b"")})),
+    "loras unreadable": after(lambda env: env.pod.overrides.update({"/models/loras": HttpResponse(500, b"")})),
+    "settings": spoil(settings={"aspect_ratio": "5:4", "duration": 16, "seed": -1, "x": 1}),
+    "settings not an object": spoil(settings=[]),
+    "unknown lora": spoil(loras=[lora("other")]),
+    "locked lora": spoil(loras=[lora("turbo.safetensors", 3)]),
+    "loras not a list": spoil(loras={}),
+    "inputs not an object": spoil(inputs=None),
+    "empty prompt": spoil(inputs={**without(), "prompt": " "}),
+    "no image": spoil(inputs=without("image")),
+    "two images": spoil(inputs={**without(), "image": ["/outputs/in/photo.PNG"] * 2}),
+    "image file gone": spoil(inputs={**without(), "image": "/outputs/in/gone.png"}),
+    "unknown input": spoil(inputs={**without(), "video": "x"}),
+    "all at once": spoil(inputs={}, settings={}, loras=[lora("other", 9)]),
+    "no workflow": spoil(workflow_id=None),
+    "pod not text": spoil(pod=5),
+    "digest not text": spoil(digest=[]),
+    "bad text": spoil(settings={"\ud800": 1}),
+}
+
+
+@pytest.mark.parametrize("prepare", REFUSALS.values(), ids=REFUSALS)
+def test_the_check_and_the_submit_refuse_the_same_body_alike(untouched, prepare):
+    changes = prepare(untouched)
+    content = json.dumps(untouched.payload(**changes))  # plain ASCII, also for text that is not valid Unicode
+    checked, submitted = (untouched.client.post(url, content=content) for url in (VALIDATE, RUNS))
+    assert checked.status_code in (409, 422) and checked.json()["ok"] is False
+    assert (checked.status_code, checked.json()) == (submitted.status_code, submitted.json())
+
+
+@pytest.mark.parametrize("content", [b"", b"{", b"[]", b"5", b"\xff", b"[" * 200_000, b"{}",
+                                     b'{"workflow_id": "test-i2v", "loras": [{"name": "x", "strength": NaN}]}'])
+def test_a_malformed_check_is_refused_as_a_malformed_submit_is(untouched, content):
+    checked, submitted = (untouched.client.post(url, content=content) for url in (VALIDATE, RUNS))
+    assert checked.status_code == submitted.status_code == 422 and checked.json() == submitted.json()
+    assert untouched.pod.paths == []
+
+
+@pytest.mark.parametrize("pending", [["image"], ["prompt"], ["prompt", "image"]])
+def test_only_pending_inputs_may_be_missing(untouched, pending):
+    assert validate(untouched, inputs=without(*pending), pending_inputs=pending).status_code == 200
+    blank = {**without(*pending), **dict.fromkeys(pending)}
+    assert validate(untouched, inputs=blank, pending_inputs=pending).status_code == 200
+    r = untouched.post(inputs=without(*pending))
+    assert (r.status_code, [i["field"] for i in r.json()["issues"]]) == (422, [f"inputs.{n}" for n in pending])
+
+
+def test_a_pending_input_hides_no_other_problem(untouched):
+    r = validate(untouched, inputs={"prompt": ""}, pending_inputs=["image"], loras=[lora("x")],
+                 settings={"aspect_ratio": RATIOS[0], "duration": 99})
+    assert r.status_code == 422
+    assert [i["field"] for i in r.json()["issues"]] == ["inputs.prompt", "settings.duration", "loras.0.name"]
+    r = validate(untouched, inputs={"image": "/outputs/in/gone.png"}, pending_inputs=["prompt"])
+    assert [i["field"] for i in r.json()["issues"]] == ["inputs.image"]
+    untouched.pod.models["vae"] = []
+    r = validate(untouched, inputs={}, pending_inputs=["prompt", "image"])
+    assert (r.status_code, r.json()["kind"]) == (409, "not_ready")
+
+
+@pytest.mark.parametrize("value", [None, {}, "image", 5, [5], [None], [["image"]], ["image", "image"]])
+def test_pending_inputs_must_be_a_list_of_different_names(untouched, value):
+    r = validate(untouched, inputs=without("image"), pending_inputs=value)
+    assert (r.status_code, [i["field"] for i in r.json()["issues"]]) == (422, ["pending_inputs"])
+    assert untouched.pod.paths == []
+
+
+@pytest.mark.parametrize("inputs,pending", [
+    (without(), ["video"]), (without(), ["duration"]), (without(), [""]),
+    (without(), ["image"]), (without(), ["prompt"]), ({**without(), "prompt": ""}, ["prompt"]),
+    ({**without(), "image": ["/outputs/in/photo.PNG"]}, ["image"]), ({**without(), "image": 5}, ["image"]),
+])
+def test_a_pending_input_is_a_known_one_without_a_value(untouched, inputs, pending):
+    r = validate(untouched, inputs=inputs, pending_inputs=pending)
+    assert r.status_code == 422 and "pending_inputs" in [i["field"] for i in r.json()["issues"]]
+
+
+@pytest.mark.parametrize("value", [[], ["image"], None])
+def test_a_submit_never_takes_pending_inputs(untouched, value):
+    r = untouched.post(inputs=without("image"), pending_inputs=value)
+    assert (r.status_code, [i["field"] for i in r.json()["issues"]]) == (422, ["pending_inputs"])
+    assert untouched.pod.paths == []
+
+
+@pytest.mark.parametrize("change,kind", [
+    (lambda env: env.pod.models.update(vae=[]), "not_ready"),
+    (lambda env: env.pod.models["loras"].remove("other.safetensors"), "validation"),
+    (edit_manifest, "changed"),
+    (lambda env: connection.save(OTHER_ORIGIN), "changed"),
+    (lambda env: (output_folder.current() / "in" / "photo.PNG").unlink(), "validation"),
+])
+def test_a_change_after_the_check_is_still_refused_by_the_submit(untouched, change, kind):
+    body = {"loras": [lora()], "pod": POD_KEY, "digest": parse_manifest(lora_manifest()).digest}
+    assert validate(untouched, **body).status_code == 200
+    change(untouched)
+    refused(untouched, 422 if kind == "validation" else 409, kind, untouched.post(**body))
 
 
 # === problems before the job is queued ======================================

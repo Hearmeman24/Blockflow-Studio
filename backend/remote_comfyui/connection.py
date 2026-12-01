@@ -3,7 +3,7 @@
 The URL is a private app pref (``settings_store.PRIVATE_APP_PREFS``). It is
 checked when it is saved and again on every read; a stored value that fails
 the check is the ``invalid`` state and is never used or returned. Replies get
-``public()``: the status and a masked label. ``repr`` never shows the URL.
+``public()``: the status, a masked label and the pod's key. ``repr`` never shows the URL.
 """
 from __future__ import annotations
 
@@ -51,6 +51,11 @@ class Pod:
         """Identifies the pod in a job record without storing its URL."""
         return hashlib.sha256(self.origin.encode("ascii")).hexdigest()
 
+    @property
+    def key(self) -> str:
+        """Tells replies of one pod from another's. Changes exactly when the address does."""
+        return self.fingerprint[:32]
+
 
 @dataclass(frozen=True)
 class Connection:
@@ -92,4 +97,5 @@ def clear() -> None:
 def public(connection: Connection) -> dict[str, Any]:
     """What a reply may say about the connection."""
     pod = connection.pod
-    return {"status": connection.status.value, "configured": pod is not None, "label": pod.label if pod else None}
+    return {"status": connection.status.value, "configured": pod is not None,
+            "label": pod.label if pod else None, "key": pod.key if pod else None}

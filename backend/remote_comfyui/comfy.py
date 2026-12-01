@@ -13,7 +13,7 @@ from enum import StrEnum
 from typing import Any
 from urllib.parse import quote
 
-from backend.remote_comfyui.client import PodClient, PodError, parse_json
+from backend.remote_comfyui.client import MAX_LARGE_REPLY_BYTES, PodClient, PodError, parse_json
 
 SUBMIT_TIMEOUT_S = 60.0  # ComfyUI checks the whole graph before it answers
 MAX_OUTPUTS = 32
@@ -105,7 +105,7 @@ def _holds(items: list[Any], prompt_id: str) -> bool:
 
 
 def _find_queued(client: PodClient, prompt_id: str) -> Place:
-    queue = client.get_json("/queue")
+    queue = client.get_json("/queue", max_bytes=MAX_LARGE_REPLY_BYTES)
     running = queue.get("queue_running") if isinstance(queue, dict) else None
     pending = queue.get("queue_pending") if isinstance(queue, dict) else None
     if not isinstance(running, list) or not isinstance(pending, list):
@@ -121,7 +121,7 @@ def find(client: PodClient, prompt_id: str) -> Found:
     place = _find_queued(client, _checked_id(prompt_id))
     if place is not Place.ABSENT:
         return Found(place)
-    history = client.get_json(f"/history/{prompt_id}")
+    history = client.get_json(f"/history/{prompt_id}", max_bytes=MAX_LARGE_REPLY_BYTES)
     if not isinstance(history, dict):
         raise PodError("malformed")
     if prompt_id not in history:

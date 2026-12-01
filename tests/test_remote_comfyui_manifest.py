@@ -1,10 +1,13 @@
 """Remote ComfyUI: the strict manifest parser and the hard limits."""
 from __future__ import annotations
 
-import pytest
-from remote_comfyui_fakes import MAX_SEED, RATIOS, manifest
+import hashlib
+import json
 
-from backend.remote_comfyui.manifest import ManifestError, parse_manifest
+import pytest
+from remote_comfyui_fakes import LORAS, MAX_SEED, RATIOS, lora_manifest, manifest
+
+from backend.remote_comfyui.manifest import MAX_DEPTH, MAX_VALUES, ManifestError, parse_manifest
 from backend.remote_comfyui.validation import validate_controls, validate_inputs
 
 
@@ -26,7 +29,8 @@ def test_parses_a_manifest():
 
 def test_the_public_form_has_no_graph_and_no_node_ids():
     public = parse_manifest(manifest()).public()
-    assert set(public) == {"id", "version", "title", "inputs", "controls", "output_kind"}
+    assert set(public) == {"id", "version", "title", "inputs", "controls", "output_kind", "digest", "loras"}
+    assert public["loras"] is None
     assert public["inputs"] == [{"name": "prompt", "kind": "text", "required": True},
                                 {"name": "image", "kind": "image", "required": True}]
     assert public["controls"] == [
@@ -35,6 +39,98 @@ def test_the_public_form_has_no_graph_and_no_node_ids():
         {"name": "seed", "type": "seed", "label": "Seed", "min": 0, "max": MAX_SEED},
     ]
     assert public["output_kind"] == "video"
+
+
+def loras(**changes):
+    doc = lora_manifest()
+    doc["loras"] = {**LORAS, **changes}
+    return doc
+
+
+def strength(**changes):
+    return loras(strength={**LORAS["strength"], **changes})
+
+
+def test_lora_controls_show_their_limits_and_not_their_node():
+    parsed = parse_manifest(loras(max=8))
+    assert parsed.loras.node == "137"
+    assert parsed.public()["loras"] == {"max": 8, "min": -2, "max_strength": 2, "step": 0.05, "default": 1}
+    assert "137" not in json.dumps({**parsed.public(), "digest": ""})
+
+
+def test_the_digest_covers_the_lora_controls():
+    digests = {parse_manifest(d).digest for d in (lora_manifest(), loras(max=2), strength(max=1.5))}
+    without = lora_manifest()
+    del without["loras"]
+    assert len(digests | {parse_manifest(without).digest}) == 4
+
+
+@pytest.mark.parametrize("doc", [
+    loras(max=1), loras(max=16), strength(min=-10, max=10), strength(min=0.5, default=0.5), strength(default=2),
+    strength(step=4), strength(min=-0.5, max=0.5, default=0.0, step=1),
+])
+def test_accepts_the_edges_of_every_lora_rule(doc):
+    assert parse_manifest(doc).loras is not None
+
+
+NOT_NUMBERS = [None, True, "1", [], {}, float("nan"), float("inf"), float("-inf"), 10**400, -10**400]
+
+
+@pytest.mark.parametrize("doc", [
+    *[{**lora_manifest(), "loras": v} for v in (None, [], "x", {}, True)],
+    loras(extra=1), {**lora_manifest(), "loras": {k: v for k, v in LORAS.items() if k != "max"}},
+    *[loras(node=v) for v in ("999", 137, None, "121")],  # 121 is another kind of node
+    *[loras(max=v) for v in (0, 17, -1, True, 2.0, "3", None)],
+    *[loras(strength=v) for v in (None, [], {}, 1)], strength(extra=1),
+    *[strength(**{key: v}) for key in ("min", "max", "step", "default") for v in NOT_NUMBERS],
+    strength(min=-10.01), strength(max=10.01), strength(min=2), strength(min=3), strength(default=2.01),
+    strength(default=-2.01), strength(step=0), strength(step=-0.1), strength(step=4.01),
+])
+def test_refuses_bad_lora_controls(doc):
+    with pytest.raises(ManifestError, match="loras"):
+        parse_manifest(doc)
+
+
+@pytest.mark.parametrize("name", ["Power Lora Loader", "power lora loader (rgthree)", "LoraLoader"])
+def test_refuses_lora_controls_for_any_other_loader(name):
+    doc = lora_manifest()
+    doc["api"]["137"]["class_type"] = name
+    with pytest.raises(ManifestError, match="loras.node"):
+        parse_manifest(doc)
+
+
+@pytest.mark.parametrize("group", ["inputs", "controls"])
+@pytest.mark.parametrize("key,refused", [("lora_1", True), ("LoRa_2", True), ("LORA_99", True), ("lora_", True),
+                                         ("loras", False)])
+def test_nothing_else_may_set_a_lora(group, key, refused):
+    doc = lora_manifest()
+    doc[group][0].update(node="137", input=key)
+    if refused:
+        with pytest.raises(ManifestError, match="loras"):
+            parse_manifest(doc)
+    else:
+        parse_manifest(doc)
+    doc[group][0].update(node="158", input="lora_1")  # another node
+    parse_manifest(doc)
+
+
+def reordered(value):
+    if isinstance(value, dict):
+        return {k: reordered(v) for k, v in reversed(value.items())}
+    return [reordered(v) for v in value] if isinstance(value, list) else value
+
+
+def test_the_digest_is_of_the_whole_manifest_as_canonical_json():
+    text = json.dumps(manifest(), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert "➕" in text
+    parsed = parse_manifest(manifest())
+    assert parsed.digest == parsed.public()["digest"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def test_the_order_of_keys_does_not_change_the_digest():
+    other = reordered(manifest())
+    assert json.dumps(other) != json.dumps(manifest())
+    assert parse_manifest(other).digest == parse_manifest(manifest()).digest
 
 
 def edited(path, value):
@@ -48,6 +144,46 @@ def edited(path, value):
     else:
         target[path[-1]] = value
     return doc
+
+
+@pytest.mark.parametrize("path,value", [
+    (("api", "115", "inputs", "megapixels"), 0.8),
+    (("api", "173", "_meta", "title"), "Other"),
+    (("controls", 1, "max"), 14),
+    (("controls", 2, "max"), 2**53 - 2),
+    (("models", 1, "name"), "other.safetensors"),
+])
+def test_any_one_difference_changes_the_digest(path, value):
+    assert parse_manifest(edited(path, value)).digest != parse_manifest(manifest()).digest
+
+
+@pytest.mark.parametrize("value", ["\ud800", {"\ud800": 1}, float("inf"), float("nan")])
+def test_refuses_a_graph_with_a_value_that_is_not_json(value):
+    with pytest.raises(ManifestError, match="api"):
+        parse_manifest(edited(("api", "173", "inputs", "value"), value))
+
+
+def nested(depth):
+    value = 1
+    for i in range(depth):
+        value = [value] if i % 2 else {"a": value}
+    return value
+
+
+def test_the_graph_has_a_limit_on_nesting_that_never_recurses():
+    inside = 3  # a value is inside api, its node and "inputs"
+    parse_manifest(edited(("api", "173", "inputs", "value"), nested(MAX_DEPTH - inside)))
+    for depth in (MAX_DEPTH - inside + 1, 200_000):
+        with pytest.raises(ManifestError, match="nested"):
+            parse_manifest(edited(("api", "173", "inputs", "value"), nested(depth)))
+
+
+@pytest.mark.parametrize("many", [lambda n: [0] * n, lambda n: {str(i): 0 for i in range(n)},
+                                  lambda n: [[0] * 9] * (n // 10)], ids=["list", "object", "nested"])
+def test_the_graph_has_a_limit_on_its_number_of_values(many):
+    parse_manifest(edited(("api", "173", "inputs", "value"), many(MAX_VALUES - 1000)))
+    with pytest.raises(ManifestError, match="values"):
+        parse_manifest(edited(("api", "173", "inputs", "value"), many(MAX_VALUES)))
 
 
 BAD = [

@@ -8,6 +8,8 @@ manifest and never repeat its content.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
@@ -18,12 +20,18 @@ SCHEMA = 1
 MAX_SAFE_INTEGER = 2**53 - 1  # the largest integer a browser keeps exact
 MAX_NODES = 500
 MAX_CLASSES = 100
+MAX_VALUES = 20_000  # in api, at every level
+MAX_DEPTH = 32  # of lists and objects in api, with api itself
 MAX_FIELDS = 16
 MAX_OPTIONS = 200
 MAX_MODELS = 100
 MAX_STAGES = 64  # a job record keeps them, so a restart needs no graph
 MAX_LABEL = 120
 MAX_NAME = 300  # option, node class, node input and model names
+
+LORA_CLASS = "Power Lora Loader (rgthree)"  # the only supported loader
+MAX_LORAS = 16
+MAX_LORA_STRENGTH = 10
 
 # One of each kind at most: the block has one input port per kind.
 INPUT_KINDS = ("text", "image", "video", "audio")
@@ -108,6 +116,22 @@ class Model:
 
 
 @dataclass(frozen=True)
+class Loras:
+    """The LoRAs a user may add to one node, and the limits of their strength."""
+
+    node: str
+    max: int
+    min: float
+    max_strength: float
+    step: float  # only for the block's field
+    default: float
+
+    def public(self) -> dict[str, Any]:
+        return {"max": self.max, "min": self.min, "max_strength": self.max_strength, "step": self.step,
+                "default": self.default}
+
+
+@dataclass(frozen=True)
 class Manifest:
     id: str
     version: int
@@ -118,6 +142,8 @@ class Manifest:
     output: Output
     stages: Mapping[str, str]
     models: tuple[Model, ...]
+    loras: Loras | None
+    digest: str  # changes when anything in the manifest does, api included
 
     def node_classes(self) -> list[str]:
         return sorted({node["class_type"] for node in self.api.values()})
@@ -129,6 +155,8 @@ class Manifest:
             "inputs": [{"name": i.name, "kind": i.kind, "required": i.required} for i in self.inputs],
             "controls": [{"name": c.name, "type": c.type, "label": c.label, **c.public()} for c in self.controls],
             "output_kind": self.output.kind,
+            "digest": self.digest,
+            "loras": self.loras.public() if self.loras else None,
         }
 
 
@@ -192,11 +220,28 @@ def _unique(values: list[Any], where: str) -> None:
         _fail(where, "must not repeat")
 
 
+def _check_structure(value: Any) -> None:
+    """Without recursion, and it stops as soon as there are too many values."""
+    left = MAX_VALUES
+    waiting = [(value, 1)]
+    while waiting:
+        item, depth = waiting.pop()
+        if not isinstance(item, dict | list):
+            continue
+        if depth > MAX_DEPTH:
+            _fail("api", f"is nested more than {MAX_DEPTH} levels deep")
+        left -= len(item)
+        if left < 0:
+            _fail("api", f"has more than {MAX_VALUES} values")
+        waiting.extend((child, depth + 1) for child in (item.values() if isinstance(item, dict) else item))
+
+
 def _api(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or not value:
         _fail("api", "must be a workflow in ComfyUI's API format")
     if len(value) > MAX_NODES:
         _fail("api", f"has more than {MAX_NODES} nodes")
+    _check_structure(value)
     for node_id, node in value.items():
         _match(node_id, "api: a node id", _NODE_ID)
         if not isinstance(node, dict) or not isinstance(node.get("inputs"), dict):
@@ -269,9 +314,49 @@ def _model(value: Any, where: str) -> Model:
                  name=_text(doc["name"], f"{where}.name", MAX_NAME))
 
 
+def is_lora_key(key: str) -> bool:
+    """As the node itself decides which of its inputs are LoRAs."""
+    return key.upper().startswith("LORA_")
+
+
+def _number(value: Any, where: str, low: float, high: float) -> float:
+    if type(value) not in (int, float):
+        _fail(where, "must be a number")
+    if not low <= value <= high:  # also NaN and the infinities
+        _fail(where, "is out of range")
+    return value
+
+
+def _loras(value: Any, api: dict[str, Any], fields: Iterable[Input | Control]) -> Loras:
+    doc = _object(value, "loras", ("node", "max", "strength"))
+    node = _node(doc["node"], "loras.node", api)
+    if api[node]["class_type"] != LORA_CLASS:
+        _fail("loras.node", f"must be a {LORA_CLASS} node")
+    if any(f.node == node and is_lora_key(f.input) for f in fields):
+        _fail("loras.node", "has a LoRA that an input or a control also sets")
+    strength = _object(doc["strength"], "loras.strength", ("min", "max", "step", "default"))
+    low, high = (_number(strength[key], f"loras.strength.{key}", -MAX_LORA_STRENGTH, MAX_LORA_STRENGTH)
+                 for key in ("min", "max"))
+    if low >= high:
+        _fail("loras.strength.min", "must be below max")
+    step = _number(strength["step"], "loras.strength.step", 0, high - low)
+    if step == 0:
+        _fail("loras.strength.step", "must be more than 0")
+    return Loras(node=node, max=_integer(doc["max"], "loras.max", 1, MAX_LORAS), min=low, max_strength=high,
+                 step=step, default=_number(strength["default"], "loras.strength.default", low, high))
+
+
+def _digest(doc: dict[str, Any]) -> str:
+    try:
+        text = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    except ValueError:  # an infinite number (1e999), or a lone surrogate; everything but api is checked by now
+        _fail("api", "has a value that is not valid JSON")
+
+
 def parse_manifest(value: Any) -> Manifest:
     doc = _object(value, "blockflow", ("schema", "id", "version", "title", "api", "inputs", "controls", "output",
-                                       "stages", "models"))
+                                       "stages", "models"), ("loras",))
     if type(doc["schema"]) is not int or doc["schema"] != SCHEMA:
         _fail("schema", f"must be {SCHEMA}")
     api = _api(doc["api"])
@@ -302,4 +387,6 @@ def parse_manifest(value: Any) -> Manifest:
                       node=_node(output["node"], "output.node", api)),
         stages={_node(k, "stages: a key", api): _text(v, "stages: a label", MAX_LABEL) for k, v in stages.items()},
         models=models,
+        loras=_loras(doc["loras"], api, fields) if "loras" in doc else None,
+        digest=_digest(doc),
     )
