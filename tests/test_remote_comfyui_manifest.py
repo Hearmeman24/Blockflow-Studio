@@ -1,0 +1,206 @@
+"""Remote ComfyUI: the strict manifest parser and the hard limits."""
+from __future__ import annotations
+
+import pytest
+from remote_comfyui_fakes import MAX_SEED, RATIOS, manifest
+
+from backend.remote_comfyui.manifest import ManifestError, parse_manifest
+from backend.remote_comfyui.validation import validate_controls, validate_inputs
+
+
+def test_parses_a_manifest():
+    m = parse_manifest(manifest())
+    assert (m.id, m.version, m.title) == ("test-i2v", 1, "Test Image to Video")
+    assert [(i.name, i.kind, i.node, i.input, i.required) for i in m.inputs] == [
+        ("prompt", "text", "173", "value", True), ("image", "image", "182", "image", True)]
+    ratio, duration, seed = m.controls
+    assert (ratio.type, ratio.options, ratio.default) == ("select", tuple(RATIOS), RATIOS[5])
+    assert (duration.type, duration.min, duration.max, duration.default, duration.unit) == ("integer", 1, 15, 5, "s")
+    assert (seed.type, seed.min, seed.max) == ("seed", 0, MAX_SEED)
+    assert (m.output.kind, m.output.node) == ("video", "119")
+    assert m.stages == {"153": "Sampling", "119": "Saving video"}
+    assert [(x.folder, x.name) for x in m.models] == [
+        ("vae", "video_vae.safetensors"), ("loras", "turbo.safetensors")]
+    assert m.node_classes() == sorted({n["class_type"] for n in manifest()["api"].values()})
+
+
+def test_the_public_form_has_no_graph_and_no_node_ids():
+    public = parse_manifest(manifest()).public()
+    assert set(public) == {"id", "version", "title", "inputs", "controls", "output_kind"}
+    assert public["inputs"] == [{"name": "prompt", "kind": "text", "required": True},
+                                {"name": "image", "kind": "image", "required": True}]
+    assert public["controls"] == [
+        {"name": "aspect_ratio", "type": "select", "label": "Aspect ratio", "options": RATIOS, "default": RATIOS[5]},
+        {"name": "duration", "type": "integer", "label": "Duration", "unit": "s", "min": 1, "max": 15, "default": 5},
+        {"name": "seed", "type": "seed", "label": "Seed", "min": 0, "max": MAX_SEED},
+    ]
+    assert public["output_kind"] == "video"
+
+
+def edited(path, value):
+    """The manifest with the value at ``path`` replaced (or removed: ``...``)."""
+    doc = manifest()
+    target = doc
+    for key in path[:-1]:
+        target = target[key]
+    if value is ...:
+        del target[path[-1]]
+    else:
+        target[path[-1]] = value
+    return doc
+
+
+BAD = [
+    (("schema",), 2), (("schema",), True), (("schema",), "1"), (("schema",), 1.0),
+    (("id",), ""), (("id",), "Has Space"), (("id",), "../x"), (("id",), "a" * 65), (("id",), 5),
+    (("version",), 0), (("version",), True), (("version",), 1.5),
+    (("title",), ""), (("title",), "  "), (("title",), "x" * 500), (("title",), "a\nb"), (("title",), "\ud800"),
+    (("surprise",), 1),
+    (("api",), {}), (("api",), []), (("api",), {str(i): {"class_type": "A", "inputs": {}} for i in range(2000)}),
+    (("api", "115"), "x"), (("api", "115", "class_type"), ""), (("api", "115", "class_type"), "\ud800"),
+    (("api", "115", "class_type"), ...), (("api", "115", "inputs"), []),
+    (("inputs",), {}), (("inputs", 0), 7), (("inputs", 0, "extra"), 1),
+    (("inputs", 0, "name"), "__proto__"), (("inputs", 0, "name"), "image"), (("inputs", 0, "name"), "seed"),
+    (("inputs", 0, "kind"), "latent"), (("inputs", 0, "kind"), ["text"]), (("inputs", 0, "kind"), "image"),
+    (("inputs", 0, "required"), 1), (("inputs", 0, "required"), ...),
+    (("inputs", 0, "node"), "999"), (("inputs", 0, "node"), 173), (("inputs", 0, "input"), "nope"),
+    (("inputs", 0, "input"), ["value"]),
+    (("controls",), None), (("controls", 0, "type"), "float"), (("controls", 0, "type"), {}),
+    (("controls", 0, "name"), "duration"), (("controls", 0, "label"), ...),
+    (("controls", 0, "node"), "999"), (("controls", 0, "input"), "nope"), (("controls", 0, "min"), 1),
+    (("controls", 0, "options"), []), (("controls", 0, "options"), "abc"), (("controls", 0, "options"), [1]),
+    (("controls", 0, "options"), [RATIOS[5], RATIOS[5]]),
+    (("controls", 0, "options"), [RATIOS[5], *map(str, range(5000))]),
+    (("controls", 0, "default"), "5:4"), (("controls", 0, "default"), ...),
+    (("controls", 1, "min"), 16), (("controls", 1, "default"), 16), (("controls", 1, "default"), 0),
+    (("controls", 1, "default"), True), (("controls", 1, "max"), 15.0), (("controls", 1, "max"), 2**53),
+    (("controls", 1, "unit"), 5), (("controls", 1, "options"), ["x"]),
+    (("controls", 2, "min"), -1), (("controls", 2, "max"), 2**53), (("controls", 2, "default"), 1),
+    (("output",), None), (("output", "kind"), "audio"), (("output", "node"), "999"), (("output", "extra"), 1),
+    (("stages",), []), (("stages", "999"), "x"), (("stages", "153"), 5),
+    (("models",), {}), (("models", 0, "folder"), "../etc"), (("models", 0, "folder"), ".."),
+    (("models", 0, "folder"), "a/b"), (("models", 0, "name"), ""), (("models", 0, "hash"), "x"),
+    (("models", 1), {"folder": "vae", "name": "video_vae.safetensors"}),
+]
+
+
+@pytest.mark.parametrize("path,value", BAD, ids=[f"{'.'.join(map(str, p))}-{i}" for i, (p, _) in enumerate(BAD)])
+def test_refuses_a_bad_manifest_with_a_short_printable_reason(path, value):
+    with pytest.raises(ManifestError) as err:
+        parse_manifest(edited(path, value))
+    assert 0 < len(str(err.value)) < 200
+    assert str(err.value).isprintable()
+
+
+@pytest.mark.parametrize("doc", [None, [], "x", 5, True, {}])
+def test_refuses_what_is_not_a_manifest(doc):
+    with pytest.raises(ManifestError):
+        parse_manifest(doc)
+
+
+@pytest.mark.parametrize("key", list(manifest()))
+def test_every_section_is_required(key):
+    doc = manifest()
+    del doc[key]
+    with pytest.raises(ManifestError, match=key):
+        parse_manifest(doc)
+
+
+def test_refuses_two_fields_that_set_the_same_node_input():
+    doc = manifest()
+    doc["controls"][1].update(node="154", input="noise_seed")
+    with pytest.raises(ManifestError, match="same node input"):
+        parse_manifest(doc)
+
+
+# === limits =================================================================
+
+GOOD = {"aspect_ratio": RATIOS[0], "duration": 5, "seed": 7}
+HUGE = 10**400
+
+
+def control_errors(**values):
+    return [(i.field, i.code) for i in validate_controls(parse_manifest(manifest()), {**GOOD, **values})]
+
+
+@pytest.mark.parametrize("ratio", RATIOS)
+def test_accepts_every_declared_option(ratio):
+    assert control_errors(aspect_ratio=ratio) == []
+
+
+@pytest.mark.parametrize("value", ["5:4", "1:1", "", "1:1 (square)", RATIOS[0] + " ", 1, True, None, [RATIOS[0]], {}])
+def test_refuses_any_other_option(value):
+    assert control_errors(aspect_ratio=value) == [("aspect_ratio", "not_an_option")]
+
+
+@pytest.mark.parametrize("value", [1, 5, 15])
+def test_accepts_whole_seconds_in_range(value):
+    assert control_errors(duration=value) == []
+
+
+@pytest.mark.parametrize("value,code", [
+    (0, "out_of_range"), (16, "out_of_range"), (-1, "out_of_range"), (HUGE, "out_of_range"),
+    (1.5, "not_an_integer"), (5.0, "not_an_integer"), (True, "not_an_integer"), (False, "not_an_integer"),
+    ("5", "not_an_integer"), ("", "not_an_integer"), (None, "not_an_integer"), ([5], "not_an_integer"),
+    (float("nan"), "not_an_integer"),
+])
+def test_refuses_any_other_duration(value, code):
+    assert control_errors(duration=value) == [("duration", code)]
+
+
+@pytest.mark.parametrize("value", [0, 1, 2**53 - 1])
+def test_accepts_a_fixed_seed_in_range(value):
+    assert control_errors(seed=value) == []
+
+
+@pytest.mark.parametrize("value,code", [
+    (-1, "out_of_range"), (2**53, "out_of_range"), (True, "not_an_integer"), (1.0, "not_an_integer"),
+    ("7", "not_an_integer"),
+])
+def test_refuses_any_other_seed(value, code):
+    assert control_errors(seed=value) == [("seed", code)]
+
+
+def test_a_null_or_absent_seed_means_random_but_other_controls_must_be_sent():
+    m = parse_manifest(manifest())
+    assert control_errors(seed=None) == []
+    assert validate_controls(m, {"aspect_ratio": RATIOS[0], "duration": 5}) == []
+    assert [(i.field, i.code) for i in validate_controls(m, {})] == [
+        ("aspect_ratio", "required"), ("duration", "required")]
+
+
+def test_refuses_unknown_controls_and_changes_nothing():
+    values = {**GOOD, "duration": 99, "megapixels": 2}
+    before = dict(values)
+    issues = validate_controls(parse_manifest(manifest()), values)
+    assert [(i.field, i.code) for i in issues] == [("duration", "out_of_range"), ("megapixels", "unknown")]
+    assert "1 to 15" in issues[0].message
+    assert values == before
+
+
+@pytest.mark.parametrize("values", [None, [], "x", 5])
+def test_refuses_values_that_are_not_an_object(values):
+    m = parse_manifest(manifest())
+    assert [i.code for i in validate_controls(m, values)] == ["invalid"]
+    assert [i.code for i in validate_inputs(m, values)] == ["invalid"]
+
+
+def test_inputs_must_be_known_present_and_text():
+    m = parse_manifest(manifest())
+
+    def errors(**values):
+        return [(i.field, i.code) for i in validate_inputs(m, values)]
+
+    assert errors(prompt="A café \U0001f600", image="/outputs/a.png") == []
+    assert errors() == [("prompt", "required"), ("image", "required")]
+    assert errors(prompt=" \n", image="") == [("prompt", "required"), ("image", "required")]
+    assert errors(prompt=5, image=["/outputs/a.png"]) == [("prompt", "invalid"), ("image", "invalid")]
+    assert errors(prompt="x", image="y", video="z") == [("video", "unknown")]
+
+
+def test_an_optional_input_may_be_left_out():
+    doc = manifest()
+    doc["inputs"][1]["required"] = False
+    m = parse_manifest(doc)
+    assert validate_inputs(m, {"prompt": "x"}) == []
+    assert validate_inputs(m, {"prompt": "x", "image": None}) == []

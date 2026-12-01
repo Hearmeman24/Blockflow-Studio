@@ -159,6 +159,8 @@ backend/
   settings_store.py, settings_routes.py  allow-listed credentials and app prefs
   characters.py, character_routes.py    Characters
   prompt_writer/            Prompt Writer LLM adapters (OpenRouter, Ollama, LM Studio)
+  remote_comfyui/           the user's own ComfyUI pod on RunPod: connection, workflow manifests and
+                            their limits, readiness; /api/remote-comfyui/*
 custom_blocks/<slug>/       blocks shipped with the project: frontend.block.tsx (+ optional backend.block.py)
 private_blocks/<slug>/      a user's own blocks; git-ignored, same layout
 frontend/src/
@@ -463,7 +465,7 @@ changes without asking.
 
 | Machine | Where | States |
 |---|---|---|
-| Status vocabularies shared with the frontend, and the job lifecycle (`JOB_TRANSITIONS`, `can_transition`, enforced by the job store); the generated contract is `frontend/src/lib/status/__fixtures__/status-contract.json` | `backend/statuses.py` | `JobStatus` (`QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`, `TIMED_OUT`), `ErrorKind`, `RunStatus`, `BlockResultStatus`, `UpdateState`, `StepStatus`, `StorageMode`, `BalanceStatus`, `PriceRefreshStatus`, `ReferenceCheckStatus`, `JobPhase` |
+| Status vocabularies shared with the frontend, and the job lifecycle (`JOB_TRANSITIONS`, `can_transition`, enforced by the job store); the generated contract is `frontend/src/lib/status/__fixtures__/status-contract.json` | `backend/statuses.py` | `JobStatus` (`QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`, `TIMED_OUT`), `ErrorKind`, `RunStatus`, `BlockResultStatus`, `UpdateState`, `StepStatus`, `StorageMode`, `BalanceStatus`, `PriceRefreshStatus`, `ReferenceCheckStatus`, `RemoteConnectionStatus`, `RemoteReadinessStatus`, `JobPhase` |
 | Same vocabularies, frontend side | `frontend/src/lib/status/index.ts` | one `as const` list per backend enum, plus the generation run statuses |
 | Job store (applies `can_transition`) | `backend/job_store.py` | terminal job statuses are final |
 | Job phase of an active job (memory only) | `backend/byok/service.py` | `preparing`, `submitting`, `polling`, `downloading` |
@@ -473,6 +475,7 @@ changes without asking.
 | MCP run recording (`RUN_FOR_JOB_STATUS`) | `backend/mcp_runs.py` | the saved run for each job status, or none |
 | What a job counts towards the MCP budget (`ESTIMATE_COUNTS`) | `backend/mcp_budget.py` | for each job status, when a job without a known charge counts its estimate |
 | MCP `generate` and `generate_batch` stages (`GenerateStage`) | `blockflow_mcp/tools_generation.py` | `validate`, `estimate`, `submit`, `wait` |
+| Remote ComfyUI connection (`next_connection`) and workflow readiness (`next_readiness`) | `backend/remote_comfyui/states.py` | connection: `not_configured`, `configured`, `invalid` (the stored address fails the URL check; never used); readiness: `checking`, `ready`, `missing`, `cannot_connect`, `unavailable` |
 | Update engine (`UPDATE_TRANSITIONS`, `STEP_TRANSITIONS`) | `backend/app_update/engine.py` | update states and step statuses |
 | Launcher outcome (`LaunchOutcome`, `EXIT_CODES`) and web interface mode (`FrontendMode`) | `app.py` | `stopped`, `server_exited`, `setup_failed`, `setup_interrupted`, `bad_port`, `port_in_use`, `build_missing`, `build_failed`; `FrontendMode`: `build` (default), `dev` (`--dev`), `prebuilt` (`--packaged`); `StopSignals` (`STOP_SIGNALS`: SIGINT, SIGTERM, SIGHUP): running, then stopping after the first signal, when later ones are ignored |
 | Launcher control files, request order, launch mode | `backend/app_update/launcher_protocol.py` | `ControlFile`, `REQUEST_ORDER`, `LaunchMode` (`dev`, `packaged`, `unknown`; `packaged` is the built web interface, from `uv run app.py` or `--packaged`; reported as `launch_mode` by `/api/app/version`) |

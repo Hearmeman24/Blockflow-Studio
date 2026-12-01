@@ -19,6 +19,8 @@ import {
   JOB_PHASES,
   JOB_STATUSES,
   REFERENCE_HEALTH_STATUSES,
+  REMOTE_CONNECTION_STATUSES,
+  REMOTE_READINESS_STATUSES,
   RUN_STATUSES,
   SAVED_BLOCK_STATUSES,
   TERMINAL_JOB_STATUSES,
@@ -45,6 +47,8 @@ const MIRRORED: Record<string, readonly string[]> = {
   storage_mode: ASSET_STORAGE_MODES,
   balance_status: BALANCE_STATUSES,
   reference_check_status: REFERENCE_HEALTH_STATUSES,
+  remote_connection_status: REMOTE_CONNECTION_STATUSES,
+  remote_readiness_status: REMOTE_READINESS_STATUSES,
 }
 
 /** Backend vocabularies the frontend does not declare (it only shows the text). */
