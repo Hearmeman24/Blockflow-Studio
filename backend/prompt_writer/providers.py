@@ -185,7 +185,7 @@ def classify_http(label: str, status: int, detail: str, *, model: str, hosted: b
     low = detail.lower()
     if status in (401, 403):
         if hosted:
-            return LLMError("auth", f"{label} rejected the API key. Check it in Settings → API keys.")
+            return LLMError("auth", f"{label} rejected the API key. Check it in Settings → Prompt Writer.")
         return LLMError("auth", _with_detail(f"{label} refused the request (HTTP {status}).", detail))
     if status == 402:
         return LLMError("insufficient_credits",

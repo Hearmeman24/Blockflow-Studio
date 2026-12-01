@@ -71,7 +71,7 @@ MAX_BATCH_ID = 200
 MAX_BATCH_ITEMS = 20            # blockflow_mcp/tools_generation.py has the same limit
 _CHARACTER_ID_RE = re.compile(r"char_[0-9a-f]{32}")  # optional character the run is linked to (MCP jobs)
 MAX_LABEL = 200               # optional run name (MCP jobs; backend/mcp_runs.py)
-# Settings → Storage: the pref and its reader live in backend/asset_uploads.py.
+# Settings → Files & history: the pref and its reader live in backend/asset_uploads.py.
 STORAGE_MODE_PREF = asset_uploads.ASSET_STORAGE_MODE_PREF
 LOCAL_ONLY_CODE = "local_only_storage"
 
@@ -182,7 +182,7 @@ def get_api_key(provider: str) -> str | None:
 
 
 def storage_mode() -> str:
-    """``tmpfiles`` only when the user chose it in Settings → Storage; anything
+    """``tmpfiles`` only when the user chose it in Settings → Files & history; anything
     else (unset, unknown, unreadable) is ``local_only``. One reader for the
     whole app: ``backend.asset_uploads.storage_mode``."""
     return asset_uploads.storage_mode()
@@ -193,9 +193,10 @@ def _local_only_refusal(provider: str, path: Path, err: ProviderError, key: str)
     # Reached only for the adapters' own upload refusals (media.FALLBACK_CODES), never provider text.
     reason = redact(err.message, key).strip() or f"{p} did not accept the upload"
     message = with_hint(f"{p} would not take {path.name}: {reason}",
-                        "Storage is set to local only, so BlockFlow did not send the file anywhere else. To "
-                        "continue, switch Storage to \"tmpfiles\" in Settings, or use a provider or plan that "
-                        "accepts this upload.")
+                        "Public links are off, so BlockFlow did not send the file anywhere else. To continue, "
+                        "choose \"Use a temporary public link\" in Settings → Files & history (anyone with the "
+                        "link can open the file while it exists), or use a provider or plan that accepts this "
+                        "upload.")
     return ProviderError("unsupported", message, provider=provider, retryable=False,
                          provider_code=LOCAL_ONLY_CODE)
 
@@ -214,7 +215,7 @@ def _uploaders(adapter: Any, provider: str, key: str) -> tuple[Callable[[Path, s
             raise
 
     def refuse(path: Path) -> str:  # defence in depth: never reached via provider_only
-        raise ProviderError("unsupported", "Storage is set to local only; BlockFlow will not upload "
+        raise ProviderError("unsupported", "Public links are off in Settings → Files & history; BlockFlow will not upload "
                             f"{Path(path).name} to a temporary file host.", provider=provider,
                             retryable=False, provider_code=LOCAL_ONLY_CODE)
 

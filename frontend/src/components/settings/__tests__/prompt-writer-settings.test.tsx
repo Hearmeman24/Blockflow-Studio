@@ -8,7 +8,7 @@ vi.mock('swr', () => ({ mutate: swrMocks.mutate }))
 const toastMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }))
 vi.mock('sonner', () => ({ toast: toastMocks }))
 
-import { ApiKeysTab } from '../api-keys-tab'
+import { PromptWriterSection } from '../prompt-writer-section'
 import { createFakeBackend, json, type FakeBackend } from './fake-settings-backend'
 
 const OR_KEY = 'sk-or-v1-SECRET-0123456789abcdefQRST'
@@ -19,11 +19,15 @@ function setup(initial: Record<string, string> = {}, prefs: Record<string, strin
   for (const [name, value] of Object.entries(prefs)) backend.prefs.set(name, value)
   vi.stubGlobal('fetch', backend.fetch)
   const user = userEvent.setup()
-  const view = render(<ApiKeysTab />)
+  const view = render(<PromptWriterSection />)
   return { user, ...view }
 }
 
-const openRouterCard = () => screen.findByRole('region', { name: 'OpenRouter (optional)' })
+const openRouterRow = async () => {
+  const row = () => screen.getByRole('group', { name: 'OpenRouter' })
+  await waitFor(() => expect(within(row()).getByText(/^(no key|key saved)$/i)).toBeInTheDocument())
+  return row()
+}
 
 beforeEach(() => {
   swrMocks.mutate.mockReset()
@@ -34,26 +38,26 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('OpenRouter card', () => {
-  test('is marked optional and Prompt Writer only, after the generation providers', async () => {
+describe('OpenRouter row', () => {
+  test('is optional and in the Prompt Writer section, with no check before a key is saved', async () => {
     setup()
-    const card = await openRouterCard()
-    expect(within(card).getByText('Used by the Prompt Writer block only.')).toBeInTheDocument()
-    expect(within(card).getByText('Not configured')).toBeInTheDocument()
-    expect(within(card).queryByRole('button', { name: /check key/i })).not.toBeInTheDocument()
-    expect(screen.getByText(/not needed for image or video generation/i)).toBeInTheDocument()
+    const card = await openRouterRow()
+    expect(screen.getByRole('heading', { level: 2, name: 'Prompt Writer' })).toBeInTheDocument()
+    expect(screen.getByText(/turn short ideas into full prompts/i)).toHaveTextContent("You don't need one to generate.")
+    expect(within(card).getByText('No key')).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: /^check openrouter key$/i })).not.toBeInTheDocument()
   })
 
   test('add a key: saved, masked, never in the DOM, Prompt Writer revalidated, generation catalog untouched', async () => {
     const { user, container } = setup()
-    const card = await openRouterCard()
-    await user.click(within(card).getByRole('button', { name: /add key/i }))
+    const card = await openRouterRow()
+    await user.click(within(card).getByRole('button', { name: /^add key for openrouter$/i }))
     const input = within(card).getByLabelText('OpenRouter API key')
     expect(input).toHaveAttribute('type', 'password')
     await user.type(input, OR_KEY)
     await user.click(within(card).getByRole('button', { name: /save key/i }))
 
-    await waitFor(() => expect(within(card).getByText('Configured')).toBeInTheDocument())
+    await waitFor(() => expect(within(card).getByText('Key saved')).toBeInTheDocument())
     expect(within(card).getByText('••••QRST')).toBeInTheDocument()
     expect(backend.keys.get('openrouter_api_key')).toBe(OR_KEY)
     expect(container.innerHTML).not.toContain(OR_KEY)
@@ -65,9 +69,9 @@ describe('OpenRouter card', () => {
 
   test('replace a key', async () => {
     const { user, container } = setup({ openrouter_api_key: 'sk-or-v1-old-key-000000001111' })
-    const card = await openRouterCard()
+    const card = await openRouterRow()
     expect(within(card).getByText('••••1111')).toBeInTheDocument()
-    await user.click(within(card).getByRole('button', { name: /replace key/i }))
+    await user.click(within(card).getByRole('button', { name: /^replace openrouter key$/i }))
     await user.type(within(card).getByLabelText('New OpenRouter API key'), OR_KEY)
     await user.click(within(card).getByRole('button', { name: /save key/i }))
     await waitFor(() => expect(within(card).getByText('••••QRST')).toBeInTheDocument())
@@ -77,10 +81,10 @@ describe('OpenRouter card', () => {
 
   test('remove a key after confirming', async () => {
     const { user } = setup({ openrouter_api_key: OR_KEY })
-    const card = await openRouterCard()
-    await user.click(within(card).getByRole('button', { name: /^remove$/i }))
-    await user.click(await screen.findByRole('button', { name: /remove key/i }))
-    await waitFor(() => expect(within(card).getByText('Not configured')).toBeInTheDocument())
+    const card = await openRouterRow()
+    await user.click(within(card).getByRole('button', { name: /^remove openrouter key$/i }))
+    await user.click(await screen.findByRole('button', { name: 'Remove key' }))
+    await waitFor(() => expect(within(card).getByText('No key')).toBeInTheDocument())
     expect(backend.keys.has('openrouter_api_key')).toBe(false)
     expect(backend.calls()).toContain('DELETE /api/settings/credentials/openrouter_api_key')
     expect(swrMocks.mutate).toHaveBeenCalledWith('/api/blocks/prompt_writer/providers')
@@ -88,8 +92,8 @@ describe('OpenRouter card', () => {
 
   test('check key calls the Prompt Writer check, not the generation provider check', async () => {
     const { user } = setup({ openrouter_api_key: OR_KEY })
-    const card = await openRouterCard()
-    await user.click(within(card).getByRole('button', { name: /check key/i }))
+    const card = await openRouterRow()
+    await user.click(within(card).getByRole('button', { name: /^check openrouter key$/i }))
     expect(await within(card).findByText('Valid')).toBeInTheDocument()
     expect(within(card).getByText('OpenRouter accepted the key.')).toBeInTheDocument()
     expect(backend.calls()).toContain('POST /api/blocks/prompt_writer/check-key')
@@ -99,8 +103,8 @@ describe('OpenRouter card', () => {
   test('check key shows a rejected key', async () => {
     const { user } = setup({ openrouter_api_key: OR_KEY })
     backend.checks.set('openrouter', { ok: true, valid: false, message: 'OpenRouter rejected the key.' })
-    const card = await openRouterCard()
-    await user.click(within(card).getByRole('button', { name: /check key/i }))
+    const card = await openRouterRow()
+    await user.click(within(card).getByRole('button', { name: /^check openrouter key$/i }))
     expect(await within(card).findByText('Invalid')).toBeInTheDocument()
   })
 
@@ -108,8 +112,8 @@ describe('OpenRouter card', () => {
     const { user } = setup()
     backend.override('PUT /api/settings/credentials/openrouter_api_key',
       () => json({ detail: 'API key must not contain spaces or line breaks.' }, 422))
-    const card = await openRouterCard()
-    await user.click(within(card).getByRole('button', { name: /add key/i }))
+    const card = await openRouterRow()
+    await user.click(within(card).getByRole('button', { name: /^add key for openrouter$/i }))
     await user.type(within(card).getByLabelText('OpenRouter API key'), 'has a space')
     await user.click(within(card).getByRole('button', { name: /save key/i }))
     expect(await within(card).findByRole('alert')).toHaveTextContent('API key must not contain spaces or line breaks.')
@@ -117,22 +121,22 @@ describe('OpenRouter card', () => {
   })
 })
 
-describe('Local LLM servers', () => {
+describe('Local servers', () => {
   test('shows each server with its default', async () => {
     setup()
-    const ollama = await screen.findByLabelText('Ollama URL')
+    const ollama = await screen.findByLabelText('Ollama address')
     expect(ollama).toHaveValue('')
     expect(ollama).toHaveAttribute('placeholder', 'http://localhost:11434')
-    expect(screen.getByLabelText('LM Studio URL')).toHaveAttribute('placeholder', 'http://localhost:1234')
+    expect(screen.getByLabelText('LM Studio address')).toHaveAttribute('placeholder', 'http://localhost:1234')
     expect(screen.getByText('Using the default, http://localhost:11434.')).toBeInTheDocument()
   })
 
   test('saves a URL, shows the stored value and revalidates the Prompt Writer', async () => {
     const { user } = setup()
-    const input = await screen.findByLabelText('LM Studio URL')
+    const input = await screen.findByLabelText('LM Studio address')
     await user.type(input, 'http://192.168.1.20:1234/')
     const form = input.closest('form')!
-    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await user.click(within(form).getByRole('button', { name: /^save/i }))
     await waitFor(() => expect(backend.prefs.get('lmstudio_base_url')).toBe('http://192.168.1.20:1234'))
     expect(await screen.findByText('Using http://192.168.1.20:1234.')).toBeInTheDocument()
     expect(input).toHaveValue('http://192.168.1.20:1234')
@@ -141,11 +145,11 @@ describe('Local LLM servers', () => {
 
   test('shows the validation message for an invalid URL and keeps the old value', async () => {
     const { user } = setup({}, { ollama_base_url: 'http://localhost:9999' })
-    const input = await screen.findByLabelText('Ollama URL')
+    const input = await screen.findByLabelText('Ollama address')
     expect(input).toHaveValue('http://localhost:9999')
     await user.clear(input)
     await user.type(input, 'ftp://nope')
-    await user.click(within(input.closest('form')!).getByRole('button', { name: 'Save' }))
+    await user.click(within(input.closest('form')!).getByRole('button', { name: /^save/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent('The URL must start with http:// or https://.')
     expect(input).toHaveAttribute('aria-invalid', 'true')
     expect(backend.prefs.get('ollama_base_url')).toBe('http://localhost:9999')
@@ -153,8 +157,8 @@ describe('Local LLM servers', () => {
 
   test('Use default clears the saved URL', async () => {
     const { user } = setup({}, { ollama_base_url: 'http://10.0.0.2:11434' })
-    const input = await screen.findByLabelText('Ollama URL')
-    await user.click(within(input.closest('form')!).getByRole('button', { name: 'Use default' }))
+    const input = await screen.findByLabelText('Ollama address')
+    await user.click(within(input.closest('form')!).getByRole('button', { name: /^use default/i }))
     await waitFor(() => expect(backend.prefs.get('ollama_base_url')).toBe(''))
     expect(input).toHaveValue('')
     expect(screen.getByText('Using the default, http://localhost:11434.')).toBeInTheDocument()
@@ -168,11 +172,49 @@ describe('Local LLM servers', () => {
       : json({ name: 'ollama_base_url', value: null })))
     vi.stubGlobal('fetch', backend.fetch)
     const user = userEvent.setup()
-    render(<ApiKeysTab />)
+    render(<PromptWriterSection />)
     expect(await screen.findByText('Could not load the local server settings')).toBeInTheDocument()
     fail = false
-    const section = screen.getByRole('region', { name: 'Local LLM servers' })
+    const section = screen.getByRole('region', { name: 'Local servers' })
     await user.click(within(section).getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByLabelText('Ollama URL')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Ollama address')).toBeInTheDocument()
+  })
+
+  test('keeps the fact that a server is available only while it runs with a model', async () => {
+    setup()
+    expect(screen.getByText(/available only while it's running with a model/i))
+      .toHaveTextContent('on the computer running BlockFlow')
+    await screen.findByLabelText('Ollama address')
+  })
+
+  test('loading keeps both server rows in place', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    render(<PromptWriterSection />)
+    const servers = screen.getByRole('region', { name: 'Local servers' })
+    expect(servers).toHaveTextContent('Ollama')
+    expect(servers).toHaveTextContent('LM Studio')
+    expect(servers.querySelector('[data-slot="skeleton"]')).not.toBeNull()
+    expect(within(servers).queryByRole('textbox')).not.toBeInTheDocument()
+  })
+
+  test('Save is enabled only after a change, and a second save waits for the first', async () => {
+    const { user } = setup()
+    let release!: () => void
+    backend.override('PUT /api/settings/app-prefs/ollama_base_url', () => new Promise<Response>((resolve) => {
+      release = () => {
+        backend.prefs.set('ollama_base_url', 'http://10.0.0.2:11434')
+        resolve(json({ saved: true }))
+      }
+    }))
+    const input = await screen.findByLabelText('Ollama address')
+    const save = within(input.closest('form')!).getByRole('button', { name: /^sav/i })
+    expect(save).toBeDisabled()
+    await user.type(input, 'http://10.0.0.2:11434{Enter}{Enter}')
+    expect(save).toBeDisabled()
+    expect(save).toHaveTextContent('Saving…')
+    expect(backend.calls().filter((c) => c.startsWith('PUT'))).toHaveLength(1)
+    release()
+    expect(await screen.findByText('Using http://10.0.0.2:11434.')).toBeInTheDocument()
+    expect(save).toBeDisabled()
   })
 })

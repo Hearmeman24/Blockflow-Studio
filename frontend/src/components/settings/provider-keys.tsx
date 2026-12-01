@@ -31,7 +31,7 @@ export function ProviderSignUpLink({ provider, className }: { provider: KeyProvi
       target="_blank"
       rel="noopener noreferrer"
       className={cn(
-        'inline-flex items-center gap-1 text-xs text-link underline-offset-4 hover:text-link-hover hover:underline',
+        'inline-flex w-fit items-center gap-1 py-0.5 text-sm text-link underline-offset-4 hover:text-link-hover hover:underline',
         className,
       )}
     >

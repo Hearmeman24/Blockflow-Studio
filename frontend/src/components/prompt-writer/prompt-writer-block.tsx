@@ -368,7 +368,7 @@ function SetupGuidance({ providers, rechecking, onRecheck }: {
     <AlertPanel variant="info" title="Set up a model to write prompts">
       <ul className="list-disc space-y-1 pl-4">
         <li>
-          <span className="font-medium">OpenRouter:</span> save an OpenRouter API key in Settings → API keys.
+          <span className="font-medium">OpenRouter:</span> save an OpenRouter API key in Settings → Prompt Writer.
           {reason('openrouter') && <span className="text-muted-foreground block text-2xs">{reason('openrouter')}.</span>}
         </li>
         <li>
@@ -382,7 +382,7 @@ function SetupGuidance({ providers, rechecking, onRecheck }: {
       </ul>
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <Button asChild variant="outline" size="xs">
-          <Link href="/settings">Open Settings</Link>
+          <Link href="/settings?tab=prompt-writer">Open Settings</Link>
         </Button>
         <Button type="button" variant="outline" size="xs" onClick={onRecheck} disabled={rechecking}>
           <RefreshCw aria-hidden className={cn(rechecking && 'animate-spin')} />
@@ -631,7 +631,7 @@ function RunStatus({ run, idea, onRecheck }: { run: RunState; idea: string; onRe
         <AlertPanel variant="error" title={ERROR_TITLES[run.kind]}>
           <p data-testid="run-error-kind" data-kind={run.kind}>{run.message}</p>
           {run.kind === 'auth' && (
-            <Button asChild variant="outline" size="xs"><Link href="/settings">Open Settings</Link></Button>
+            <Button asChild variant="outline" size="xs"><Link href="/settings?tab=prompt-writer">Open Settings</Link></Button>
           )}
           {run.kind === 'unavailable' && (
             <Button type="button" variant="outline" size="xs" onClick={onRecheck}>

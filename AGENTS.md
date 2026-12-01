@@ -20,7 +20,7 @@ bugs, and report them (see [Beta status](#beta-status)).
 | Entry points | `app.py` (starts both servers), `backend/main.py` (FastAPI app), `frontend/src/app/` (pages), `mcp_server.py` (MCP, stdio) |
 | Ports | frontend `47300`, backend `47301`; override with `FRONTEND_PORT` / `BACKEND_PORT`. Both listen on `127.0.0.1`; `BLOCKFLOW_ALLOWED_ORIGINS` (environment or the repository `.env`) or a stored `allowed_origins` preference with at least one origin makes both listen on every IPv4 address, for use from another device (the backend too: uploads, character files, Video FX and the updater call its port directly, `lib/backend-url.ts`). Example: `BLOCKFLOW_ALLOWED_ORIGINS=http://192.168.1.20:47300 uv run app.py`. Anyone on the same network can then open the app and see generated files; the backend accepts changes only from the listed origins. Decided at each start of either server (a restart applies a change) by `frontend_host` in `backend/app_update/launcher_protocol.py`, which reads that one preference read-only |
 | User data | settings database (keys), jobs, runs, flows. Default: macOS `~/Library/Application Support/BlockFlow Studio`, Windows `%LOCALAPPDATA%\BlockFlow Studio`, Linux `$XDG_DATA_HOME/blockflow-studio` or `~/.local/share/blockflow-studio`. `BLOCKFLOW_DATA_DIR` (or `BLOCKFLOW_HOME`) overrides it. |
-| Output folder | `<user data>/output` unless the user chose another in the Welcome dialog or in Settings, then App |
+| Output folder | `<user data>/output` unless the user chose another in the Welcome dialog or in Settings, then Files & history |
 | Providers | Kie and PiAPI, described by the capability ledger in `backend/byok/` |
 | Remote ComfyUI | Labelled workflows on the user's own RunPod pod, through its proxy address (`backend/remote_comfyui/`). It is separate from the ledger: no API key, cost estimate, MCP tool or pod control. The pod bills until the user stops it on RunPod |
 | Repository | `Hearmeman24/Blockflow-Studio` (also in `package.json` and `backend/app_update/settings.py`; `tests/test_repo_identity.py` keeps them in step) |
@@ -629,6 +629,11 @@ is allowed only when labelled as one, with follow-up work tracked.
   one bottom row of thumbnails, cost, Clear and Download) with
   `pipeline/media-lightbox` (`MediaLightbox`, its full-screen Dialog, which
   shares the viewer's selection), `BlockRoleTile`,
+  the Settings pieces in `settings/settings-ui` (`SettingsSection`,
+  `SettingsGroup`, `SettingsPanel`, `SettingsRow`, `SettingsSwitchRow`,
+  `SettingsHelp` and `SettingsLoadError`, built from `ui/field` and `ui/item`;
+  every Settings section uses them and adds no headings, borders or spacing of
+  its own),
   `pipeline/collapsible-section`, `pipeline/block-info-button` (rendered by the
   block card from `BlockDef.info`), `ChipTooltip`,
   `byok/media-thumb`, and the `lib/` helpers. Add to a shared module before

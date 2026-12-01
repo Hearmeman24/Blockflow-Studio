@@ -40,10 +40,12 @@ describe('McpBudgetSetting', () => {
     for (const name of [/per hour/i, /per day/i, /per month/i]) expect(await field(name)).toHaveValue('')
     const section = screen.getByRole('region', { name: 'MCP budget' })
     expect(section).toHaveTextContent(/only generations started through MCP/i)
-    expect(section).toHaveTextContent(/empty means no limit/i)
-    expect(section).toHaveTextContent(/0 blocks all MCP generations/i)
-    expect(screen.queryByText(/left/i)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(section).toHaveTextContent(/leave empty for no limit/i)
+    expect(section).toHaveTextContent(/0 blocks them all/i)
+    expect(screen.getAllByText('No limit')).toHaveLength(3)
+    expect(screen.queryByText(/\bleft\b/i)).toBeNull()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Save limits' })).toBeDisabled()
   })
 
   test('set: shows the limit, what is left and the reset in server time next to the field', async () => {
@@ -56,6 +58,11 @@ describe('McpBudgetSetting', () => {
     expect(hint).toHaveTextContent('Resets 2 Dec 2026, 00:00 (UTC+02:00)')
     expect(await field(/per hour/i)).toHaveValue('')
     expect(screen.getAllByText(/left of/i)).toHaveLength(1)
+    // The other two periods have no limit, and no bar.
+    expect(screen.getAllByText('No limit')).toHaveLength(2)
+    const bar = screen.getByRole('progressbar', { name: 'Per day limit spent' })
+    expect(bar).toHaveAttribute('aria-valuenow', '25')
+    expect(bar).toHaveAttribute('aria-valuetext', '25% spent')
   })
 
   test('0 is a limit that blocks everything', async () => {
@@ -67,6 +74,8 @@ describe('McpBudgetSetting', () => {
     expect(await field(/per hour/i)).toHaveValue('0')
     expect(screen.getByText('Blocks all MCP generations.')).toBeInTheDocument()
     expect(screen.queryByText(/resets/i)).toBeNull()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.getAllByText('No limit')).toHaveLength(2)
   })
 
   test('saves exactly the typed limits, decimals included, and shows what the server returned', async () => {
@@ -75,7 +84,7 @@ describe('McpBudgetSetting', () => {
     render(<McpBudgetSetting />)
     await user.type(await field(/per day/i), '5')
     await user.type(screen.getByRole('textbox', { name: /per month/i }), '0.5')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Save limits' }))
     await waitFor(() => expect(putBody(fetchMock)).toEqual({ limits: { hour: null, day: 5, month: 0.5 } }))
     // Shows the server's answer, not the typed text.
     expect(await screen.findByText(/\$3\.75 left of \$5\.00/)).toBeInTheDocument()
@@ -87,7 +96,7 @@ describe('McpBudgetSetting', () => {
     const user = userEvent.setup()
     render(<McpBudgetSetting />)
     await user.clear(await field(/per day/i))
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Save limits' }))
     await waitFor(() => expect(putBody(fetchMock)).toEqual({ limits: NONE }))
     await waitFor(() => expect(screen.queryByText(/left of/i)).toBeNull())
   })
@@ -102,7 +111,7 @@ describe('McpBudgetSetting', () => {
     render(<McpBudgetSetting />)
     const hour = await field(/per hour/i)
     await user.type(hour, text)
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Save limits' }))
     expect(hour).toBeInvalid()
     const errorId = hour.getAttribute('aria-describedby')!.split(' ').find((id) => document.getElementById(id)?.textContent?.match(message))
     expect(errorId).toBeTruthy()
@@ -120,7 +129,7 @@ describe('McpBudgetSetting', () => {
     render(<McpBudgetSetting />)
     await user.type(await field(/per day/i), '4')
     await user.type(screen.getByRole('textbox', { name: /per hour/i }), 'x')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Save limits' }))
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
@@ -151,8 +160,10 @@ describe('McpBudgetSetting', () => {
     expect(await screen.findByText(/saved value is not JSON/)).toBeInTheDocument()
     expect(screen.getByText(/MCP generations are blocked until you save new limits/i)).toBeInTheDocument()
     expect(screen.getByText(/left empty is saved as no limit/i)).toBeInTheDocument()
-    expect(screen.queryByText(/empty means no limit/i)).toBeNull()
-    const save = screen.getByRole('button', { name: 'Save' })
+    expect(screen.queryByText(/leave empty for no limit/i)).toBeNull()
+    expect(screen.queryByText('No limit')).toBeNull()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    const save = screen.getByRole('button', { name: 'Save limits' })
     expect(save).toBeEnabled()
     await user.type(screen.getByRole('textbox', { name: /per day/i }), '5')
     await user.click(save)
@@ -167,6 +178,9 @@ describe('McpBudgetSetting', () => {
     expect(screen.getByText(/spend read failed/)).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: /per day/i })).toBeEnabled()
     expect(screen.queryByText(/left of/i)).toBeNull()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    // Only the periods really without a limit say so.
+    expect(screen.getAllByText('No limit')).toHaveLength(2)
   })
 
   test('saved but spending unavailable is shown after the save', async () => {
@@ -174,7 +188,7 @@ describe('McpBudgetSetting', () => {
     const user = userEvent.setup()
     render(<McpBudgetSetting />)
     await user.type(await field(/per hour/i), '1')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Save limits' }))
     expect(await screen.findByText(/couldn.t be read/i)).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: /per hour/i })).toHaveValue('1')
   })
@@ -184,10 +198,10 @@ describe('McpBudgetSetting', () => {
     const user = userEvent.setup()
     render(<McpBudgetSetting />)
     await user.type(await field(/per day/i), '7')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Save limits' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('disk is full')
     expect(screen.getByRole('textbox', { name: /per day/i })).toHaveValue('7')
-    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Save limits' })).toBeEnabled()
   })
 
   test('a server validation error is shown as is', async () => {
@@ -195,7 +209,7 @@ describe('McpBudgetSetting', () => {
     const user = userEvent.setup()
     render(<McpBudgetSetting />)
     await user.type(await field(/per day/i), '7')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Save limits' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('day must be a number >= 0')
   })
 
@@ -204,5 +218,32 @@ describe('McpBudgetSetting', () => {
     render(<McpBudgetSetting />)
     await field(/per hour/i)
     expect(within(screen.getByRole('region', { name: 'MCP budget' })).getAllByRole('textbox')).toHaveLength(3)
+  })
+
+  test('spending over the limit: the bar stops at 100%', async () => {
+    stub(json({
+      ok: true, limits: { hour: 2, day: null, month: null },
+      mcp_budget: { hour: { limit_usd: 2, spent_usd: 5, remaining_usd: 0, resets_at: '2026-12-01T10:00:00+02:00' } },
+    }))
+    render(<McpBudgetSetting />)
+    expect(await screen.findByRole('progressbar', { name: 'Per hour limit spent' })).toHaveAttribute('aria-valuenow', '100')
+    expect(screen.getByText(/\$0\.00 left of \$2\.00/)).toBeInTheDocument()
+  })
+
+  test('what is left follows the saved limit, not what is being typed', async () => {
+    stub(day5())
+    const user = userEvent.setup()
+    render(<McpBudgetSetting />)
+    const day = await field(/per day/i)
+    await user.clear(day)
+    await user.type(day, '0')
+    expect(screen.getByText(/\$3\.75 left of \$5\.00/)).toBeInTheDocument()
+    expect(screen.queryByText('Blocks all MCP generations.')).toBeNull()
+  })
+
+  test('each field is named in US dollars', async () => {
+    stub(notSet())
+    render(<McpBudgetSetting />)
+    for (const name of ['Per hour USD', 'Per day USD', 'Per month USD']) expect(await field(name)).toBeInTheDocument()
   })
 })

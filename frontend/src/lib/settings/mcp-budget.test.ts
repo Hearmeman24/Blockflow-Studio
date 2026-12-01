@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { formatReset, formatUsd, getMcpBudget, parseLimit, putMcpBudget } from './mcp-budget'
+import {
+  formatReset, formatUsd, getMcpBudget, limitStatus, parseLimit, putMcpBudget, spentPercent,
+  type BudgetSnapshot, type Spending,
+} from './mcp-budget'
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -91,5 +94,31 @@ describe('client', () => {
     expect(await putMcpBudget({ hour: 1, day: null, month: null })).toEqual({
       kind: 'ready', limits: { hour: 1, day: null, month: null }, spending: { kind: 'unavailable', message: null },
     })
+  })
+})
+
+describe('limitStatus', () => {
+  const spend = (limit_usd: number, spent_usd: number) =>
+    ({ limit_usd, spent_usd, remaining_usd: Math.max(0, limit_usd - spent_usd), resets_at: '2026-12-02T00:00:00Z' })
+  const ready = (day: number | null, spending: Spending): BudgetSnapshot =>
+    ({ kind: 'ready', limits: { hour: null, day, month: null }, spending })
+
+  test('every saved state', () => {
+    const day = spend(5, 1)
+    expect(limitStatus(ready(null, { kind: 'not_set' }), 'day')).toEqual({ kind: 'no_limit' })
+    expect(limitStatus(ready(5, { kind: 'periods', periods: { day } }), 'day')).toEqual({ kind: 'spending', spend: day })
+    expect(limitStatus(ready(5, { kind: 'periods', periods: {} }), 'day')).toEqual({ kind: 'unknown' })
+    expect(limitStatus(ready(5, { kind: 'unavailable', message: null }), 'day')).toEqual({ kind: 'unknown' })
+    expect(limitStatus(ready(null, { kind: 'unavailable', message: null }), 'day')).toEqual({ kind: 'no_limit' })
+    expect(limitStatus({ kind: 'corrupt', message: 'x' }, 'day')).toEqual({ kind: 'unknown' })
+  })
+
+  test('0 blocks everything, whether or not spending could be read', () => {
+    expect(limitStatus(ready(0, { kind: 'periods', periods: { day: spend(0, 0) } }), 'day')).toEqual({ kind: 'blocks_all' })
+    expect(limitStatus(ready(0, { kind: 'unavailable', message: null }), 'day')).toEqual({ kind: 'blocks_all' })
+  })
+
+  test.each([[0, 0], [1.25, 25], [5, 100], [9, 100], [-1, 0]])('spent %d of 5 is %d%%', (spent, percent) => {
+    expect(spentPercent(spend(5, spent))).toBe(percent)
   })
 })

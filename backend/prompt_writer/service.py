@@ -501,13 +501,13 @@ def generate(payload: Any, deps: Deps) -> dict[str, Any]:
     if provider_id == "openrouter":
         key = _api_key(deps)
         if not key:
-            return _error("unavailable", "No OpenRouter API key is saved. Add one in Settings → API keys.")
+            return _error("unavailable", "No OpenRouter API key is saved. Add one in Settings → Prompt Writer.")
         provider: ChatProvider = OpenRouterProvider(key)
         transport = deps.hosted
     else:
         url, url_error = _local_base_url(deps, provider_id)
         if not url:
-            return _error("unavailable", f"{(url_error or '').rstrip('.')}. Fix it in Settings → API keys.")
+            return _error("unavailable", f"{(url_error or '').rstrip('.')}. Fix it in Settings → Prompt Writer.")
         provider = _local_provider(provider_id, url)
         transport = deps.local
 

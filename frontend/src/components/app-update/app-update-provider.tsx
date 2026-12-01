@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Update state shared by the nav indicator and Settings → App, plus the two
+ * Update state shared by the nav indicator and Settings → Updates & about, plus the two
  * dialogs of the update flow:
  *
  *  - Confirm (AlertDialog): the app will restart; if generation jobs are
