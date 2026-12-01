@@ -3,6 +3,8 @@ import type { NodeTypeDef } from './registry'
 export type BlockSuggestionContext =
   | { kind: 'starter' }
   | { kind: 'upstream'; upstreamType?: string }
+  /** Inserting a block before another: `before` is that block's `suggestedUpstream`. */
+  | { kind: 'insert'; before: readonly string[]; upstreamType?: string }
 
 export const STARTER_SUGGESTIONS = [
   'textToImage',
@@ -63,12 +65,14 @@ export function getSuggestedTypes(
 ): string[] {
   if (!context) return []
 
+  const next = context.kind !== 'starter' && context.upstreamType
+    ? SUGGESTED_NEXT_BY_TYPE[context.upstreamType] ?? []
+    : []
   const candidates =
     context.kind === 'starter'
       ? STARTER_SUGGESTIONS
-      : context.upstreamType
-        ? (SUGGESTED_NEXT_BY_TYPE[context.upstreamType] ?? [])
-        : []
+      // What the next block needs, then what usually follows the one before.
+      : context.kind === 'insert' ? [...context.before, ...next] : next
 
   if (candidates.length === 0) return []
 

@@ -72,6 +72,14 @@ describe('block suggestions', () => {
     ])
   })
 
+  it('suggests what the next block needs first, then what follows the block before', () => {
+    const valid = ['videoViewer', 'promptWriter', 'uploadImageToTmpfiles', 'imageToVideo'].map((type) => block(type))
+    const before = ['uploadImageToTmpfiles', 'promptWriter', 'notAllowedHere']
+    expect(getSuggestedTypes(valid, { kind: 'insert', before })).toEqual(['uploadImageToTmpfiles', 'promptWriter'])
+    expect(getSuggestedTypes(valid, { kind: 'insert', before, upstreamType: 'textToImage' }))
+      .toEqual(['uploadImageToTmpfiles', 'promptWriter', 'imageToVideo'])
+  })
+
   it('returns ordered downstream suggestions for video contexts', () => {
     const validTypes = [
       block('videoViewer'),
