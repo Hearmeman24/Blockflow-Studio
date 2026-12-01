@@ -56,7 +56,8 @@ def test_init_db_creates_parent_dir_if_missing(tmp_path, monkeypatch):
 
 def test_allowed_credentials_are_exactly_the_byok_set(store):
     # openrouter_api_key is optional and only used by the Prompt Writer block.
-    assert store.ALLOWED_CREDENTIALS == ("kie_api_key", "piapi_api_key", "openrouter_api_key")
+    assert store.ALLOWED_CREDENTIALS == (
+        "kie_api_key", "piapi_api_key", "openrouter_api_key", "custom_llm_api_key")
 
 
 def test_openrouter_key_round_trips_and_is_masked(store):

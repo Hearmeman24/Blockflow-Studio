@@ -153,7 +153,8 @@ export function PromptWriterBlock({
   const model = effectiveModel(settings, current)
   const ideaText = typeof idea === 'string' ? idea : ''
   const resultText = typeof result === 'string' ? result : ''
-  const isLocal = current?.kind === 'local'
+  /** Every server but a hosted one uses its own sampling settings. */
+  const ownSampling = current !== undefined && current.kind !== 'hosted'
 
   // ---- Media from upstream ----
   const send = useMemo(() => normalizeSendMedia(rawSend), [rawSend])
@@ -207,8 +208,8 @@ export function PromptWriterBlock({
           model: model.trim(),
           input: ideaText,
           system_prompt: activeSystemPrompt(settings),
-          // Local servers use their own sampling settings (the backend drops these for them too).
-          ...(isLocal ? {} : { temperature: settings.temperature, max_tokens: settings.max_tokens }),
+          // The backend drops these for servers with their own sampling settings too.
+          ...(ownSampling ? {} : { temperature: settings.temperature, max_tokens: settings.max_tokens }),
           ...(refs.length > 0 ? { media: toMediaRequest(refs) } : {}),
         }, signal)
         if (!res.ok) throw new WriterRunError(res.kind, res.message)
@@ -290,6 +291,12 @@ export function PromptWriterBlock({
         <SendMediaGroup blockId={blockId} kinds={shownKinds} counts={media.counts} send={send} onToggle={toggleKind} />
       )}
 
+      {current?.kind === 'custom' && activeKinds.includes('image') && (
+        <p className="text-warning text-2xs">
+          BlockFlow can&apos;t tell whether this model uses images. Some servers ignore them without an error.
+        </p>
+      )}
+
       {blocker && (
         <AlertPanel variant="error" title="The model cannot take this media">
           <p data-testid="media-blocker">{blocker}</p>
@@ -317,7 +324,7 @@ export function PromptWriterBlock({
           settings={settings}
           onChange={update}
           onSystemChange={setSystemPrompt}
-          localProvider={isLocal ? current?.label ?? null : null}
+          samplingPlace={!ownSampling ? null : current.kind === 'custom' ? 'on your server' : `in ${current.label}`}
         />
       )}
 
@@ -336,6 +343,7 @@ export function PromptWriterBlock({
 
 function fixHint(status: WriterProviderStatus): string {
   if (status.id === 'openrouter') return 'Add an OpenRouter key in Settings.'
+  if (status.id === 'custom') return 'Check its address in Settings → Prompt Writer, then press Re-check.'
   return `Start ${status.label}, then press Re-check.`
 }
 
@@ -378,6 +386,10 @@ function SetupGuidance({ providers, rechecking, onRecheck }: {
         <li>
           <span className="font-medium">LM Studio:</span> load a model and start the local server (Developer tab).
           {reason('lmstudio') && <span className="text-muted-foreground block text-2xs">{reason('lmstudio')}.</span>}
+        </li>
+        <li>
+          <span className="font-medium">Custom server:</span> add the address of any OpenAI-compatible server in Settings → Prompt Writer.
+          {reason('custom') && <span className="text-muted-foreground block text-2xs">{reason('custom')}.</span>}
         </li>
       </ul>
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -422,12 +434,12 @@ function SendMediaGroup({ blockId, kinds, counts, send, onToggle }: {
 
 const CHIP = 'h-6 gap-1 rounded-full px-2 text-2xs font-normal'
 
-function StyleSettings({ settings, onChange, onSystemChange, localProvider }: {
+function StyleSettings({ settings, onChange, onSystemChange, samplingPlace }: {
   settings: WriterSettings
   onChange: (patch: Partial<WriterSettings>) => void
   onSystemChange: (mode: WriterMode, value: string) => void
-  /** The local server's label (Ollama, LM Studio): its own sampling settings apply, so the chips are hidden. */
-  localProvider: string | null
+  /** Where a server that is not hosted sets its sampling ("in Ollama"); the chips are hidden. */
+  samplingPlace: string | null
 }) {
   const [open, setOpen] = useState(false)
   const systemId = useId()
@@ -457,9 +469,9 @@ function StyleSettings({ settings, onChange, onSystemChange, localProvider }: {
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        {localProvider ? (
+        {samplingPlace ? (
           <span className="text-muted-foreground self-center text-3xs">
-            Temperature and length are set in {localProvider}.
+            Temperature and length are set {samplingPlace}.
           </span>
         ) : (
           <>

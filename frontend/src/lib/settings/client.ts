@@ -14,8 +14,9 @@ import { mutate } from 'swr'
 import { ASSET_STORAGE_MODES, type AssetStorageMode } from '@/lib/status'
 
 // kie_api_key and piapi_api_key drive generation. openrouter_api_key is
-// optional and only used by the Prompt Writer block.
-export const CREDENTIAL_NAMES = ['kie_api_key', 'piapi_api_key', 'openrouter_api_key'] as const
+// optional and only used by the Prompt Writer block, like custom_llm_api_key
+// (the custom server's key; changing that server's address deletes it).
+export const CREDENTIAL_NAMES = ['kie_api_key', 'piapi_api_key', 'openrouter_api_key', 'custom_llm_api_key'] as const
 export type CredentialName = typeof CREDENTIAL_NAMES[number]
 
 export type CredentialStatus = {
@@ -168,6 +169,9 @@ export const LOCAL_LLM_SERVERS = [
   { id: 'lmstudio', label: 'LM Studio', pref: 'lmstudio_base_url', defaultUrl: 'http://localhost:1234' },
 ] as const
 export type LocalLlmServer = typeof LOCAL_LLM_SERVERS[number]
+
+/** App pref holding the custom server's base URL. Empty means there is none. */
+export const CUSTOM_LLM_PREF = 'custom_llm_base_url'
 
 // === onboarding =============================================================
 

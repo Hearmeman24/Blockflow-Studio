@@ -115,10 +115,10 @@ describe('where every setting lives', () => {
     expect(container).not.toHaveTextContent(/tmpfiles|ollama/i)
   })
 
-  test('Prompt Writer: OpenRouter, then the local servers', async () => {
+  test('Prompt Writer: OpenRouter, then the local servers and the custom server', async () => {
     render('tab=prompt-writer')
     expect(await screen.findByRole('button', { name: 'Add key for OpenRouter' })).toBeInTheDocument()
-    expect(groupTitles()).toEqual(['Local servers'])
+    expect(groupTitles()).toEqual(['Local servers', 'Custom server'])
     expect(await screen.findByRole('textbox', { name: 'Ollama address' })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'LM Studio address' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Kie' })).not.toBeInTheDocument()
