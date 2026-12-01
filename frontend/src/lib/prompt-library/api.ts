@@ -15,6 +15,15 @@ export interface SavedPrompt {
   created_at: string
 }
 
+/** A prompt that ships with the app. It is not in the library: it can be used, not changed or deleted. */
+export interface BuiltInPrompt {
+  id: string
+  name: string
+  /** Shown under the name instead of the text. */
+  description: string
+  content: string
+}
+
 /** SWR key and URL of the library. */
 export const PROMPT_LIBRARY_URL = '/api/prompt-library'
 

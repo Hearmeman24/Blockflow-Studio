@@ -620,7 +620,7 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     expect(await screen.findByLabelText('User Prompt')).toBeInTheDocument()
     expect(screen.getByLabelText('Result')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Saved user prompts' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Saved system prompts' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'System prompts' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Saved generation prompts' })).toBeNull()
     expect(screen.queryByText('Idea')).toBeNull()
     expect(screen.queryByText(/Style instructions/)).toBeNull()
@@ -647,8 +647,8 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     const { user } = renderBlock()
     await user.click(await screen.findByRole('button', { name: 'Style: Video prompt' }))
     await user.click(await screen.findByRole('menuitemradio', { name: 'Image prompt' }))
-    await user.click(screen.getByRole('button', { name: 'Saved system prompts' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Saved system prompts' })
+    await user.click(screen.getByRole('button', { name: 'System prompts' }))
+    const dialog = await screen.findByRole('dialog', { name: 'System prompts' })
     await within(dialog).findByRole('button', { name: /^Use Noir/ })
     await user.type(within(dialog).getByLabelText('Name'), 'My image style')
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -663,8 +663,8 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     const { user, run } = renderBlock()
     await user.click(await screen.findByRole('combobox', { name: 'Model' }))
     await user.click(screen.getAllByRole('option')[0])
-    await user.click(screen.getByRole('button', { name: 'Saved system prompts' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Saved system prompts' })
+    await user.click(screen.getByRole('button', { name: 'System prompts' }))
+    const dialog = await screen.findByRole('dialog', { name: 'System prompts' })
     await user.click(await within(dialog).findByRole('button', { name: /^Use Noir/ }))
     // The collapsed box opens so the replaced text is visible.
     expect(screen.getByLabelText('System Prompt')).toHaveValue('Write film-noir prompts.')
@@ -682,6 +682,52 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     await typeIdea(user, 'lighthouse')
     await run()
     expect(generateBodies()[0].system_prompt).toMatch(IMAGE_DEFAULT)
+  })
+})
+
+describe('built-in system prompt templates', () => {
+  const openTemplates = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('button', { name: 'System prompts' }))
+    return screen.findByRole('dialog', { name: 'System prompts' })
+  }
+  const builtIn = (dialog: HTMLElement) =>
+    within(within(dialog).getByRole('list', { name: 'Built in' })).getAllByRole('button').map((b) => b.getAttribute('aria-label'))
+
+  it('follow the style', async () => {
+    const { user } = renderBlock()
+    expect(builtIn(await openTemplates(user))).toEqual([
+      'Use Seedance', 'Use Kling', 'Use Wan', 'Use MiniMax H3 FL2VA', 'Use MiniMax H3 Ref2VA',
+    ])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Style: Video prompt' }))
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Image prompt' }))
+    expect(builtIn(await openTemplates(user))).toEqual(['Use Seedream', 'Use GPT Image 2.6', 'Use Krea 2'])
+  })
+
+  it('a used template names the heading, is sent, and reads as edited once changed', async () => {
+    const { user, run } = renderBlock()
+    expect(await screen.findByRole('button', { name: 'System Prompt' })).toBeInTheDocument()
+    await user.click(within(await openTemplates(user)).getByRole('button', { name: 'Use Kling' }))
+    expect(screen.getByRole('button', { name: 'System Prompt (Kling)' })).toBeInTheDocument()
+    const box = screen.getByLabelText('System Prompt')
+    const text = (box as HTMLTextAreaElement).value
+    expect(text).toContain('Kling')
+    await user.click(screen.getByRole('combobox', { name: 'Model' }))
+    await user.click(screen.getAllByRole('option')[0])
+    await typeIdea(user, 'a fox')
+    await run()
+    expect(generateBodies()[0].system_prompt).toBe(text)
+    await user.type(box, '!')
+    expect(screen.getByRole('button', { name: 'System Prompt (edited)' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(screen.getByRole('button', { name: 'System Prompt' })).toBeInTheDocument()
+  })
+
+  it('the User Prompt has none', async () => {
+    const { user } = renderBlock()
+    await user.click(await screen.findByRole('button', { name: 'Saved user prompts' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Saved user prompts' })
+    expect(within(dialog).queryByText('Built in')).toBeNull()
   })
 })
 
