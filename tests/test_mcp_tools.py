@@ -137,7 +137,8 @@ def test_piapi_kling_omni_is_not_listed_and_kie_still_is(backend, model_id):
 def test_estimate_maps_parameters_and_returns_usd(backend):
     result = estimate_cost("kie", "seedance-2", "text_to_video", prompt="a fox", duration=5, resolution="720p",
                            aspect_ratio="16:9", settings={"generate_audio": False})
-    assert result == {"ok": True, "estimate": ESTIMATE, "unavailable": None, "usd": 1.025}
+    assert result == {"ok": True, "estimate": ESTIMATE, "unavailable": None, "usd": 1.025,
+                      "mcp_budget": "not_set"}
     [body] = backend.bodies("/api/generation/estimate")
     assert body == {"provider": "kie", "model": "seedance-2", "mode": "text_to_video", "references": [],
                     "params": {"prompt": "a fox", "duration": 5, "resolution": "720p", "aspect_ratio": "16:9",
@@ -261,7 +262,7 @@ def test_generate_refuses_on_validation_errors(backend):
     backend.on("POST", "/api/generation/validate", {"ok": False, "issues": [issue]})
     result = generate(**{**T2I, "prompt": ""})
     assert result == {"ok": False, "error": {"kind": "validation", "message": "Add a prompt.", "issues": [issue]},
-                      "stage": "validate"}
+                      "stage": "validate", "mcp_budget": "not_set"}
     assert submits(backend) == []
 
 
@@ -483,7 +484,7 @@ def test_get_balances_pass_through(backend):
     balances = [{"provider": "kie", "label": "Kie", "configured": True, "status": "ok", "amount": 51.98,
                  "unit": "credits", "usd_equivalent": 0.2599}]
     backend.on("GET", "/api/providers/balances", {"ok": True, "balances": balances})
-    assert get_balances() == {"ok": True, "balances": balances}
+    assert get_balances() == {"ok": True, "balances": balances, "mcp_budget": "not_set"}
     get_balances(refresh=True)
     assert backend.calls[-1]["query"] == {"refresh": "1"}
 

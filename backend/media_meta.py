@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import shutil
 import struct
 import subprocess
@@ -94,6 +95,23 @@ def _read_video_meta(path: Path) -> dict[str, Any] | None:
     except Exception as e:
         log.debug("Video metadata read error: %s", e)
     return None
+
+
+def video_length_s(path: Path, timeout: float) -> float | None:
+    """A video file's length in seconds, or None when ffprobe is missing, fails,
+    times out or gives no finite length above 0. Reads local files only: the
+    protocol list keeps a playlist saved as a video from opening a URL."""
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+        )
+        seconds = float(result.stdout) if result.returncode == 0 else 0.0
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        log.warning("Could not measure a video's length (%s)", type(exc).__name__)
+        return None
+    return seconds if math.isfinite(seconds) and seconds > 0 else None
 
 
 # ---- PNG (tEXt chunk) ----

@@ -4,6 +4,7 @@ Public API (no FastAPI imports; callable from routes, MCP or scripts):
 
 - ``validate_generation(payload) -> list[issue]``
 - ``submit_generation(payload) -> job snapshot`` (raises ``GenerationError``)
+- ``submit_batch(payload) -> [job snapshot]``, all or nothing (same)
 - ``wait_for_job(job_id, timeout=None) -> job snapshot | None``
 - ``resume_pending() -> {"failed": [...], "resumed": [...]}``
 - ``job_phase(job_id)``, ``with_phase(job snapshot)``: what an active job's
@@ -34,8 +35,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from backend import asset_uploads, job_store
-from backend.byok import ledger, media, references
+from backend import asset_uploads, job_store, mcp_budget, media_meta
+from backend.byok import ledger, media, pricing, references
 from backend.byok.errors import ProviderError, kinds_where, redact, with_hint
 from backend.byok.http import USER_AGENT, stop_retrying_when
 from backend.byok.providers import PollResult, SubmitResult, get_adapter
@@ -59,7 +60,13 @@ DOWNLOAD_TIMEOUT_S = 300.0
 DOWNLOAD_MAX_BYTES = 4 * 1024 ** 3
 DOWNLOAD_CHUNK = 1024 * 1024
 OUTPUT_SUBDIR = "byok"
+# Measuring reference videos for an MCP job's estimate: per file, and for one
+# submit or batch (well inside the MCP server's 60 s request timeout).
+VIDEO_PROBE_TIMEOUT_S = 3.0
+VIDEO_PROBE_TOTAL_S = 20.0
 MAX_CLIENT_REQUEST_ID = 200
+MAX_BATCH_ID = 200
+MAX_BATCH_ITEMS = 20            # blockflow_mcp/tools_generation.py has the same limit
 _CHARACTER_ID_RE = re.compile(r"char_[0-9a-f]{32}")  # optional character the run is linked to (MCP jobs)
 MAX_LABEL = 200               # optional run name (MCP jobs; backend/mcp_runs.py)
 # Settings → Storage: the pref and its reader live in backend/asset_uploads.py.
@@ -71,6 +78,7 @@ adapter_factory: Callable[..., Any] = get_adapter
 fallback_uploader: Callable[[Path], str] | None = None  # None -> media's tmpfiles default
 sleep: Callable[[float], None] = time.sleep
 clock: Callable[[], float] = time.time
+monotonic: Callable[[], float] = time.monotonic
 
 
 def open_url(url: str, timeout: float):
@@ -83,13 +91,17 @@ def open_url(url: str, timeout: float):
 
 
 class GenerationError(Exception):
-    """A request the service refused. ``kind``: validation | auth | conflict."""
+    """A request the service refused. ``kind``: validation | auth | conflict,
+    or a ``mcp_budget.BudgetError`` kind. ``details`` are more fields for the
+    error reply (``budget``; a used batch's ``batch_id`` and ``job_ids``)."""
 
-    def __init__(self, kind: str, message: str, issues: Sequence[Mapping[str, Any]] = ()) -> None:
+    def __init__(self, kind: str, message: str, issues: Sequence[Mapping[str, Any]] = (),
+                 details: Mapping[str, Any] | None = None) -> None:
         super().__init__(message)
         self.kind = kind
         self.message = message
         self.issues = [dict(i) for i in issues]
+        self.details = dict(details or {})
 
 
 # One action per error kind, appended to the job's message; total over
@@ -229,6 +241,9 @@ class _Plan:
         self.params, self.refs, self.raw_refs = params, refs, raw_refs
         self.source, self.client_request_id, self.warnings = source, client_request_id, warnings
         self.label, self.character_id = label, character_id
+        self.estimate_usd: float | None = None  # MCP jobs only; set by _set_estimates
+        self.video_length_unknown = False  # that is why there is no estimate
+        self.batch_id: str | None = None  # set by submit_batch
 
     def request_record(self) -> dict[str, Any]:
         record = {"params": self.params, "references": self.raw_refs, "client_request_id": self.client_request_id,
@@ -237,7 +252,57 @@ class _Plan:
             record["label"] = self.label
         if self.character_id:
             record["character_id"] = self.character_id
+        if self.source == mcp_budget.SOURCE:
+            record[mcp_budget.ESTIMATE_FIELD] = self.estimate_usd
+        if self.batch_id:
+            record["batch_id"] = self.batch_id
         return record
+
+
+class _VideoLengths:
+    """Measured lengths of local reference videos for one submit or batch. Each
+    file is measured once. A file reached after ``VIDEO_PROBE_TOTAL_S`` is not."""
+
+    def __init__(self) -> None:
+        self._deadline = monotonic() + VIDEO_PROBE_TOTAL_S
+        self._known: dict[Path, float | None] = {}
+
+    def of(self, value: str) -> float | None:
+        """Seconds, or None when ``value`` is a URL or cannot be measured."""
+        path = references.local_file(value) if references.is_local_value(value) else None
+        if path is None:
+            return None
+        if path not in self._known:
+            timeout = min(VIDEO_PROBE_TIMEOUT_S, self._deadline - monotonic())
+            self._known[path] = media_meta.video_length_s(path, timeout) if timeout > 0 else None
+        return self._known[path]
+
+
+def _estimate_usd(plan: _Plan, lengths: _VideoLengths) -> float | None:
+    """The backend's own estimate in US dollars; None when there is none. Priced
+    by the estimate route's code, except that reference videos are billed for
+    their measured length (of the file that is sent), never one from the
+    payload. Never fails the request."""
+    try:
+        result = pricing.estimate_response(
+            {"provider": plan.provider, "model": plan.model, "mode": plan.mode, "params": plan.params,
+             "references": plan.raw_refs},
+            video_lengths=[lengths.of(ref.url) if ref.kind == "video" else None for ref in plan.refs])
+        code = (result.get("unavailable") or {}).get("code")
+        plan.video_length_unknown = code == pricing.INPUT_VIDEO_LENGTH_UNKNOWN
+        return mcp_budget.usd_value(result["estimate"])
+    except Exception as exc:  # noqa: BLE001 - an unknown cost, which the budget check blocks
+        logger.warning("could not estimate an MCP job (%s)", type(exc).__name__)
+        return None
+
+
+def _set_estimates(plans: Sequence[_Plan]) -> None:
+    """Estimate the MCP ``plans``. May run ffprobe, so never call it with
+    ``_submit_lock`` held."""
+    lengths = _VideoLengths()
+    for plan in plans:
+        if plan.source == mcp_budget.SOURCE:
+            plan.estimate_usd = _estimate_usd(plan, lengths)
 
 
 def _coerce_reference(i: int, raw: Any, issues: list[dict[str, Any]]) -> tuple[Reference, dict[str, Any]]:
@@ -460,8 +525,8 @@ def _find_active(store: job_store.JobStore, client_request_id: str) -> dict[str,
     return store.find_active_by_client_request_id(client_request_id)
 
 
-def submit_generation(payload: Any) -> dict[str, Any]:
-    """Validate, persist a QUEUED job, and start it in the background."""
+def _checked_plan(payload: Any) -> _Plan:
+    """A plan that may be submitted, or raises ``GenerationError``."""
     plan, issues = _parse(payload)
     errors = _errors(issues)
     if plan is None or errors:
@@ -469,7 +534,27 @@ def submit_generation(payload: Any) -> dict[str, Any]:
                               issues)
     if not get_api_key(plan.provider):
         raise GenerationError("auth", missing_key_message(plan.provider))
+    return plan
 
+
+def _check_budget(plans: Sequence[_Plan], names: Sequence[str] = ()) -> None:
+    """Refuse MCP ``plans`` that do not fit the MCP budget together. Called
+    with ``_submit_lock`` held until their rows exist: the rows are what
+    reserves the money."""
+    if any(plan.source != mcp_budget.SOURCE for plan in plans):  # one pipeline job; batches are all MCP
+        return
+    try:
+        mcp_budget.check([plan.estimate_usd for plan in plans], names,
+                         unmeasured={i for i, plan in enumerate(plans) if plan.video_length_unknown})
+    except mcp_budget.BudgetError as err:
+        raise GenerationError(err.kind, err.message,
+                              details={"budget": err.details} if err.details else None) from None
+
+
+def submit_generation(payload: Any) -> dict[str, Any]:
+    """Validate, persist a QUEUED job, and start it in the background."""
+    plan = _checked_plan(payload)
+    _set_estimates([plan])
     store = job_store.get_store()
     with _submit_lock:
         if plan.client_request_id:
@@ -481,16 +566,101 @@ def submit_generation(payload: Any) -> dict[str, Any]:
                     raise GenerationError("conflict", "This client_request_id is already used by another "
                                                       "running job. Use a new id for a different request.")
                 return existing
-        try:
-            job = store.create_job(source=plan.source, provider=plan.provider, model=plan.model, mode=plan.mode,
-                                   request=plan.request_record(), message="Queued")
-        except ValueError as exc:
-            raise GenerationError("validation", f"The request could not be stored: {exc}",
-                                  [_issue("invalid_payload", "", str(exc))]) from None
-        job_id = job["job_id"]
-        _set_phase(job_id, JobPhase.PREPARING)
-        _dispatch(job_id, lambda: _run_new(job_id, plan))
+        _check_budget([plan])
+        [job] = _create_jobs(store, [plan])
+        _start(job["job_id"], plan)
     return job
+
+
+def _create_jobs(store: job_store.JobStore, plans: Sequence[_Plan]) -> list[dict[str, Any]]:
+    """Save a QUEUED job for every plan, in one transaction."""
+    try:
+        return store.create_jobs([
+            {"source": plan.source, "provider": plan.provider, "model": plan.model, "mode": plan.mode,
+             "request": plan.request_record(), "message": "Queued"} for plan in plans])
+    except ValueError as exc:
+        raise GenerationError("validation", f"The request could not be stored: {exc}",
+                              [_issue("invalid_payload", "", str(exc))]) from None
+
+
+def _start(job_id: str, plan: _Plan) -> None:
+    _set_phase(job_id, JobPhase.PREPARING)
+    _dispatch(job_id, lambda: _run_new(job_id, plan))
+
+
+def _batch_plans(payload: Any) -> tuple[str, list[_Plan]]:
+    """(batch id, a plan per item), or raises a ``GenerationError`` whose
+    message and issue fields name every bad item (``items[2]``)."""
+    issues: list[dict[str, Any]] = []
+    body = payload if isinstance(payload, Mapping) else {}
+    batch_id, items = body.get("batch_id"), body.get("items")
+    if not isinstance(batch_id, str) or not batch_id.strip() or len(batch_id) > MAX_BATCH_ID:
+        issues.append(_issue("invalid_batch_id", "batch_id",
+                             f"'batch_id' must be a non-empty string of at most {MAX_BATCH_ID} characters."))
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_BATCH_ITEMS:
+        issues.append(_issue("invalid_items", "items", f"'items' must be a list of 1 to {MAX_BATCH_ITEMS} requests."))
+    if issues:
+        raise GenerationError("validation", " ".join(i["message"] for i in issues), issues)
+
+    plans: list[_Plan] = []
+    refusals: list[tuple[str, GenerationError]] = []
+    seen: set[str] = set()
+    for i, item in enumerate(items):
+        try:
+            plan = _checked_plan(item)
+            if plan.source != mcp_budget.SOURCE:
+                message = f"'source' must be {mcp_budget.SOURCE} in a batch."
+                raise GenerationError("validation", message, [_issue("invalid_source", "source", message)])
+            if not plan.client_request_id or plan.client_request_id in seen:
+                message = "each item needs its own 'client_request_id'."
+                raise GenerationError("validation", message,
+                                      [_issue("invalid_client_request_id", "client_request_id", message)])
+        except GenerationError as err:
+            refusals.append((f"items[{i}]", err))
+            continue
+        seen.add(plan.client_request_id)
+        plan.batch_id = batch_id.strip()
+        plans.append(plan)
+    if refusals:
+        # An invalid item is reported before a missing key.
+        kind = next((err.kind for _, err in refusals if err.kind == "validation"), refusals[0][1].kind)
+        raise GenerationError(kind, " ".join(f"{name}: {err.message}" for name, err in refusals), [
+            {**issue, "field": f"{name}.{issue['field']}" if issue["field"] else name,
+             "message": f"{name}: {issue['message']}"} for name, err in refusals for issue in err.issues])
+    return batch_id.strip(), plans
+
+
+def submit_batch(payload: Any) -> list[dict[str, Any]]:
+    """Submit ``{"batch_id", "items": [<submit_generation payload>, ...]}`` (MCP
+    jobs only): every job in item order, or none. Every item is checked, then
+    their total against the MCP budget, and all rows are saved in one
+    transaction before any job starts. From then on the jobs are independent.
+    A batch_id is used once: with jobs of any status it is a conflict."""
+    batch_id, plans = _batch_plans(payload)
+    _set_estimates(plans)
+    store = job_store.get_store()
+    with _submit_lock:
+        used = store.list_jobs(batch_id=batch_id, limit=MAX_BATCH_ITEMS)
+        if used:
+            raise GenerationError("conflict", "This batch_id was already used. Its jobs exist; nothing new was "
+                                              "created.",
+                                  details={"batch_id": batch_id, "job_ids": [j["job_id"] for j in reversed(used)]})
+        for i, plan in enumerate(plans):
+            if _find_active(store, plan.client_request_id or "") is not None:
+                raise GenerationError("conflict", f"items[{i}]: this client_request_id is already used by another "
+                                                  "running job. Use a new id for a different request.")
+        _check_budget(plans, [f"items[{i}]" for i in range(len(plans))])
+        jobs = _create_jobs(store, plans)
+        for i, plan in enumerate(plans):
+            job_id = jobs[i]["job_id"]
+            try:
+                _start(job_id, plan)
+            except Exception as exc:  # noqa: BLE001 - the other jobs still start, and the caller needs every id
+                logger.error("byok job %s could not be started (%s)", job_id, type(exc).__name__)
+                _clear_phase(job_id)
+                _fail(store, job_id, "provider_failure", GENERIC_FAILURE)
+                jobs[i] = store.get_job(job_id) or jobs[i]
+    return jobs
 
 
 # ------------------------------------------------------------------ worker

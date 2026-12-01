@@ -1,16 +1,23 @@
-"""Tool group: validate, estimate and run a generation (/api/generation/*).
+"""Tool group: validate, estimate and run generations (/api/generation/*).
 
 `validate_generation` and `estimate_cost` never spend anything. `generate`
-spends the user's provider credits, guarded by the estimate:
+and `generate_batch` spend the user's provider credits, guarded by each
+request's estimate (the same checks for both):
 
 - No estimate (the price list does not cover the request) -> refused unless
   `allow_unknown_cost` is true.
 - `max_cost_usd` set and the estimate is above it -> refused. The estimate's
   `usd_equivalent` is compared (or its amount when the unit is already USD);
   an estimate without a USD value counts as unknown.
+- The user's MCP budget (hour, day, month) is enforced by the backend when the
+  job is submitted (``budget_exceeded``, ``budget_unknown_cost`` or
+  ``budget_unavailable``): nothing is created or sent.
 """
 
+import math
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from enum import StrEnum
 from typing import Any
 
@@ -20,12 +27,15 @@ from blockflow_mcp import tools_jobs
 from blockflow_mcp.client import BackendError, ToolFailure, _is_secret_name, checked, failure_result, get_client, tool
 
 SOURCE = "mcp"
+MAX_BATCH_ITEMS = 20  # backend/byok/service.py has the same limit
+ITEM_FIELDS = ("prompt", "references", "character", "label")
 
 
 class GenerateStage(StrEnum):
-    """How far `generate` got: every result carries it as `stage`. Before
-    `submit` nothing was sent; from the end of `submit` a job exists and every
-    result carries its `job_id`."""
+    """How far `generate` or `generate_batch` got: every result carries it as
+    `stage`. Before `submit` nothing was sent; from the end of `submit` a job
+    exists and every result carries its `job_id` (a batch: its `job_ids`).
+    `generate_batch` never waits."""
 
     VALIDATE = "validate"
     ESTIMATE = "estimate"
@@ -54,10 +64,7 @@ def _maybe_submitted(exc: Exception) -> bool:
     return True
 
 
-def build_request(provider: str, model: str, mode: str, prompt: str | None, duration: int | None,
-                  resolution: str | None, aspect_ratio: str | None, settings: dict[str, Any] | None,
-                  refs: list[dict[str, Any]] | None) -> dict[str, Any]:
-    """The backend request body (files referenced by path are copied in first)."""
+def _check_shared(provider: str, model: str, mode: str, settings: dict[str, Any] | None) -> None:
     for name, value in (("provider", provider), ("model", model), ("mode", mode)):
         if not isinstance(value, str) or not value.strip():
             raise ToolFailure("missing_field", f"'{name}' is required.")
@@ -67,6 +74,13 @@ def build_request(provider: str, model: str, mode: str, prompt: str | None, dura
     if secret:
         raise ToolFailure("key_in_request", "API keys are never accepted here; BlockFlow uses the keys saved in "
                                             "its Settings.", fields=secret)
+
+
+def build_request(provider: str, model: str, mode: str, prompt: str | None, duration: int | None,
+                  resolution: str | None, aspect_ratio: str | None, settings: dict[str, Any] | None,
+                  refs: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """The backend request body (files referenced by path are copied in first)."""
+    _check_shared(provider, model, mode, settings)
     params: dict[str, Any] = {"settings": dict(settings or {})}
     if prompt:
         params["prompt"] = prompt
@@ -111,6 +125,56 @@ def estimate_usd(estimate: dict[str, Any] | None) -> float | None:
     return float(usd) if isinstance(usd, (int, float)) and not isinstance(usd, bool) else None
 
 
+def _check_cap(name: str, value: float | None) -> None:
+    # `not >=` also refuses NaN, which no estimate is ever above.
+    if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0):
+        raise ToolFailure("invalid_max_cost", f"'{name}' must be a number of US dollars, 0 or more.")
+
+
+def _character_id(character: str | None, cache: dict[str, Any] | None = None) -> str | None:
+    """The id of the character to link the run to, if one was named."""
+    if character is None or not str(character).strip():
+        return None
+    return lookup.find_character(get_client(), character, cache)["id"]
+
+
+def _require_valid(request: dict[str, Any]) -> list[dict[str, Any]]:
+    """The warnings of a valid request; refuses an invalid one."""
+    validation = _validate(request)
+    if not validation["valid"]:
+        raise ToolFailure("validation", "; ".join(str(e.get("message")) for e in validation["errors"]),
+                          issues=validation["errors"] + validation["warnings"])
+    return validation["warnings"]
+
+
+def _unknown_cost(cost: dict[str, Any], advice: str) -> ToolFailure:
+    reason = (cost.get("unavailable") or {}).get("message") or "The estimate has no US dollar value."
+    return ToolFailure("unknown_cost", f"Not submitted: there is no cost estimate for this request. {reason} "
+                                       f"{advice}", estimate=cost["estimate"], unavailable=cost.get("unavailable"))
+
+
+def _checked_cost(request: dict[str, Any], max_cost_usd: float | None,
+                  allow_unknown_cost: bool) -> tuple[dict[str, Any], float | None]:
+    """(estimate reply, its US dollars) of a request that may be submitted."""
+    cost = _estimate(request)
+    usd = estimate_usd(cost["estimate"])
+    if usd is None and not allow_unknown_cost:
+        raise _unknown_cost(cost, "Pass allow_unknown_cost=true to run it anyway.")
+    if max_cost_usd is not None and usd is not None and usd > max_cost_usd:
+        raise ToolFailure("over_budget", f"Not submitted: the estimate is ${usd:.4f}, above max_cost_usd "
+                                         f"${float(max_cost_usd):.4f}.", estimate=cost["estimate"], usd=usd)
+    return cost, usd
+
+
+def _submit_body(request: dict[str, Any], label: str | None, character_id: str | None) -> dict[str, Any]:
+    body: dict[str, Any] = {**request, "source": SOURCE, "client_request_id": f"mcp-{uuid.uuid4()}"}
+    if label is not None and str(label).strip():
+        body["label"] = str(label).strip()
+    if character_id:
+        body["character_id"] = character_id
+    return body
+
+
 @tool(read_only=True)
 def validate_generation(provider: str, model: str, mode: str, prompt: str = "", duration: int | None = None,
                         resolution: str | None = None, aspect_ratio: str | None = None,
@@ -153,7 +217,13 @@ def generate(provider: str, model: str, mode: str, prompt: str = "", duration: i
     Steps: validate -> estimate -> submit. Refused, with nothing sent, when
     validation fails, when there is no cost estimate (unless
     `allow_unknown_cost` is true), or when the estimate in USD is above
-    `max_cost_usd`.
+    `max_cost_usd`. Also refused when it does not fit the user's MCP budget
+    (see `mcp_budget` in every result): `budget_exceeded` (`error.budget` has
+    `requested_usd` and, per limit in `exceeded`, what is left and when it
+    resets), `budget_unknown_cost` (a limit is set and there is no estimate, or
+    the cost depends on a reference video whose length the app could not
+    measure, such as a `url` one, even if `estimate_cost` gives a price;
+    `allow_unknown_cost` does not override it) or `budget_unavailable`.
 
     - provider / model / mode: from `list_models` / `get_model`.
     - prompt, duration (seconds), resolution, aspect_ratio, settings
@@ -196,37 +266,17 @@ def generate(provider: str, model: str, mode: str, prompt: str = "", duration: i
     stage = GenerateStage.VALIDATE
     job_id: str | None = None
     try:
-        if max_cost_usd is not None and (isinstance(max_cost_usd, bool)
-                                         or not isinstance(max_cost_usd, (int, float)) or max_cost_usd < 0):
-            raise ToolFailure("invalid_max_cost", "'max_cost_usd' must be a number of US dollars, 0 or more.")
+        _check_cap("max_cost_usd", max_cost_usd)
         timeout = tools_jobs._timeout(timeout_s)
-        character_id = None
-        if character is not None and str(character).strip():
-            character_id = lookup.find_character(get_client(), character)["id"]
+        character_id = _character_id(character)
         request = build_request(provider, model, mode, prompt, duration, resolution, aspect_ratio, settings,
                                 references)
-        validation = _validate(request)
-        if not validation["valid"]:
-            raise ToolFailure("validation", "; ".join(str(e.get("message")) for e in validation["errors"]),
-                              issues=validation["errors"] + validation["warnings"])
+        warnings = _require_valid(request)
         stage = GenerateStage.ESTIMATE
-        cost = _estimate(request)
-        usd = estimate_usd(cost["estimate"])
-        if usd is None and not allow_unknown_cost:
-            reason = (cost.get("unavailable") or {}).get("message") or "The estimate has no US dollar value."
-            raise ToolFailure("unknown_cost", f"Not submitted: there is no cost estimate for this request. {reason} "
-                                              "Pass allow_unknown_cost=true to run it anyway.",
-                              estimate=cost["estimate"], unavailable=cost.get("unavailable"))
-        if max_cost_usd is not None and usd is not None and usd > max_cost_usd:
-            raise ToolFailure("over_budget", f"Not submitted: the estimate is ${usd:.4f}, above max_cost_usd "
-                                             f"${float(max_cost_usd):.4f}.", estimate=cost["estimate"], usd=usd)
+        cost, usd = _checked_cost(request, max_cost_usd, allow_unknown_cost)
 
         stage = GenerateStage.SUBMIT
-        body: dict[str, Any] = {**request, "source": SOURCE, "client_request_id": f"mcp-{uuid.uuid4()}"}
-        if label is not None and str(label).strip():
-            body["label"] = str(label).strip()
-        if character_id:
-            body["character_id"] = character_id
+        body = _submit_body(request, label, character_id)
         # Sent once and never retried: a second submit could be a second paid job.
         status, reply = get_client().post("/api/generation/submit", json_body=body)
         job = checked(status, reply, "Submitting the generation")["job"]
@@ -234,7 +284,7 @@ def generate(provider: str, model: str, mode: str, prompt: str = "", duration: i
         if not isinstance(job_id, str) or not job_id:
             raise ValueError("the backend's reply names no job id")
         result: dict[str, Any] = {"ok": True, "job_id": job_id, "stage": stage, "estimate": cost["estimate"],
-                                  "estimate_usd": usd, "warnings": validation["warnings"]}
+                                  "estimate_usd": usd, "warnings": warnings}
         if character_id:
             result["character_id"] = character_id
         if not wait:
@@ -262,4 +312,139 @@ def generate(provider: str, model: str, mode: str, prompt: str = "", duration: i
         return failed
 
 
-TOOLS = [validate_generation, estimate_cost, generate]
+def _batch_hint(batch_id: str) -> str:
+    return (f'Do not call generate_batch again yet: the jobs may have been created and may be spending credits. '
+            f'Check list_jobs(batch_id="{batch_id}") first. All the jobs of a batch are created, or none.')
+
+
+@contextmanager
+def _naming_item(index: int) -> Iterator[None]:
+    """A refusal raised inside names ``items[index]``."""
+    try:
+        yield
+    except ToolFailure as failure:
+        name, found = f"items[{index}]", failure.result["error"]
+        details = {k: v for k, v in found.items() if k not in ("kind", "message")}
+        if isinstance(details.get("field"), str):
+            details["field"] = f"{name}.{details['field']}"
+        raise ToolFailure(found["kind"], f"{name}: {found['message']}", item=index, **details) from None
+
+
+def _check_items(items: Any) -> None:
+    """The shape of every item, before any file is copied or the backend is asked."""
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_BATCH_ITEMS:
+        raise ToolFailure("invalid_items", f"'items' must be a list of 1 to {MAX_BATCH_ITEMS} objects.")
+    for i, item in enumerate(items):
+        with _naming_item(i):
+            if not isinstance(item, dict):
+                raise ToolFailure("invalid_items", f"must be an object with {', '.join(ITEM_FIELDS)}.")
+            unknown = [str(k) for k in item if k not in ITEM_FIELDS]
+            if unknown:
+                raise ToolFailure("invalid_items", f"unknown: {', '.join(unknown)}. An item takes only "
+                                                   f"{', '.join(ITEM_FIELDS)}; everything else is shared by the "
+                                                   "batch.", unknown=unknown)
+            for name in ("prompt", "character", "label"):
+                if item.get(name) is not None and not isinstance(item[name], str):
+                    raise ToolFailure("invalid_items", f"'{name}' must be text.")
+
+
+@tool(read_only=False, spends=True)
+def generate_batch(provider: str, model: str, mode: str, items: list[dict[str, Any]], duration: int | None = None,
+                   resolution: str | None = None, aspect_ratio: str | None = None,
+                   settings: dict[str, Any] | None = None, max_cost_usd: float | None = None,
+                   max_total_cost_usd: float | None = None, allow_unknown_cost: bool = False) -> dict[str, Any]:
+    """Run 1 to 20 image or video generations with one model and settings. THIS
+    SPENDS THE USER'S PROVIDER CREDITS for every item (Kie or PiAPI, billed by
+    the provider). Check the cost of each with `estimate_cost` first, and pass
+    `max_cost_usd` and `max_total_cost_usd` to cap it.
+
+    - Shared by every item, as in `generate`: provider, model, mode, duration,
+      resolution, aspect_ratio, settings.
+    - items: [{prompt, references, character, label}], each as in `generate`
+      and all optional. Any other key is refused.
+    - max_cost_usd: the cap for EACH item. max_total_cost_usd: the cap for the
+      whole batch; refused when any item has no estimate.
+    - allow_unknown_cost: as in `generate`, for every item.
+
+    Every item is validated and estimated before anything is submitted, and the
+    batch's total must fit the user's MCP budget (`mcp_budget`; the same
+    `budget_...` errors as `generate`). When anything is refused, nothing is
+    queued and nothing is sent; an error about one item names it (`items[2]`,
+    and `error.item`: 2). All the jobs are created, or none. After that they
+    are independent: one failing does not stop the others.
+
+    Returns `batch_id` and `job_ids` (in item order) at once, without waiting,
+    with `items` ({index, job_id, status, estimate, estimate_usd, warnings})
+    and `estimate_total_usd` (null when an estimate is missing). Follow the
+    jobs with `wait_for_jobs`, or find them again with `list_jobs(batch_id=...)`.
+
+    Every result has `stage` (validate, estimate or submit). An error with a
+    `batch_id` means the jobs may have been created and may be spending
+    credits: do NOT call generate_batch again; check
+    `list_jobs(batch_id=...)` first. Errors without `next` were refused before
+    anything was sent. Each finished job is saved as its own run in Artifacts."""
+    stage = GenerateStage.VALIDATE
+    batch_id = f"batch-{uuid.uuid4()}"
+    try:
+        _check_cap("max_cost_usd", max_cost_usd)
+        _check_cap("max_total_cost_usd", max_total_cost_usd)
+        _check_shared(provider, model, mode, settings)
+        _check_items(items)
+        requests, warnings, character_ids = [], [], []
+        characters: dict[str, Any] = {}  # read from the backend once
+        for i, item in enumerate(items):
+            with _naming_item(i):
+                character_ids.append(_character_id(item.get("character"), characters))
+                requests.append(build_request(provider, model, mode, item.get("prompt"), duration, resolution,
+                                              aspect_ratio, settings, item.get("references")))
+                warnings.append(_require_valid(requests[i]))
+
+        stage = GenerateStage.ESTIMATE
+        costs = []
+        for i, request in enumerate(requests):
+            with _naming_item(i):
+                cost, usd = _checked_cost(request, max_cost_usd, allow_unknown_cost)
+                if usd is None and max_total_cost_usd is not None:
+                    raise _unknown_cost(cost, "max_total_cost_usd needs an estimate for every item.")
+                costs.append((cost["estimate"], usd))
+        known = [usd for _, usd in costs if usd is not None]
+        # Rounded, so that 0.1 + 0.2 is not above a cap of 0.3.
+        total = round(math.fsum(known), 9) if len(known) == len(costs) else None
+        if max_total_cost_usd is not None and total is not None and total > max_total_cost_usd:
+            raise ToolFailure("over_budget", f"Not submitted: the batch's estimate is ${total:.4f}, above "
+                                             f"max_total_cost_usd ${float(max_total_cost_usd):.4f}.", usd=total)
+
+        stage = GenerateStage.SUBMIT
+        body = {"batch_id": batch_id, "items": [
+            _submit_body(request, item.get("label"), character_id)
+            for request, item, character_id in zip(requests, items, character_ids, strict=True)]}
+        # Sent once and never retried: a second submit could be a second paid batch.
+        status, reply = get_client().post("/api/generation/submit-batch", json_body=body)
+        jobs = checked(status, reply, "Submitting the batch")["jobs"]
+        job_ids = [job["job_id"] for job in jobs]
+        if len(job_ids) != len(items) or not all(isinstance(j, str) and j for j in job_ids):
+            raise ValueError("the backend's reply does not name a job for every item")
+        results = []
+        for i, (estimate, usd) in enumerate(costs):
+            entry = {"index": i, "job_id": job_ids[i], "status": jobs[i].get("status"), "estimate": estimate,
+                     "estimate_usd": usd, "warnings": warnings[i]}
+            if character_ids[i]:
+                entry["character_id"] = character_ids[i]
+            results.append(entry)
+        return {"ok": True, "batch_id": batch_id, "job_ids": job_ids, "stage": stage, "items": results,
+                "estimate_total_usd": total,
+                "next": "Use wait_for_jobs with these job_ids, or list_jobs with this batch_id."}
+    except Exception as exc:  # noqa: BLE001 - every failure answers with its stage (and batch id)
+        failed = failure_result(exc)
+        failed["stage"] = stage
+        # A conflict over an id made just now means this very request arrived before.
+        if stage == GenerateStage.SUBMIT and (_maybe_submitted(exc) or failed["error"].get("job_ids")):
+            failed["error"]["message"] = (
+                f"{failed['error']['message'].rstrip()} The batch may have reached BlockFlow, so its jobs may have "
+                f'been created and may be spending credits: check list_jobs(batch_id="{batch_id}") before trying '
+                "again.")
+            failed.update(batch_id=batch_id, next=_batch_hint(batch_id))
+        return failed
+
+
+TOOLS = [validate_generation, estimate_cost, generate, generate_batch]

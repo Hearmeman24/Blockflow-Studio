@@ -121,7 +121,7 @@ def test_list_characters_summarises_each_character(backend):
 
 def test_list_characters_empty(backend):
     backend.on("GET", "/api/characters", {"ok": True, "characters": []})
-    assert list_characters() == {"ok": True, "characters": []}
+    assert list_characters() == {"ok": True, "characters": [], "mcp_budget": "not_set"}
 
 
 def test_list_characters_ignores_a_stale_default_id(backend):

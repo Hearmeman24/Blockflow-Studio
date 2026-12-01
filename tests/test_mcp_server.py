@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
 from blockflow_mcp import server  # noqa: E402
 
 EXPECTED = {
-    "list_models", "get_model", "estimate_cost", "validate_generation", "generate",
+    "list_models", "get_model", "estimate_cost", "validate_generation", "generate", "generate_batch",
     "job_status", "wait_for_jobs", "cancel_job", "list_jobs", "get_balances",
     "list_runs", "get_run", "search_prompts", "list_characters", "get_character",
     "create_character",
@@ -65,10 +65,11 @@ def test_reference_kinds_are_image_video_audio():
         assert "image|video|audio|voice" not in text.replace(" ", "")
 
 
-def test_only_generate_spends_and_read_only_flags():
+def test_only_the_generate_tools_spend_and_read_only_flags():
     by_name = {fn.__name__: fn.mcp_annotations for fn in server.tool_functions()}
-    assert [n for n, a in by_name.items() if a["openWorldHint"]] == ["generate"]
-    assert {n for n, a in by_name.items() if not a["readOnlyHint"]} == {"generate", "cancel_job", "create_character"}
+    assert [n for n, a in by_name.items() if a["openWorldHint"]] == ["generate", "generate_batch"]
+    assert {n for n, a in by_name.items() if not a["readOnlyHint"]} == {
+        "generate", "generate_batch", "cancel_job", "create_character"}
     assert by_name["list_characters"]["readOnlyHint"] and by_name["get_character"]["readOnlyHint"]
 
 
@@ -91,5 +92,11 @@ def test_fastmcp_registers_exactly_the_expected_tools():
     props = generate.parameters["properties"]
     assert {"provider", "model", "mode", "prompt", "references", "wait", "timeout_s", "max_cost_usd",
             "allow_unknown_cost", "label", "character"} <= set(props)
+    generate_batch = next(t for t in tools if t.name == "generate_batch")
+    assert generate_batch.annotations == generate.annotations
+    batch_props = generate_batch.parameters["properties"]
+    assert set(batch_props) == {"provider", "model", "mode", "items", "duration", "resolution", "aspect_ratio",
+                                "settings", "max_cost_usd", "max_total_cost_usd", "allow_unknown_cost"}
+    assert batch_props["items"]["type"] == "array" and batch_props["items"]["items"]["type"] == "object"
     assert mcp.instructions == server.INSTRUCTIONS
     assert mcp.name == "blockflow-studio"

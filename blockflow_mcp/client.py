@@ -23,6 +23,8 @@ DEFAULT_URL = "http://127.0.0.1:47301"
 URL_ENV = "BLOCKFLOW_URL"
 DEFAULT_TIMEOUT_S = 60.0
 USER_AGENT = "blockflow-mcp"
+BUDGET_PATH = "/api/mcp/budget"
+BUDGET_TIMEOUT_S = 3.0  # the tool has already run: never hold its result back for long
 
 # (method, url, headers, body, timeout) -> (status, body bytes)
 Transport = Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, bytes]]
@@ -169,8 +171,42 @@ def failure_result(exc: Exception) -> dict[str, Any]:
     return error("internal", f"The MCP server hit an unexpected error: {type(exc).__name__}: {exc}")
 
 
+# ------------------------------------------------------------------ mcp_budget
+
+_PERIODS = {"hour", "day", "month"}
+_AMOUNTS = ("limit_usd", "spent_usd", "remaining_usd")
+
+
+def _valid_usage(usage: Any) -> bool:
+    return (isinstance(usage, Mapping) and isinstance(usage.get("resets_at"), str)
+            and all(isinstance(usage.get(k), (int, float)) and not isinstance(usage[k], bool) for k in _AMOUNTS))
+
+
+def read_mcp_budget() -> Any:
+    """The MCP budget as results report it: ``"not_set"``, ``{"hour" | "day" |
+    "month": {limit_usd, spent_usd, remaining_usd, resets_at}}`` for the limits
+    the user set, or ``"unavailable"`` when it cannot be read. Never raises."""
+    try:
+        status, body = get_client().get(BUDGET_PATH, timeout=BUDGET_TIMEOUT_S)
+        budget = checked(status, body, "Reading the MCP budget").get("mcp_budget") if body.get("ok") is True else None
+        if budget == "not_set" or (isinstance(budget, dict) and budget and set(budget) <= _PERIODS
+                                   and all(_valid_usage(usage) for usage in budget.values())):
+            return budget
+    except Exception:  # noqa: BLE001 - it must never turn a result into a failure
+        pass
+    return "unavailable"
+
+
+def add_mcp_budget(result: dict[str, Any]) -> dict[str, Any]:
+    """A copy of a tool result with the current ``mcp_budget``. ``tool`` adds it
+    to everything a tool returns; a launcher that answers without calling the
+    tool passes its own result through here. Never raises."""
+    return {**result, "mcp_budget": read_mcp_budget()}
+
+
 def tool(*, read_only: bool, spends: bool = False) -> Callable[[Callable[..., dict[str, Any]]], Callable[..., dict[str, Any]]]:
-    """Mark a tool function and turn failures into structured results.
+    """Mark a tool function, turn failures into structured results, and add
+    ``mcp_budget`` to every result, read after the tool has run.
 
     ``read_only`` / ``spends`` become the MCP tool annotations."""
 
@@ -178,9 +214,10 @@ def tool(*, read_only: bool, spends: bool = False) -> Callable[[Callable[..., di
         @functools.wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
             try:
-                return scrub(fn(*args, **kwargs))
+                result = scrub(fn(*args, **kwargs))
             except Exception as exc:  # noqa: BLE001 - a tool answers, it never dumps a traceback
-                return failure_result(exc)
+                result = failure_result(exc)
+            return add_mcp_budget(result)
 
         wrapper.mcp_annotations = {  # type: ignore[attr-defined]
             "readOnlyHint": read_only,
@@ -194,14 +231,17 @@ def tool(*, read_only: bool, spends: bool = False) -> Callable[[Callable[..., di
 
 
 def backend_failure(status: int, body: Any, what: str) -> ToolFailure:
-    """A ToolFailure from a backend error reply ({ok: false, error, kind, issues} or FastAPI {detail})."""
+    """A ToolFailure from a backend error reply ({ok: false, error, kind, issues, budget?,
+    job_ids?} or FastAPI {detail})."""
     body = body if isinstance(body, Mapping) else {}
     message = body.get("error") or body.get("message") or body.get("detail") or f"{what} failed (HTTP {status})."
     if not isinstance(message, str):
         message = json.dumps(message)
     details: dict[str, Any] = {"status": status}
-    if body.get("issues"):
-        details["issues"] = body["issues"]
+    # budget: which MCP budget limits refused it; job_ids: the jobs a used batch_id has
+    for name in ("issues", "budget", "job_ids"):
+        if body.get(name):
+            details[name] = body[name]
     kind = body.get("kind") if isinstance(body.get("kind"), str) else ("not_found" if status == 404 else "backend")
     return ToolFailure(kind, message, **details)
 

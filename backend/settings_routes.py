@@ -6,6 +6,7 @@ URL spaces:
   - /api/settings/shortcuts     — keyboard shortcut enable flags
   - /api/settings/output-folder — output folder in use / default / saved choice
   - /api/settings/choose-folder — open the OS folder dialog (local backend only)
+  - /api/mcp/budget             — spending limits for jobs started through the MCP server
 
 Credential routes never return or log a key value. Responses carry
 `{name, configured, last4, updated_at}`. Unknown names are 404 on every verb.
@@ -17,10 +18,11 @@ import json
 import os
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
-from backend import folder_picker, output_folder, settings_store
+from backend import folder_picker, mcp_budget, output_folder, settings_store
 from backend.prompt_writer import base_urls
 
 router = APIRouter()
@@ -130,7 +132,13 @@ def _validate_app_pref(name: str, value: str) -> str:
     - Local LLM server URLs (ollama_base_url, lmstudio_base_url) must be
       http/https without credentials, query or fragment; they are stored
       normalised. Empty string means 'use default'. Errors never echo the value.
+    - mcp_budget is the JSON PUT /api/mcp/budget stores, checked the same way.
     """
+    if name == mcp_budget.PREF:
+        try:
+            return json.dumps(mcp_budget.parse_pref(value))
+        except mcp_budget.InvalidLimits as exc:
+            raise HTTPException(status_code=400, detail=f"{name}: {exc}") from None
     if name in _BASE_URL_PREFS:
         if value.strip() == "":
             return ""
@@ -175,6 +183,53 @@ def put_app_pref(name: str, body: AppPrefBody) -> JSONResponse:
         if name in output_folder.STATE_PREFS:
             output_folder.reload()  # its cached state was read from this pref
     return JSONResponse({"name": name, "saved": True})
+
+
+# === MCP budget =============================================================
+# Limits and current usage (backend/mcp_budget.py). No MCP tool changes them.
+#
+#   GET -> {"ok": true, "limits": {"hour", "day", "month"}, "mcp_budget": "not_set" | {period: usage}}
+#          503 {"ok": false, "kind": "budget_unavailable", "error", "limits": {...} | null}
+#   PUT {"limits": {"hour", "day", "month"}}, each a number of US dollars or null -> as GET, except that
+#          mcp_budget is "unavailable" when the limits were saved but the spending cannot be read
+#          422 "validation" | 503 "budget_unavailable" (nothing was saved)
+
+
+def _budget_error(kind: str, message: str, status_code: int, **extra: object) -> JSONResponse:
+    return JSONResponse({"ok": False, "kind": kind, "error": message, **extra}, status_code=status_code)
+
+
+@router.get("/api/mcp/budget")
+def get_mcp_budget() -> JSONResponse:
+    limits = None
+    try:
+        limits = mcp_budget.read_limits()
+        return JSONResponse({"ok": True, "limits": limits, "mcp_budget": mcp_budget.status(limits)})
+    except mcp_budget.BudgetError as exc:
+        return _budget_error(exc.kind, exc.message, 503, limits=limits)
+
+
+def _save_mcp_budget(value: object) -> JSONResponse:
+    try:
+        limits = mcp_budget.save_limits(value)
+    except mcp_budget.InvalidLimits as exc:
+        return _budget_error("validation", str(exc), 422)
+    except mcp_budget.BudgetError as exc:
+        return _budget_error(exc.kind, exc.message, 503)
+    try:
+        status = mcp_budget.status(limits)
+    except mcp_budget.BudgetError:
+        status = mcp_budget.UNAVAILABLE  # the limits are saved all the same
+    return JSONResponse({"ok": True, "limits": limits, "mcp_budget": status})
+
+
+@router.put("/api/mcp/budget")
+async def put_mcp_budget(request: Request) -> JSONResponse:
+    try:
+        body = json.loads(await request.body())
+    except (ValueError, UnicodeDecodeError):
+        body = None
+    return await run_in_threadpool(_save_mcp_budget, body.get("limits") if isinstance(body, dict) else None)
 
 
 # === output folder ==========================================================
