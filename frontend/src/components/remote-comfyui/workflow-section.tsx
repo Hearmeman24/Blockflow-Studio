@@ -7,11 +7,18 @@
  */
 import { useEffect } from 'react'
 import { AlertPanel } from '@/components/alert-panel'
+import { ReferenceBadges } from '@/components/byok/reference-badges'
 import { Button } from '@/components/ui/button'
-import type { BlockComponentProps } from '@/lib/pipeline/registry'
+import type { ReferenceBadge } from '@/lib/byok/mentions'
+import { upstreamReferences } from '@/lib/byok/references'
+import { blockRole } from '@/lib/pipeline/block-role'
+import { useOptionalPipeline } from '@/lib/pipeline/pipeline-context'
+import { getNodeType, type BlockComponentProps } from '@/lib/pipeline/registry'
 import { useRunBlockers } from '@/lib/pipeline/run-blockers'
+import { findBlockInTree } from '@/lib/pipeline/tree-utils'
 import { useRunPreflight } from '@/lib/pipeline/run-preflight'
 import { useHeaderWarnings } from '@/lib/pipeline/use-header-warnings'
+import { inputBadges } from '@/lib/remote-comfyui/input-badges'
 import { RemoteComfyuiError, validateRun } from '@/lib/remote-comfyui/api'
 import { controlDraft, workflowSettings, type ControlDraft, type ControlDrafts } from '@/lib/remote-comfyui/controls'
 import { loraErrors, type LoraRow } from '@/lib/remote-comfyui/loras'
@@ -29,6 +36,7 @@ import {
 import type { RemoteInputKind, RemoteRunCheck, RemoteRunRequest, RemoteWorkflow } from '@/lib/remote-comfyui/types'
 import { errorMessage } from '@/lib/resource'
 import { useSessionState } from '@/lib/use-session-state'
+import type { PodState } from './connection-menu'
 import { FieldError } from './field-error'
 import { LoraSection } from './lora-section'
 import { PromptField, usePrompt } from './prompt-field'
@@ -60,17 +68,24 @@ interface WorkflowSectionProps {
   notice: string | null
   setNotice: (notice: string | null) => void
   setPlan: (plan: RunPlan | null) => void
+  setPodState: (state: PodState) => void
 }
 
-export function WorkflowSection({ block, podKey, link, reread, notice, setNotice, setPlan }: WorkflowSectionProps) {
+export function WorkflowSection({ block, podKey, link, reread, notice, setNotice, setPlan, setPodState }: WorkflowSectionProps) {
   const { blockId, inputs, hasUpstreamProducer, setHeaderWarnings, setOutputHint } = block
   const key = (name: string) => `block_${blockId}_${name}`
   const [workflowId, setWorkflowId] = useSessionState<string | null>(key('workflow_id'), null)
   const [settings, setSettings] = useSessionState<Record<string, ControlDrafts>>(key('settings'), {})
   const { rows, update: updateLoras } = useLoraRows(blockId, workflowId)
   const prompt = usePrompt(block)
+  const pipeline = useOptionalPipeline()
   const workflows = useWorkflows({ podKey, workflowId, reread })
   const { list, refreshState, refresh, readiness, recheck, checkKey, report } = workflows
+
+  const unreachable = list.kind === 'error' || refreshState.kind === 'error'
+    || (readiness.kind === 'ready' && readiness.data.status === 'cannot_connect')
+  const podState: PodState = unreachable ? 'unreachable' : list.kind === 'loading' ? 'checking' : 'connected'
+  useEffect(() => setPodState(podState), [setPodState, podState])
 
   const loaded = list.kind === 'ready'
   const workflow = loaded ? list.data.workflows.find((w) => w.id === workflowId) ?? null : null
@@ -89,14 +104,26 @@ export function WorkflowSection({ block, podKey, link, reread, notice, setNotice
     : [])
 
   const hasSource = (kind: RemoteInputKind) => inputs[kind] !== undefined || Boolean(hasUpstreamProducer?.(kind))
+  // A loader's files are what the run will get. Another block's result is from its last run.
+  const loadedCount = (kind: RemoteInputKind) => {
+    if (kind === 'text' || !pipeline) return 0
+    const sources = pipeline.getPortSources(blockId, kind)
+    const allLoaders = sources.length > 0 && sources.every((source) => {
+      const found = findBlockInTree(pipeline.pipeline.blocks, source.blockId)
+      const def = found && getNodeType(found.chain[found.index].type)
+      return def ? blockRole(def) === 'loader' : false
+    })
+    return allLoaders ? upstreamReferences(inputs, [kind]).length : 0
+  }
   useRunBlockers(blockId, runBlockers({
-    list, refresh: refreshState, workflowId, readiness, drafts, hasSource, link,
+    list, refresh: refreshState, workflowId, readiness, drafts, hasSource, loaded: loadedCount, link,
     loraProblems: loraProblems
       ? [loraProblems.list, ...loraProblems.rows.flatMap((row) => [row.name, row.strength])].filter((m) => m !== null)
       : [],
     hasPrompt: prompt.fromUpstream || prompt.own.trim() !== '',
   }))
 
+  const badges = workflow ? inputBadges(workflow, inputs, hasSource) : []
   const values = workflow ? fieldValues(workflow, drafts, rows, JSON.stringify([prompt.useUpstream, prompt.own])) : {}
   const issues = useFieldIssues(values)
 
@@ -183,8 +210,8 @@ export function WorkflowSection({ block, podKey, link, reread, notice, setNotice
       {workflows.showReadiness && <WorkflowReadiness readiness={readiness} onRecheck={recheck} />}
       {workflow && (
         <>
-          <MediaNotes workflow={workflow} hasSource={hasSource} errorFor={issues.errorFor} />
-          <PromptInput workflow={workflow} blockId={blockId} prompt={prompt} errorFor={issues.errorFor} />
+          <MediaNotes workflow={workflow} inputs={inputs} hasSource={hasSource} errorFor={issues.errorFor} />
+          <PromptInput workflow={workflow} blockId={blockId} prompt={prompt} badges={badges} errorFor={issues.errorFor} />
           <WorkflowControls
             controls={workflow.controls}
             drafts={drafts}
@@ -231,8 +258,9 @@ function fieldValues(
 }
 
 /** The files a block before this one must give, and what the backend said about them. */
-function MediaNotes({ workflow, hasSource, errorFor }: {
+function MediaNotes({ workflow, inputs, hasSource, errorFor }: {
   workflow: RemoteWorkflow
+  inputs: Record<string, unknown>
   hasSource: (kind: RemoteInputKind) => boolean
   errorFor: (field: string) => string | null
 }) {
@@ -240,21 +268,31 @@ function MediaNotes({ workflow, hasSource, errorFor }: {
     if (input.kind === 'text') return null
     const error = errorFor(`inputs.${input.name}`)
     if (error) return <FieldError key={input.name} id={`input-${input.name}-error`} message={error} />
-    if (!input.required || hasSource(input.kind)) return null
+    const count = upstreamReferences(inputs, [input.kind]).length
+    if (count > input.max) {
+      return (
+        <AlertPanel key={input.name} variant="warning">
+          This workflow takes {input.max} {input.kind}, and {count} are coming in.
+        </AlertPanel>
+      )
+    }
+    if (input.min === 0 || hasSource(input.kind)) return null
     return (
-      <p key={input.name} className="text-muted-foreground text-2xs">
+      <AlertPanel key={input.name} variant="warning">
         Needs {kindWithArticle(input.kind)} from a block before this one.
-      </p>
+      </AlertPanel>
     )
   })
 }
 
-function PromptInput({ workflow, blockId, prompt, errorFor }: {
+function PromptInput({ workflow, blockId, prompt, badges, errorFor }: {
   workflow: RemoteWorkflow
   blockId: string
   prompt: ReturnType<typeof usePrompt>
+  badges: readonly ReferenceBadge[]
   errorFor: (field: string) => string | null
 }) {
   const input = workflow.inputs.find((i) => i.kind === 'text')
-  return input ? <PromptField blockId={blockId} prompt={prompt} error={errorFor(`inputs.${input.name}`)} /> : null
+  if (!input) return <ReferenceBadges badges={badges} />
+  return <PromptField blockId={blockId} prompt={prompt} badges={badges} error={errorFor(`inputs.${input.name}`)} />
 }

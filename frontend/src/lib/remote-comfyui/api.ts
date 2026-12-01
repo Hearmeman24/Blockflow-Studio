@@ -52,7 +52,8 @@ function isConnection(v: unknown): v is RemoteConnection {
 }
 
 function isInput(v: unknown): v is RemoteInput {
-  return isObject(v) && isText(v.name) && oneOf(REMOTE_INPUT_KINDS, v.kind) && typeof v.required === 'boolean'
+  return isObject(v) && isText(v.name) && oneOf(REMOTE_INPUT_KINDS, v.kind)
+    && isWhole(v.min) && isWhole(v.max) && (v.mention === undefined || isTextOrNull(v.mention))
 }
 
 function isControl(v: unknown): v is RemoteControl {

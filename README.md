@@ -80,8 +80,8 @@ a ComfyUI pod you start on RunPod:
 1. Start the pod. In the block, paste its ComfyUI address:
    `https://<pod id>-8188.proxy.runpod.net`. All Remote ComfyUI blocks share it.
 2. Choose a workflow. The block checks that the pod has its nodes and models,
-   and won't run until it says **Ready**. The workflow sets which settings you
-   can change and their limits. If it supports LoRAs, you can add and remove
+   and won't run while anything is missing. The workflow sets which inputs it
+   takes, how many of each, and which settings you can change and their limits. If it supports LoRAs, you can add and remove
    them and change their strengths. **Refresh LoRAs** finds ones you've just
    added to the pod.
 3. Connect the blocks it needs, such as Text to Image or Image Loader for the

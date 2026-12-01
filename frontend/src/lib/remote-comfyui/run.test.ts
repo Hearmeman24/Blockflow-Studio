@@ -27,7 +27,7 @@ import type { RemoteWorkflow } from './types'
 
 const I2V: RemoteWorkflow = {
   id: 'i2v', version: 2, title: 'Image to Video', output_kind: 'video', digest: 'd1', loras: null,
-  inputs: [{ name: 'words', kind: 'text', required: true }, { name: 'first', kind: 'image', required: true }],
+  inputs: [{ name: 'words', kind: 'text', min: 1, max: 1 }, { name: 'first', kind: 'image', min: 1, max: 1 }],
   controls: [
     { name: 'duration', type: 'integer', label: 'Duration', unit: 's', min: 1, max: 15, default: 5 },
     { name: 'seed', type: 'seed', label: 'Seed', min: 0, max: 10 },
@@ -89,14 +89,14 @@ describe('buildRunRequest', () => {
   })
 
   it('leaves out an optional input that has no value, and kinds the workflow does not take', () => {
-    const optional = { ...I2V, inputs: I2V.inputs.map((i) => ({ ...i, required: false })) }
+    const optional = { ...I2V, inputs: I2V.inputs.map((i) => ({ ...i, min: 0 })) }
     expect(build({ workflow: optional, prompt: ' ', inputs: { video: { kind: 'video-ref', local: '/outputs/v.mp4' } } }).inputs).toEqual({})
   })
 
   it.each([
     ['no prompt', '', { image: IMAGE }, {}, 'needs a prompt'],
     ['no image', 'x', {}, {}, 'needs an image'],
-    ['two images', 'x', { image: [IMAGE, { ...IMAGE, local: '/outputs/b.png' }] }, {}, 'takes one image, and 2 arrived'],
+    ['two images', 'x', { image: [IMAGE, { ...IMAGE, local: '/outputs/b.png' }] }, {}, 'takes 1 image, and 2 arrived'],
     ['only a link', 'x', { image: { kind: 'image-ref', local: '', url: 'https://cdn.test/a.png' } }, {}, 'not saved on this computer'],
     ['an invalid control', 'x', { image: IMAGE }, { duration: 16 }, 'Duration must be a whole number from 1 to 15.'],
   ])('refuses %s', (_name, prompt, inputs, drafts, message) => {
@@ -117,8 +117,16 @@ describe('runBlockers', () => {
     loraProblems: [],
     hasPrompt: true,
     hasSource: () => true,
+    loaded: () => 0,
     link: 'none',
   }
+
+  it('refuses more files than the workflow takes when a loader gives them', () => {
+    const loaded = (count: number) => runBlockers({ ...READY, loaded: (kind) => (kind === 'image' ? count : 0) })
+    expect(loaded(1)).toEqual([])
+    expect(loaded(3)).toEqual(['takes 1 image, and 3 are coming in'])
+  })
+
   const withStatus = (status: 'missing' | 'cannot_connect' | 'unavailable' | 'checking') => ({
     readiness: {
       kind: 'ready' as const,

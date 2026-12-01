@@ -22,6 +22,7 @@ import { useRunBlockers } from '@/lib/pipeline/run-blockers'
 import type { RemoteConnection } from '@/lib/remote-comfyui/types'
 import { useRemoteConnection } from '@/lib/remote-comfyui/use-remote-connection'
 import type { Resource } from '@/lib/resource'
+import { ConnectionMenu, type PodState } from './connection-menu'
 import { ConnectionPanel } from './connection-panel'
 import { RunStatus } from './run-status'
 import { useRemoteRun } from './use-remote-run'
@@ -53,10 +54,11 @@ function connectionBlocker(resource: Resource<RemoteConnection>): string {
 }
 
 export function RemoteComfyuiBlock(props: BlockComponentProps) {
-  const { blockId, registerExecute, setOutputHint } = props
+  const { blockId, registerExecute, setHeaderActions, setOutputHint } = props
   const { resource, reread, save, clear } = useRemoteConnection()
   const runHandle = useRemoteRun(props)
   const [notice, setNotice] = useState<string | null>(null)
+  const [podState, setPodState] = useState<PodState>('checking')
   const plan = useRef<RunPlan | null>(null)
   const setPlan = useCallback((next: RunPlan | null) => {
     plan.current = next
@@ -74,6 +76,13 @@ export function RemoteComfyuiBlock(props: BlockComponentProps) {
       }
     })
   })
+
+  // The menu reads the connection itself, so it is only sent again when its state changes.
+  const configured = resource.kind === 'ready' && resource.data.configured
+  useEffect(() => {
+    setHeaderActions?.(configured ? <ConnectionMenu state={podState} /> : null)
+  }, [setHeaderActions, configured, podState])
+  useEffect(() => () => setHeaderActions?.(null), [setHeaderActions])
 
   const disconnected = resource.kind === 'ready' && !resource.data.configured
   useEffect(() => {
@@ -96,7 +105,8 @@ export function RemoteComfyuiBlock(props: BlockComponentProps) {
       break
     case 'ready':
       podKey = resource.data.key
-      body = <ConnectionPanel connection={resource.data} save={save} clear={clear} />
+      // Once connected, it is in the header (`ConnectionMenu`).
+      body = resource.data.configured ? null : <ConnectionPanel connection={resource.data} save={save} clear={clear} />
       break
     default: {
       const unknown: never = resource
@@ -119,6 +129,7 @@ export function RemoteComfyuiBlock(props: BlockComponentProps) {
           notice={notice}
           setNotice={setNotice}
           setPlan={setPlan}
+          setPodState={setPodState}
         />
       )}
       <RunStatus handle={runHandle} />

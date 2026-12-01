@@ -49,9 +49,15 @@ function view(resource: Resource<Readiness>): { tone: string; text: string } {
   }
 }
 
-/** Whether the chosen workflow can run now, with a way to check again (models may still be downloading). */
+/**
+ * Why the chosen workflow can't run now, with a way to check again (models may
+ * still be downloading). When nothing is wrong, only screen readers get it.
+ */
 export function WorkflowReadiness({ readiness, onRecheck }: { readiness: Resource<Readiness>; onRecheck: () => void }) {
   const { tone, text } = view(readiness)
+  const quiet = readiness.kind === 'loading'
+    || (readiness.kind === 'ready' && (readiness.data.status === 'ready' || readiness.data.status === 'checking'))
+  if (quiet) return <p role="status" data-testid="remote-readiness" className="sr-only">{text}</p>
   return (
     <div className="flex min-w-0 items-center justify-between gap-2">
       <p role="status" data-testid="remote-readiness" className={cn('text-2xs min-w-0 break-words', tone)}>{text}</p>
@@ -64,10 +70,9 @@ export function WorkflowReadiness({ readiness, onRecheck }: { readiness: Resourc
           size="icon-xs"
           className="shrink-0"
           aria-label="Check readiness again"
-          disabled={readiness.kind === 'loading'}
           onClick={onRecheck}
         >
-          <RefreshCw aria-hidden className={cn(readiness.kind === 'loading' && 'motion-safe:animate-spin')} />
+          <RefreshCw aria-hidden />
         </Button>
       )}
     </div>

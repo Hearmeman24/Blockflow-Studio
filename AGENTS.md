@@ -375,7 +375,9 @@ coloured with `kindAccent(kind).mention` by a layer over the textarea.
 
 **Remote ComfyUI** (`backend/remote_comfyui/`) has its own rules. A workflow
 is usable when its file on the pod has `extra.blockflow` (schema 1, parsed
-strictly by `manifest.py`): the API graph that runs, the inputs, the settings
+strictly by `manifest.py`): the API graph that runs, the inputs (each with a
+`min`, a `max` and an optional prompt `mention`; kinds it doesn't list are
+ignored, and `max` is 1 for now), the settings
 with their hard limits, the output, the stage names, the models it needs
 and, optionally, the one Power Lora Loader (rgthree) node users control.
 That node matches names loosely, so only exact names from the pod's live
@@ -636,7 +638,8 @@ is allowed only when labelled as one, with follow-up work tracked.
   its own),
   `pipeline/collapsible-section`, `pipeline/block-info-button` (rendered by the
   block card from `BlockDef.info`), `ChipTooltip`,
-  `byok/media-thumb`, and the `lib/` helpers. Add to a shared module before
+  `byok/media-thumb`, `byok/reference-badges` (input badges that add their
+  mention to a prompt), and the `lib/` helpers. Add to a shared module before
   pasting a second copy. Async state uses `useResource` / `fromSWR`
   (`lib/resource.ts`) for reads and `useMutation` (`lib/mutation.ts`) for
   writes, not hand-rolled `loading` / `error` / `saving` flags.

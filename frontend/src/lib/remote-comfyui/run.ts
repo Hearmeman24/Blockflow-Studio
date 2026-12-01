@@ -76,6 +76,8 @@ export interface BlockerState {
   hasPrompt: boolean
   /** A block before it gives this kind, also when it has not run yet. */
   hasSource: (kind: RemoteInputKind) => boolean
+  /** How many files of this kind loaders give. 0 when another block makes them: its last result may be old. */
+  loaded: (kind: RemoteInputKind) => number
   link: RunLink
 }
 
@@ -147,10 +149,11 @@ export function runBlockers(state: BlockerState): string[] {
     ...state.loraProblems.map((message) => `has a LoRA to fix: ${message}`),
   ]
   for (const input of workflow.inputs) {
-    if (!input.required) continue
     if (input.kind === 'text') {
-      if (!state.hasPrompt) blockers.push('needs a prompt')
-    } else if (!state.hasSource(input.kind)) {
+      if (input.min > 0 && !state.hasPrompt) blockers.push('needs a prompt')
+    } else if (state.loaded(input.kind) > input.max) {
+      blockers.push(`takes ${input.max} ${input.kind}, and ${state.loaded(input.kind)} are coming in`)
+    } else if (input.min > 0 && !state.hasSource(input.kind)) {
       blockers.push(`needs ${kindWithArticle(input.kind)} from a block before it`)
     }
   }
@@ -159,9 +162,9 @@ export function runBlockers(state: BlockerState): string[] {
 
 function mediaValue(input: RemoteInput & { kind: Exclude<RemoteInputKind, 'text'> }, inputs: Record<string, unknown>): string | null {
   const refs = upstreamReferences(inputs, [input.kind])
-  if (refs.length > 1) throw new Error(`This workflow takes one ${input.kind}, and ${refs.length} arrived.`)
+  if (refs.length > input.max) throw new Error(`This workflow takes ${input.max} ${input.kind}, and ${refs.length} arrived.`)
   if (refs.length === 0) {
-    if (input.required) throw new Error(`This workflow needs ${kindWithArticle(input.kind)}, and none arrived.`)
+    if (input.min > 0) throw new Error(`This workflow needs ${kindWithArticle(input.kind)}, and none arrived.`)
     return null
   }
   const { local } = refs[0]
@@ -204,7 +207,7 @@ export function buildRunRequest(
     if (kind === 'text') {
       const text = prompt.trim()
       if (text) values[input.name] = text
-      else if (input.required) throw new Error('This workflow needs a prompt.')
+      else if (input.min > 0) throw new Error('This workflow needs a prompt.')
     } else {
       const value = mediaValue({ ...input, kind }, inputs)
       if (value !== null) values[input.name] = value

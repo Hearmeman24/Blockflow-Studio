@@ -1,10 +1,12 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { MentionTextarea } from '@/components/byok/mention-textarea'
+import { ReferenceBadges, useMentionInsert } from '@/components/byok/reference-badges'
 import { BlockField } from '@/components/pipeline/block-field'
 import { PromptLibraryButton } from '@/components/prompt-library/prompt-library-button'
 import { Switch } from '@/components/ui/switch'
-import { Textarea } from '@/components/ui/textarea'
+import type { ReferenceBadge } from '@/lib/byok/mentions'
 import { initialSeenSource, nextUpstreamChoice } from '@/lib/byok/upstream-prompt-choice'
 import { toText } from '@/lib/pipeline/block-utils'
 import { useOptionalPipeline } from '@/lib/pipeline/pipeline-context'
@@ -52,8 +54,15 @@ export function usePrompt({ blockId, inputs, hasUpstreamProducer }: BlockCompone
 
 export type PromptHandle = ReturnType<typeof usePrompt>
 
-export function PromptField({ blockId, prompt, error }: { blockId: string; prompt: PromptHandle; error: string | null }) {
+/** The prompt, with the block's other inputs as badges. A badge adds its name to the block's own prompt. */
+export function PromptField({ blockId, prompt, badges, error }: {
+  blockId: string
+  prompt: PromptHandle
+  badges: readonly ReferenceBadge[]
+  error: string | null
+}) {
   const pipeline = useOptionalPipeline()
+  const { area, insert, onFocus } = useMentionInsert(prompt.own, prompt.setOwn)
   const id = `${blockId}-prompt`
   const errorId = `${id}-error`
   const upstreamSwitch = (
@@ -70,6 +79,7 @@ export function PromptField({ blockId, prompt, error }: { blockId: string; promp
       .map((p) => `${p.blockIndex + 1} · ${p.blockLabel}`).join(', ')
     return (
       <BlockField label="Prompt">
+        <ReferenceBadges badges={badges} />
         <div className="text-2xs flex min-w-0 items-center justify-between gap-2">
           <span className="text-muted-foreground min-w-0 truncate">Uses the prompt from {source || 'the upstream block'}</span>
           {upstreamSwitch}
@@ -90,8 +100,12 @@ export function PromptField({ blockId, prompt, error }: { blockId: string; promp
           {upstreamSwitch}
         </label>
       )}
-      <Textarea
+      <ReferenceBadges badges={badges} onInsert={insert} />
+      <MentionTextarea
+        ref={area}
         id={id}
+        mentions={badges}
+        onFocus={onFocus}
         value={prompt.own}
         onChange={(e) => prompt.setOwn(e.target.value)}
         aria-invalid={error ? true : undefined}

@@ -19,7 +19,11 @@ export type RemoteOutputKind = (typeof REMOTE_OUTPUT_KINDS)[number]
 export interface RemoteInput {
   name: string
   kind: RemoteInputKind
-  required: boolean
+  /** How many it takes: 0 to 1 is optional, 1 to 1 is exactly one. */
+  min: number
+  max: number
+  /** How a prompt names this input, such as "<Picture 1>". Null when it has no name. */
+  mention?: string | null
 }
 
 export interface SelectControl {

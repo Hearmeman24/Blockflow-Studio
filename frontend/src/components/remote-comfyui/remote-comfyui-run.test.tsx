@@ -130,7 +130,7 @@ describe('a run', () => {
 
   it.each([
     ['none', {}, /needs an image, and none arrived/],
-    ['two', { image: [IMAGE, { ...IMAGE, local: '/outputs/b.png' }] }, /takes one image, and 2 arrived/],
+    ['two', { image: [IMAGE, { ...IMAGE, local: '/outputs/b.png' }] }, /takes 1 image, and 2 arrived/],
   ])('stops before anything is sent when %s of the image arrives', async (_name, inputs, message) => {
     const { props } = await renderReady()
     const run = start(props, inputs)

@@ -14,8 +14,8 @@ from backend.remote_comfyui.validation import validate_controls, validate_inputs
 def test_parses_a_manifest():
     m = parse_manifest(manifest())
     assert (m.id, m.version, m.title) == ("test-i2v", 1, "Test Image to Video")
-    assert [(i.name, i.kind, i.node, i.input, i.required) for i in m.inputs] == [
-        ("prompt", "text", "173", "value", True), ("image", "image", "182", "image", True)]
+    assert [(i.name, i.kind, i.node, i.input, i.min) for i in m.inputs] == [
+        ("prompt", "text", "173", "value", 1), ("image", "image", "182", "image", 1)]
     ratio, duration, seed = m.controls
     assert (ratio.type, ratio.options, ratio.default) == ("select", tuple(RATIOS), RATIOS[5])
     assert (duration.type, duration.min, duration.max, duration.default, duration.unit) == ("integer", 1, 15, 5, "s")
@@ -31,8 +31,8 @@ def test_the_public_form_has_no_graph_and_no_node_ids():
     public = parse_manifest(manifest()).public()
     assert set(public) == {"id", "version", "title", "inputs", "controls", "output_kind", "digest", "loras"}
     assert public["loras"] is None
-    assert public["inputs"] == [{"name": "prompt", "kind": "text", "required": True},
-                                {"name": "image", "kind": "image", "required": True}]
+    assert public["inputs"] == [{"name": "prompt", "kind": "text", "min": 1, "max": 1, "mention": None},
+                                {"name": "image", "kind": "image", "min": 1, "max": 1, "mention": None}]
     assert public["controls"] == [
         {"name": "aspect_ratio", "type": "select", "label": "Aspect ratio", "options": RATIOS, "default": RATIOS[5]},
         {"name": "duration", "type": "integer", "label": "Duration", "unit": "s", "min": 1, "max": 15, "default": 5},
@@ -198,7 +198,7 @@ BAD = [
     (("inputs",), {}), (("inputs", 0), 7), (("inputs", 0, "extra"), 1),
     (("inputs", 0, "name"), "__proto__"), (("inputs", 0, "name"), "image"), (("inputs", 0, "name"), "seed"),
     (("inputs", 0, "kind"), "latent"), (("inputs", 0, "kind"), ["text"]), (("inputs", 0, "kind"), "image"),
-    (("inputs", 0, "required"), 1), (("inputs", 0, "required"), ...),
+    (("inputs", 0, "min"), True), (("inputs", 0, "min"), 2), (("inputs", 1, "max"), 2), (("inputs", 0, "max"), ...),
     (("inputs", 0, "node"), "999"), (("inputs", 0, "node"), 173), (("inputs", 0, "input"), "nope"),
     (("inputs", 0, "input"), ["value"]),
     (("controls",), None), (("controls", 0, "type"), "float"), (("controls", 0, "type"), {}),
@@ -342,7 +342,7 @@ def test_inputs_must_be_known_present_and_text():
 
 def test_an_optional_input_may_be_left_out():
     doc = manifest()
-    doc["inputs"][1]["required"] = False
+    doc["inputs"][1]["min"] = 0
     m = parse_manifest(doc)
     assert validate_inputs(m, {"prompt": "x"}) == []
     assert validate_inputs(m, {"prompt": "x", "image": None}) == []

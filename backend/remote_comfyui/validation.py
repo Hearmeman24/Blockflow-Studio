@@ -40,7 +40,7 @@ def validate_inputs(manifest: Manifest, values: Any, pending: Collection[str] = 
         value = values.get(spec.name)
         if value is not None and not isinstance(value, str):
             issues.append(Issue(spec.name, "invalid", f"The {spec.kind} input must be one text value."))
-        elif spec.required and spec.name not in pending and (value is None or not value.strip()):
+        elif spec.min > 0 and spec.name not in pending and (value is None or not value.strip()):
             issues.append(Issue(spec.name, "required", f"This workflow needs the {spec.kind} input."))
     return issues + _unknown(values, (i.name for i in manifest.inputs))
 

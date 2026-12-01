@@ -17,7 +17,7 @@ afterEach(() => {
 const CONNECTION = { status: "configured", configured: true, label: "RunPod …56gh, port 8188", key: "pod-a" }
 const WORKFLOW = {
   id: 'test-i2v', version: 1, title: 'Test', output_kind: 'video', digest: 'd1', loras: null,
-  inputs: [{ name: 'prompt', kind: 'text', required: true }],
+  inputs: [{ name: 'prompt', kind: 'text', min: 1, max: 1 }],
   controls: [{ name: 'seed', type: 'seed', label: 'Seed', min: 0, max: 10 }],
 }
 
@@ -49,7 +49,7 @@ describe('workflows and readiness', () => {
 
   it.each([
     { ...WORKFLOW, output_kind: 'audio' },
-    { ...WORKFLOW, inputs: [{ name: 'x', kind: 'latent', required: true }] },
+    { ...WORKFLOW, inputs: [{ name: 'x', kind: 'latent', min: 1, max: 1 }] },
     { ...WORKFLOW, controls: [{ name: 'x', type: 'float', label: 'X' }] },
     { ...WORKFLOW, controls: [{ name: 'x', type: 'integer', label: 'X', min: 1, max: '15', default: 5 }] },
     null,

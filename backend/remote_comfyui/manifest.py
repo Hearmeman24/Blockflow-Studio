@@ -27,6 +27,7 @@ MAX_OPTIONS = 200
 MAX_MODELS = 100
 MAX_STAGES = 64  # a job record keeps them, so a restart needs no graph
 MAX_LABEL = 120
+MAX_MENTION = 40
 MAX_NAME = 300  # option, node class, node input and model names
 
 LORA_CLASS = "Power Lora Loader (rgthree)"  # the only supported loader
@@ -53,7 +54,9 @@ class Input:
     kind: str
     node: str
     input: str
-    required: bool
+    min: int  # 0: optional
+    max: int  # how many files; a prompt is one
+    mention: str | None = None  # how a prompt names this input, such as "<Picture 1>"
 
 
 @dataclass(frozen=True)
@@ -152,7 +155,8 @@ class Manifest:
         """What the block needs: no graph and no node ids."""
         return {
             "id": self.id, "version": self.version, "title": self.title,
-            "inputs": [{"name": i.name, "kind": i.kind, "required": i.required} for i in self.inputs],
+            "inputs": [{"name": i.name, "kind": i.kind, "min": i.min, "max": i.max, "mention": i.mention}
+                       for i in self.inputs],
             "controls": [{"name": c.name, "type": c.type, "label": c.label, **c.public()} for c in self.controls],
             "output_kind": self.output.kind,
             "digest": self.digest,
@@ -267,12 +271,20 @@ def _target(doc: dict[str, Any], where: str, api: dict[str, Any]) -> dict[str, s
 
 
 def _input(value: Any, where: str, api: dict[str, Any]) -> Input:
-    doc = _object(value, where, ("name", "kind", "node", "input", "required"))
-    if type(doc["required"]) is not bool:
-        _fail(f"{where}.required", "must be true or false")
+    doc = _object(value, where, ("name", "kind", "node", "input", "min", "max"), ("mention",))
+    # One graph input takes one file. More needs a node that takes a list.
+    most = _integer(doc["max"], f"{where}.max", 1, MAX_FIELDS)
+    least = _integer(doc["min"], f"{where}.min", 0, most)
+    if most > 1:
+        _fail(f"{where}.max", "is more than this version of BlockFlow can send (1)")
+    mention = doc.get("mention")
+    if mention is not None and doc["kind"] == "text":
+        _fail(f"{where}.mention", "is only for a file")
     return Input(name=_match(doc["name"], f"{where}.name", _FIELD_NAME),
                  kind=_choice(doc["kind"], f"{where}.kind", INPUT_KINDS),
-                 required=doc["required"], **_target(doc, where, api))
+                 min=least, max=most,
+                 mention=None if mention is None else _text(mention, f"{where}.mention", MAX_MENTION),
+                 **_target(doc, where, api))
 
 
 _CONTROL_FIELDS = {

@@ -40,8 +40,8 @@ _API: dict[str, Any] = {
 _MANIFEST: dict[str, Any] = {
     "schema": 1, "id": "test-i2v", "version": 1, "title": "Test Image to Video", "api": _API,
     "inputs": [
-        {"name": "prompt", "kind": "text", "node": "173", "input": "value", "required": True},
-        {"name": "image", "kind": "image", "node": "182", "input": "image", "required": True},
+        {"name": "prompt", "kind": "text", "node": "173", "input": "value", "min": 1, "max": 1},
+        {"name": "image", "kind": "image", "node": "182", "input": "image", "min": 1, "max": 1},
     ],
     "controls": [
         {"name": "aspect_ratio", "type": "select", "label": "Aspect ratio", "node": "115", "input": "aspect_ratio",

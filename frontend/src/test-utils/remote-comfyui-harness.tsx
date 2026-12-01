@@ -4,8 +4,8 @@
  * Test-only.
  */
 import './ui-sdk-jsdom'
-import type { ComponentType } from 'react'
-import { render } from '@testing-library/react'
+import { useState, type ComponentType, type ReactNode } from 'react'
+import { fireEvent, render, screen, type Screen } from '@testing-library/react'
 import { SWRConfig } from 'swr'
 import { vi } from 'vitest'
 import type { BlockComponentProps } from '@/lib/pipeline/registry'
@@ -23,7 +23,7 @@ export const NONE: RemoteConnection = { status: 'not_configured', configured: fa
 
 export const I2V: RemoteWorkflow = {
   id: 'i2v', version: 1, title: 'Image to Video', output_kind: 'video', digest: 'i2v-1', loras: null,
-  inputs: [{ name: 'prompt', kind: 'text', required: true }, { name: 'image', kind: 'image', required: true }],
+  inputs: [{ name: 'prompt', kind: 'text', min: 1, max: 1 }, { name: 'image', kind: 'image', min: 1, max: 1 }],
   controls: [
     { name: 'aspect_ratio', type: 'select', label: 'Aspect ratio', options: ['1:1', '9:16'], default: '9:16' },
     { name: 'duration', type: 'integer', label: 'Duration', unit: 's', min: 1, max: 15, default: 5 },
@@ -32,7 +32,7 @@ export const I2V: RemoteWorkflow = {
 }
 export const UPSCALE: RemoteWorkflow = {
   id: 'upscale', version: 1, title: 'Upscale', output_kind: 'image', digest: 'up-1', loras: null, controls: [],
-  inputs: [{ name: 'image', kind: 'image', required: true }],
+  inputs: [{ name: 'image', kind: 'image', min: 1, max: 1 }],
 }
 
 /** `I2V` with LoRAs: at most three. */
@@ -67,11 +67,25 @@ export interface RunBody {
   client_request_id: string
 }
 
+/** The block with its header actions, as the block card shows them. */
+export function WithHeader({ component: Component, props }: {
+  component: ComponentType<BlockComponentProps>
+  props: BlockComponentProps
+}) {
+  const [header, setHeader] = useState<ReactNode>(null)
+  return <>{header}<Component {...props} setHeaderActions={setHeader} /></>
+}
+
+/** Open the connection menu in the block's header. */
+export function openConnection(scope: Pick<Screen, 'getByRole'> = screen) {
+  fireEvent.click(scope.getByRole('button', { name: 'Manage connection' }))
+}
+
 /** Render with a fresh SWR cache that reads again on every focus (SWR skips a focus soon after a load). */
 export function renderRemote(Component: ComponentType<BlockComponentProps>, props: BlockComponentProps) {
   return render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, focusThrottleInterval: 0 }}>
-      <Component {...props} />
+      <WithHeader component={Component} props={props} />
     </SWRConfig>,
   )
 }

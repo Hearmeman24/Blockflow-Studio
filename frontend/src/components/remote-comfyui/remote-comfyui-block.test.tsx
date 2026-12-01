@@ -5,7 +5,7 @@ import { getBlockDef } from '@/lib/pipeline/registry'
 import { getRunBlockers } from '@/lib/pipeline/run-blockers'
 import { blockProps, latestExecute } from '@/test-utils/byok-harness'
 import {
-  CHECK, CONFIGURED, CONNECTION, I2V, LIST, NONE, SAME_LABEL, UPSCALE, URL_TEXT, held, remoteBackend, renderRemote,
+  CHECK, CONFIGURED, CONNECTION, I2V, LIST, NONE, SAME_LABEL, UPSCALE, URL_TEXT, WithHeader, held, openConnection, remoteBackend, renderRemote,
   type RemoteBackend,
 } from '@/test-utils/remote-comfyui-harness'
 
@@ -60,8 +60,10 @@ describe('Remote ComfyUI block', () => {
     expect(api.calls.some((c) => c.includes('/workflows'))).toBe(false)
     fireEvent.change(field, { target: { value: URL_TEXT } })
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
-    expect(await screen.findByText(CONFIGURED.label!)).toBeInTheDocument()
     await screen.findByLabelText('Workflow')
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
+    openConnection()
+    expect(await screen.findByText(CONFIGURED.label!)).toBeInTheDocument()
     expect(api.calls).toContain('GET /api/remote-comfyui/workflows')
     expect(JSON.stringify({ ...sessionStorage, ...localStorage })).not.toContain('proxy.runpod.net')
     expect(document.body.innerHTML).not.toContain('abc123def456gh')
@@ -93,15 +95,17 @@ describe('Remote ComfyUI block', () => {
     const Component = def().component
     const Both = () => (
       <>
-        <section aria-label="one"><Component {...props} /></section>
-        <section aria-label="two"><Component {...blockProps('rc2')} /></section>
+        <section aria-label="one"><WithHeader component={Component} props={props} /></section>
+        <section aria-label="two"><WithHeader component={Component} props={blockProps('rc2')} /></section>
       </>
     )
     renderRemote(Both, props)
     const one = within(screen.getByRole('region', { name: 'one' }))
     const two = within(screen.getByRole('region', { name: 'two' }))
-    await two.findByText(CONFIGURED.label!)
-    fireEvent.click(await one.findByRole('button', { name: 'Disconnect' }))
+    await two.findByText('Connected')
+    await one.findByText('Connected')
+    openConnection(one as unknown as typeof screen)
+    fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
     expect(await two.findByLabelText('Pod address')).toBeInTheDocument()
   })
 
@@ -110,6 +114,7 @@ describe('Remote ComfyUI block', () => {
     await screen.findByLabelText('Workflow')
     api.workflows = []
     api.nextConnection = SAME_LABEL
+    openConnection()
     fireEvent.click(screen.getByRole('button', { name: 'Change' }))
     fireEvent.change(screen.getByLabelText('Pod address'), { target: { value: URL_TEXT } })
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
@@ -143,7 +148,6 @@ describe('Remote ComfyUI block', () => {
       ],
     }
     renderBlock()
-    expect(await screen.findByTestId('remote-readiness')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('remote-readiness')).toHaveTextContent(
       'Missing: SomeNode, x.safetensors (vae), Aspect ratio "21:9"',
     ))
@@ -292,6 +296,7 @@ describe('Remote ComfyUI block', () => {
     api.holdList = newPod.promise
     api.nextConnection = SAME_LABEL
     api.workflows = [UPSCALE]
+    openConnection()
     fireEvent.click(screen.getByRole('button', { name: 'Change' }))
     fireEvent.change(screen.getByLabelText('Pod address'), { target: { value: URL_TEXT } })
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
@@ -401,9 +406,35 @@ describe('Remote ComfyUI block', () => {
     expect(screen.queryByLabelText('Prompt')).toBeNull()
   })
 
+  it('shows Ready only to screen readers, and says in the header when the pod can\'t be reached', async () => {
+    save('workflow_id', 'i2v')
+    renderBlock()
+    expect(await screen.findByText('Ready')).toHaveClass('sr-only')
+    expect(screen.getByText('Connected')).toBeInTheDocument()
+    cleanup()
+    api.readiness = { status: 'cannot_connect', missing: [], message: 'The pod is off.' }
+    renderBlock()
+    expect(await screen.findByText("Can't connect")).toBeInTheDocument()
+    expect(screen.getByText('The pod is off.')).not.toHaveClass('sr-only')
+  })
+
+  it('adds the image to the prompt by its name in the workflow, and only once it has a source', async () => {
+    save('workflow_id', 'i2v')
+    api.workflows = [{ ...I2V, inputs: I2V.inputs.map((i) => (i.kind === 'image' ? { ...i, mention: '<Picture 1>' } : i)) }]
+    const { unmount } = renderBlock()
+    expect(await screen.findByText('Needs an image from a block before this one.')).toBeInTheDocument()
+    expect(screen.queryByTestId('reference-badges')).toBeNull()
+    expect(getRunBlockers('rc')).toContain('needs an image from a block before it')
+    unmount()
+    renderBlock({ ...blockProps('rc'), inputs: { image: { kind: 'image-ref', local: '/outputs/a.png' } } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Insert reference to Image 1' }))
+    expect(screen.getByLabelText('Prompt')).toHaveValue('<Picture 1>')
+  })
+
   it('says once, while connected, that the pod keeps charging', async () => {
     renderBlock()
     expect(await screen.findAllByText(/keeps charging until you stop it on RunPod/)).toHaveLength(1)
+    openConnection()
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
     await screen.findByLabelText('Pod address')
     expect(screen.queryByText(/keeps charging/)).toBeNull()
@@ -509,6 +540,7 @@ describe('Remote ComfyUI pod and workflow changes', () => {
     await act(async () => list.release())
     await waitFor(() => expect(screen.getByLabelText('Workflow')).toHaveTextContent('i2v (not available)'))
     expect(await screen.findByText('Not on this pod.')).toBeInTheDocument()
+    openConnection()
     expect(screen.getByText(connection.label!)).toBeInTheDocument()
   })
 
@@ -553,13 +585,13 @@ describe('Remote ComfyUI pod and workflow changes', () => {
   })
 
   it("a readiness answer from another pod is never shown as this pod's", async () => {
-    api.hold.i2v = Promise.resolve()
+    api.readiness = { status: 'missing', missing: [{ kind: 'model', name: 'x', where: 'vae' }], message: null }
     renderBlock()
-    await screen.findByText('Ready')
+    await screen.findByText(/^Missing: x/)
     api.answersFrom = 'pod-b'
     fireEvent.click(screen.getByRole('button', { name: 'Check readiness again' }))
     expect(await screen.findByText(/connected pod changed/i)).toBeInTheDocument()
-    expect(screen.queryByText('Ready')).toBeNull()
+    expect(screen.queryByText(/^Missing: x/)).toBeNull()
     expect(api.count(CONNECTION)).toBe(2)
   })
 
