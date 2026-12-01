@@ -85,7 +85,9 @@ a ComfyUI pod you start on RunPod:
    them and change their strengths. **Refresh LoRAs** finds ones you've just
    added to the pod.
 3. Connect the blocks it needs, such as Text to Image or Image Loader for the
-   first frame, and Prompt Writer for the prompt, then press **Run Pipeline**.
+   first frame, Omni Reference Loader for a workflow that takes several
+   reference files, and Prompt Writer for the prompt, then press
+   **Run Pipeline**.
    Before any block starts, BlockFlow checks the pod, the models, the LoRAs
    and your settings.
 

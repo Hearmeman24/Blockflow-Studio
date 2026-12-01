@@ -20,6 +20,7 @@ from remote_comfyui_fakes import (
     HOST,
     MAX_SEED,
     ORIGIN,
+    PACK,
     POD_ID,
     RATIOS,
     SECRET,
@@ -30,6 +31,7 @@ from remote_comfyui_fakes import (
     lora_manifest,
     manifest,
     ok,
+    references_manifest,
     unkeyed_names,
     workflow,
 )
@@ -636,6 +638,105 @@ def test_a_lora_past_the_shown_ones_can_still_be_used(loras):
     finish_after(loras)
     loras.run(loras=[lora(last)])
     assert loras.pod.prompts[0]["prompt"]["137"]["inputs"]["lora_1"]["lora"] == last
+
+
+# === several files per input ================================================
+
+IMAGES = ["/outputs/in/2.png", "/outputs/in/1.png"]
+CLIP, SOUNDS = "/outputs/in/clip.mp4", ["/outputs/in/a.mp3", "/outputs/in/b.wav"]
+
+
+@pytest.fixture
+def files(env):
+    env.pod.files = {"r2v.json": workflow(references_manifest())}
+    env.pod.node_classes.add(PACK)
+    for path in (*IMAGES, CLIP, *SOUNDS):
+        (output_folder.current() / path.removeprefix("/outputs/")).write_bytes(path.encode())
+    return env
+
+
+def test_every_file_is_uploaded_and_listed_by_kind_in_order(files):
+    finish_after(files)
+    inputs = {"prompt": "x", "sounds": SOUNDS, "clips": CLIP, "images": IMAGES}
+    job = files.run(inputs=inputs)
+    assert job["status"] == "COMPLETED" and job["request"]["inputs"] == inputs
+
+    name = {content.decode(): name for name, content in files.pod.uploads}
+    assert len(set(name.values())) == len(files.pod.uploads) == 5
+    expected = references_manifest()["api"]
+    expected["173"]["inputs"]["value"] = "x"
+    expected["115"]["inputs"]["aspect_ratio"] = RATIOS[6]
+    expected["132"]["inputs"]["value"] = 7
+    expected["154"]["inputs"]["noise_seed"] = 42
+    expected["200"]["inputs"]["references_json"] = json.dumps({"references": [
+        {"kind": "image", "file": name[IMAGES[0]]}, {"kind": "image", "file": name[IMAGES[1]]},
+        {"kind": "video", "file": name[CLIP], "use_soundtrack": False},
+        {"kind": "audio", "file": name[SOUNDS[0]]}, {"kind": "audio", "file": name[SOUNDS[1]]}]})
+    assert files.pod.prompts[0]["prompt"] == expected
+    assert [m for m in files.messages() if m.startswith("Uploading")] == [
+        "Uploading image 1 of 2", "Uploading image 2 of 2", "Uploading video",
+        "Uploading audio 1 of 2", "Uploading audio 2 of 2"]
+
+
+def test_without_files_the_list_is_empty(files):
+    files.pod.files = {"r2v.json": workflow(references_manifest(min_files=0))}
+    finish_after(files)
+    files.run(inputs={"prompt": "x"})
+    assert files.pod.prompts[0]["prompt"]["200"]["inputs"]["references_json"] == '{"references": []}'
+    assert files.pod.uploads == []
+
+
+def test_a_cancel_between_files_uploads_no_more(files):
+    files.pod.on_upload = files.cancel
+    job = files.run(inputs={"prompt": "x", "images": IMAGES})
+    assert job["status"] == "CANCELLED"
+    assert len(files.pod.uploads) == 1 and files.pod.prompts == []
+
+
+def test_the_upload_time_limit_is_for_all_the_files(files):
+    files.pod.on_upload = lambda: files.clock.sleep(service.UPLOAD_BUDGET_S * 0.6)
+    job = files.run(inputs={"prompt": "x", "images": [*IMAGES, IMAGES[0]]})
+    assert (job["status"], job["error"]["kind"]) == ("FAILED", "timeout")
+    assert len(files.pod.uploads) == 2 and files.pod.prompts == []
+
+
+NEEDS_ONE = ("inputs", "This workflow needs at least one audio, video or image file.")
+
+
+@pytest.mark.parametrize("inputs,fields", [
+    ({}, ["inputs"]), ({"images": []}, ["inputs"]),
+    ({"images": IMAGES * 5}, ["inputs.images"]), ({"clips": [CLIP] * 4}, ["inputs.clips"]),
+    ({"images": [IMAGES[0], 5]}, ["inputs.images"]), ({"images": {"local": IMAGES[0]}}, ["inputs.images"]),
+    ({"images": [IMAGES[0], "/outputs/in/gone.png"]}, ["inputs.images"]),
+    ({"images": [IMAGES[0], "/etc/passwd"]}, ["inputs.images"]), ({"images": [CLIP]}, ["inputs.images"]),
+])
+def test_the_check_and_the_submit_refuse_the_same_files(files, inputs, fields):
+    inputs = {"prompt": "x", **inputs}
+    body = refused(files, 422, "validation", files.post(inputs=inputs))
+    assert [i["field"] for i in body["issues"]] == fields
+    assert validate(files, inputs=inputs).json() == body
+    if fields == ["inputs"]:
+        assert (body["issues"][0]["field"], body["issues"][0]["message"]) == NEEDS_ONE
+
+
+def test_min_counts_each_input_and_min_files_all_of_them(files):
+    doc = references_manifest(min_files=3)
+    doc["inputs"][3]["min"] = 2
+    files.pod.files = {"r2v.json": workflow(doc)}
+
+    def fields(inputs, pending=()):
+        r = validate(files, inputs={"prompt": "x", **inputs}, pending_inputs=list(pending))
+        return [i["field"] for i in r.json().get("issues", [])]
+
+    assert fields({"images": IMAGES[0], "clips": CLIP, "sounds": SOUNDS}) == ["inputs.images"]
+    assert fields({"images": IMAGES}) == ["inputs"]
+    assert fields({"images": IMAGES, "clips": CLIP}) == []
+    # A pending file input has no min yet, and the total is not known.
+    assert fields({}, ["images"]) == []
+    assert fields({"images": IMAGES}, ["sounds"]) == []
+    assert fields({"images": IMAGES[0]}, ["sounds"]) == ["inputs.images"]
+    r = validate(files, inputs={"images": IMAGES}, pending_inputs=["prompt"])
+    assert [i["field"] for i in r.json()["issues"]] == ["inputs"]  # a prompt is not a file
 
 
 # === the check before a pipeline starts =====================================

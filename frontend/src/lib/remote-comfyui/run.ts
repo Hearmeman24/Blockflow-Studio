@@ -42,6 +42,24 @@ export function kindWithArticle(kind: RemoteInputKind): string {
   }
 }
 
+const PLURAL: Record<RemoteInputKind, string> = { text: 'prompts', image: 'images', video: 'videos', audio: 'audio files' }
+
+/** "1 image" or "at most 9 images". */
+export function mostFiles({ kind, max }: RemoteInput): string {
+  return max === 1 ? `1 ${kind}` : `at most ${max} ${PLURAL[kind]}`
+}
+
+/**
+ * "at least one image, video or audio", when the workflow needs a file of any
+ * kind and no block before it gives one. How many files a source gives is
+ * known only once it has run, so the backend checks the number.
+ */
+export function missingFiles(workflow: RemoteWorkflow, hasSource: (kind: RemoteInputKind) => boolean): string | null {
+  const kinds = workflow.inputs.map((i) => i.kind).filter((kind) => kind !== 'text')
+  if (workflow.min_files === 0 || kinds.some(hasSource)) return null
+  return `at least one ${kinds.join(', ').replace(/, (\w+)$/, ' or $1')}`
+}
+
 /**
  * How the block is tied to the run it shows. `recovering`: a reload came
  * before the submit was answered, so its job is being looked for.
@@ -152,24 +170,31 @@ export function runBlockers(state: BlockerState): string[] {
     if (input.kind === 'text') {
       if (input.min > 0 && !state.hasPrompt) blockers.push('needs a prompt')
     } else if (state.loaded(input.kind) > input.max) {
-      blockers.push(`takes ${input.max} ${input.kind}, and ${state.loaded(input.kind)} are coming in`)
+      blockers.push(`takes ${mostFiles(input)}, and ${state.loaded(input.kind)} are coming in`)
     } else if (input.min > 0 && !state.hasSource(input.kind)) {
       blockers.push(`needs ${kindWithArticle(input.kind)} from a block before it`)
     }
   }
+  const missing = missingFiles(workflow, state.hasSource)
+  if (missing) blockers.push(`needs ${missing} from a block before it`)
   return blockers
 }
 
-function mediaValue(input: RemoteInput & { kind: Exclude<RemoteInputKind, 'text'> }, inputs: Record<string, unknown>): string | null {
+function mediaValue(
+  input: RemoteInput & { kind: Exclude<RemoteInputKind, 'text'> },
+  inputs: Record<string, unknown>,
+): string | string[] | null {
   const refs = upstreamReferences(inputs, [input.kind])
-  if (refs.length > input.max) throw new Error(`This workflow takes ${input.max} ${input.kind}, and ${refs.length} arrived.`)
+  if (refs.length > input.max) throw new Error(`This workflow takes ${mostFiles(input)}, and ${refs.length} arrived.`)
   if (refs.length === 0) {
     if (input.min > 0) throw new Error(`This workflow needs ${kindWithArticle(input.kind)}, and none arrived.`)
     return null
   }
-  const { local } = refs[0]
-  if (!local) throw new Error(`The ${input.kind} that arrived is not saved on this computer, so it can't be sent to the pod.`)
-  return local
+  const files = refs.map(({ local }) => {
+    if (!local) throw new Error(`The ${input.kind} that arrived is not saved on this computer, so it can't be sent to the pod.`)
+    return local
+  })
+  return input.max === 1 ? files[0] : files
 }
 
 /** What the user is looking at: `pod` and the workflow come from the list on screen. */
@@ -414,7 +439,7 @@ export function outputKindOf(job: JobSnapshot): RemoteOutputKind {
 export function recordOfJob(job: JobSnapshot): Record<string, unknown> {
   const request = job.request ?? {}
   const inputs = isRecord(request.inputs) ? Object.values(request.inputs) : []
-  // One input at most is text; every other one is a file.
+  // One input at most is text; every other one is a file or a list of files.
   const prompt = inputs.find((v) => typeof v === 'string' && !v.startsWith('/outputs/'))
   return {
     job_id: job.job_id,

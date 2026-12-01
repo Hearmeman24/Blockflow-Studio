@@ -10,7 +10,7 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import Any, assert_never
 
-from backend.remote_comfyui.manifest import Control, IntegerControl, Manifest, SeedControl, SelectControl
+from backend.remote_comfyui.manifest import Control, Input, IntegerControl, Manifest, SeedControl, SelectControl
 
 
 @dataclass(frozen=True)
@@ -29,19 +29,55 @@ def _unknown(values: dict[str, Any], known: Iterable[str]) -> list[Issue]:
     return [Issue(name, "unknown", "This workflow has no such setting.") for name in values if name not in names]
 
 
+def files_of(value: Any) -> list[Any]:
+    """The files in a file input's value: none, one or a list."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def _check_files(spec: Input, files: list[Any], pending: bool) -> Issue | None:
+    """For an input that takes several files."""
+    if not all(isinstance(file, str) for file in files):
+        return Issue(spec.name, "invalid", f"The {spec.kind} input must be one file or a list of files.")
+    if len(files) > spec.max:
+        return Issue(spec.name, "too_many", f"This workflow takes at most {spec.max} {spec.kind} files.")
+    if len(files) < spec.min and not pending:
+        count = "one" if spec.min == 1 else spec.min
+        return Issue(spec.name, "required",
+                     f"This workflow needs at least {count} {spec.kind} file{'' if spec.min == 1 else 's'}.")
+    return None
+
+
+def _check_min_files(manifest: Manifest, values: dict[str, Any], pending: Collection[str]) -> list[Issue]:
+    specs = [spec for spec in manifest.inputs if spec.kind != "text"]
+    total = sum(len(files_of(values.get(spec.name))) for spec in specs)
+    if total >= manifest.min_files or any(spec.name in pending for spec in specs):
+        return []
+    *others, last = [spec.kind for spec in specs]
+    kinds = f"{', '.join(others)} or {last}" if others else last
+    count, end = ("one", "") if manifest.min_files == 1 else (manifest.min_files, "s")
+    return [Issue("", "required", f"This workflow needs at least {count} {kinds} file{end}.")]
+
+
 def validate_inputs(manifest: Manifest, values: Any, pending: Collection[str] = ()) -> list[Issue]:
-    """``values``: input name to its text, or its media reference. An input
-    that is absent or null was not provided, which is fine for one in
-    ``pending``: its value comes later."""
+    """``values``: input name to its text, or its media reference (or a list
+    of them when it takes several). An input that is absent or null was not
+    provided, which is fine for one in ``pending``: its value comes later."""
     if not isinstance(values, dict):
         return _not_an_object("inputs")
     issues = []
     for spec in manifest.inputs:
         value = values.get(spec.name)
-        if value is not None and not isinstance(value, str):
+        if spec.max > 1:
+            issue = _check_files(spec, files_of(value), spec.name in pending)
+            if issue is not None:
+                issues.append(issue)
+        elif value is not None and not isinstance(value, str):
             issues.append(Issue(spec.name, "invalid", f"The {spec.kind} input must be one text value."))
         elif spec.min > 0 and spec.name not in pending and (value is None or not value.strip()):
             issues.append(Issue(spec.name, "required", f"This workflow needs the {spec.kind} input."))
+    issues += _check_min_files(manifest, values, pending)
     return issues + _unknown(values, (i.name for i in manifest.inputs))
 
 

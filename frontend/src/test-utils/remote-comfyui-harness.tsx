@@ -22,7 +22,7 @@ export const SAME_LABEL: RemoteConnection = { ...CONFIGURED, key: 'pod-b' }
 export const NONE: RemoteConnection = { status: 'not_configured', configured: false, label: null, key: null }
 
 export const I2V: RemoteWorkflow = {
-  id: 'i2v', version: 1, title: 'Image to Video', output_kind: 'video', digest: 'i2v-1', loras: null,
+  id: 'i2v', version: 1, title: 'Image to Video', output_kind: 'video', digest: 'i2v-1', min_files: 0, loras: null,
   inputs: [{ name: 'prompt', kind: 'text', min: 1, max: 1 }, { name: 'image', kind: 'image', min: 1, max: 1 }],
   controls: [
     { name: 'aspect_ratio', type: 'select', label: 'Aspect ratio', options: ['1:1', '9:16'], default: '9:16' },
@@ -31,8 +31,24 @@ export const I2V: RemoteWorkflow = {
   ],
 }
 export const UPSCALE: RemoteWorkflow = {
-  id: 'upscale', version: 1, title: 'Upscale', output_kind: 'image', digest: 'up-1', loras: null, controls: [],
+  id: 'upscale', version: 1, title: 'Upscale', output_kind: 'image', digest: 'up-1', min_files: 0, loras: null, controls: [],
   inputs: [{ name: 'image', kind: 'image', min: 1, max: 1 }],
+}
+
+/** A prompt and no files. */
+export const T2V: RemoteWorkflow = {
+  ...I2V, id: 't2v', title: 'Text to Video', digest: 't2v-1', controls: [],
+  inputs: [{ name: 'prompt', kind: 'text', min: 1, max: 1 }],
+}
+/** Up to nine images, three videos and three audio files, and at least one of them. */
+export const R2V: RemoteWorkflow = {
+  ...T2V, id: 'r2v', title: 'References to Video', digest: 'r2v-1', min_files: 1,
+  inputs: [
+    { name: 'prompt', kind: 'text', min: 1, max: 1 },
+    { name: 'images', kind: 'image', min: 0, max: 9, mention: '<Picture {n}>' },
+    { name: 'videos', kind: 'video', min: 0, max: 3, mention: '<Video {n}>' },
+    { name: 'audio', kind: 'audio', min: 0, max: 3, mention: '<Audio {n}>' },
+  ],
 }
 
 /** `I2V` with LoRAs: at most three. */
@@ -61,7 +77,7 @@ export interface RunBody {
   workflow_id: string
   pod: string
   digest: string
-  inputs: Record<string, string>
+  inputs: Record<string, string | string[]>
   settings: Record<string, unknown>
   loras: Array<{ name: string; strength: number }>
   client_request_id: string

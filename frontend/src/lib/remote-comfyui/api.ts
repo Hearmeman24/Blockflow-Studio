@@ -72,7 +72,7 @@ function isLoras(v: unknown): v is RemoteLoras {
 
 function isWorkflow(v: unknown): v is RemoteWorkflow {
   return isObject(v) && isText(v.id) && isText(v.title) && isWhole(v.version) && oneOf(REMOTE_OUTPUT_KINDS, v.output_kind)
-    && isText(v.digest) && listOf(v.inputs, isInput) && listOf(v.controls, isControl) && (v.loras === null || isLoras(v.loras))
+    && isText(v.digest) && isWhole(v.min_files) && listOf(v.inputs, isInput) && listOf(v.controls, isControl) && (v.loras === null || isLoras(v.loras))
 }
 
 function isSkipped(v: unknown): v is SkippedWorkflow {

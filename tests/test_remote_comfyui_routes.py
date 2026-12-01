@@ -144,7 +144,7 @@ def test_lists_metadata_only(connected):
     assert (body["ok"], body["pod"], body["incomplete"], body["skipped"]) == (True, POD_KEY, False, [])
     assert [w["id"] for w in body["workflows"]] == ["test-i2v"]
     assert set(body["workflows"][0]) == {"id", "version", "title", "inputs", "controls", "output_kind", "digest",
-                                         "loras"}
+                                         "min_files", "loras"}
     assert body["workflows"][0]["digest"] == DIGEST and body["workflows"][0]["loras"] is None
     assert "class_type" not in json.dumps(body) and HOST not in json.dumps(body)
 

@@ -53,7 +53,7 @@ export const blockDef: BlockDef = {
   size: 'huge',
   role: 'loader',
   canStart: true,
-  suggestedDownstream: ['omniReferenceToVideo'],
+  suggestedDownstream: ['omniReferenceToVideo', 'remoteComfyui'],
   inputs: [],
   outputs: [
     { name: 'video', kind: PORT_VIDEO },

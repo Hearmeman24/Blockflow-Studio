@@ -22,12 +22,15 @@ import { inputBadges } from '@/lib/remote-comfyui/input-badges'
 import { RemoteComfyuiError, validateRun } from '@/lib/remote-comfyui/api'
 import { controlDraft, workflowSettings, type ControlDraft, type ControlDrafts } from '@/lib/remote-comfyui/controls'
 import { loraErrors, type LoraRow } from '@/lib/remote-comfyui/loras'
+import { matchOmniLoader } from '@/lib/remote-comfyui/omni-loader'
 import {
   buildRunCheck,
   buildRunRequest,
   checkProblems,
   kindWithArticle,
   loraField,
+  missingFiles,
+  mostFiles,
   runBlockers,
   splitIssues,
   type RunDraft,
@@ -186,6 +189,12 @@ export function WorkflowSection({ block, podKey, link, reread, notice, setNotice
     }
   })
 
+  const chooseWorkflow = (id: string) => {
+    setWorkflowId(id)
+    const chosen = loaded ? list.data.workflows.find((w) => w.id === id) : undefined
+    if (pipeline && chosen) matchOmniLoader(pipeline, blockId, chosen)
+  }
+
   const refreshAfterChange = () => {
     setNotice(null)
     void reread()
@@ -198,7 +207,7 @@ export function WorkflowSection({ block, podKey, link, reread, notice, setNotice
         list={list}
         refreshState={refreshState}
         value={workflowId}
-        onChange={setWorkflowId}
+        onChange={chooseWorkflow}
         onRefresh={refresh}
       />
       {notice && (
@@ -264,7 +273,8 @@ function MediaNotes({ workflow, inputs, hasSource, errorFor }: {
   hasSource: (kind: RemoteInputKind) => boolean
   errorFor: (field: string) => string | null
 }) {
-  return workflow.inputs.map((input) => {
+  const missing = missingFiles(workflow, hasSource)
+  const notes = workflow.inputs.map((input) => {
     if (input.kind === 'text') return null
     const error = errorFor(`inputs.${input.name}`)
     if (error) return <FieldError key={input.name} id={`input-${input.name}-error`} message={error} />
@@ -272,7 +282,7 @@ function MediaNotes({ workflow, inputs, hasSource, errorFor }: {
     if (count > input.max) {
       return (
         <AlertPanel key={input.name} variant="warning">
-          This workflow takes {input.max} {input.kind}, and {count} are coming in.
+          This workflow takes {mostFiles(input)}, and {count} are coming in.
         </AlertPanel>
       )
     }
@@ -283,6 +293,12 @@ function MediaNotes({ workflow, inputs, hasSource, errorFor }: {
       </AlertPanel>
     )
   })
+  return (
+    <>
+      {notes}
+      {missing && <AlertPanel variant="warning">Needs {missing} from a block before this one.</AlertPanel>}
+    </>
+  )
 }
 
 function PromptInput({ workflow, blockId, prompt, badges, errorFor }: {

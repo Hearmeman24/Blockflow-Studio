@@ -26,7 +26,7 @@ import {
 import type { RemoteWorkflow } from './types'
 
 const I2V: RemoteWorkflow = {
-  id: 'i2v', version: 2, title: 'Image to Video', output_kind: 'video', digest: 'd1', loras: null,
+  id: 'i2v', version: 2, title: 'Image to Video', output_kind: 'video', digest: 'd1', min_files: 0, loras: null,
   inputs: [{ name: 'words', kind: 'text', min: 1, max: 1 }, { name: 'first', kind: 'image', min: 1, max: 1 }],
   controls: [
     { name: 'duration', type: 'integer', label: 'Duration', unit: 's', min: 1, max: 15, default: 5 },

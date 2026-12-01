@@ -377,14 +377,19 @@ coloured with `kindAccent(kind).mention` by a layer over the textarea.
 is usable when its file on the pod has `extra.blockflow` (schema 1, parsed
 strictly by `manifest.py`): the API graph that runs, the inputs (each with a
 `min`, a `max` and an optional prompt `mention`; kinds it doesn't list are
-ignored, and `max` is 1 for now), the settings
+ignored; only an input with `"as": "references"`, the list of a
+`MiniMaxH3ReferencePack` node, can have a `max` above 1, and `min_files` is
+how many files it needs in total), the settings
 with their hard limits, the output, the stage names, the models it needs
 and, optionally, the one Power Lora Loader (rgthree) node users control.
 That node matches names loosely, so only exact names from the pod's live
 list may reach it, and nothing the author left in its slots runs.
 A new labelled workflow needs no Studio change unless it needs a new kind of
 input, setting or output; a workflow takes at most one input of each media
-kind. `validation.py` is the authority on limits and rejects a value, never
+kind. Choosing a workflow in the block turns an Omni Reference Loader that
+only it uses off when the workflow takes no list of files, and the one
+directly before it back on when it does (`lib/remote-comfyui/omni-loader.ts`).
+`validation.py` is the authority on limits and rejects a value, never
 clamps it; the block repeats its checks. Everything the pod sends is
 untrusted. The pod's address is a private pref
 (`settings_store.PRIVATE_APP_PREFS`): never put it in a reply, job record,

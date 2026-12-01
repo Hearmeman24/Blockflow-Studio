@@ -31,7 +31,7 @@ export const SUGGESTED_NEXT_BY_TYPE: Record<string, readonly string[]> = {
   remoteComfyui: ['videoViewer', 'imageViewer'],
 
   videoLoader: ['videoViewer', 'videoFx', 'videoStitcher'],
-  omniReferenceLoader: ['omniReferenceToVideo'],
+  omniReferenceLoader: ['omniReferenceToVideo', 'remoteComfyui'],
   loadCharacter: ['imageToVideo', 'imageToImage', 'omniReferenceToVideo'],
   videoFx: ['videoStitcher', 'videoViewer'],
   videoStitcher: ['videoFx', 'videoViewer'],

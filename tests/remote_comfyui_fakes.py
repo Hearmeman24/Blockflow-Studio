@@ -76,6 +76,24 @@ def lora_manifest(**changes: Any) -> dict[str, Any]:
     return doc
 
 
+PACK = "MiniMaxH3ReferencePack"
+
+
+def references_manifest(**changes: Any) -> dict[str, Any]:
+    """Like MiniMax R2V: three file inputs share one node's list, where its
+    author left a file. Its inputs are not in the order they are sent in."""
+    doc = manifest(min_files=1)
+    doc["api"]["200"] = {"class_type": PACK, "inputs": {
+        "references_json": json.dumps({"references": [{"kind": "image", "file": "left.png"}]}),
+        "prompt_provider": "none"}}
+    doc["inputs"] = [doc["inputs"][0], *(
+        {"name": name, "kind": kind, "node": "200", "input": "references_json", "as": "references",
+         "min": 0, "max": most, "mention": mention}
+        for name, kind, most, mention in (("sounds", "audio", 3, "<Audio {n}>"), ("clips", "video", 3, "<Video {n}>"),
+                                          ("images", "image", 9, "<Picture {n}>")))]
+    return {**doc, **changes}
+
+
 def workflow(blockflow: Any) -> dict[str, Any]:
     """The file ComfyUI saves: its own graph plus our section."""
     return {"nodes": [], "links": [], "extra": {"ds": {}, "blockflow": blockflow}}

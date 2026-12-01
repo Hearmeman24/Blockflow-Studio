@@ -34,6 +34,11 @@ LORA_CLASS = "Power Lora Loader (rgthree)"  # the only supported loader
 MAX_LORAS = 16
 MAX_LORA_STRENGTH = 10
 
+# The only node input that takes a list of files, and how many of each kind.
+REFERENCES = "references"
+REFERENCES_CLASS, REFERENCES_INPUT = "MiniMaxH3ReferencePack", "references_json"
+MAX_REFERENCES = {"image": 9, "video": 3, "audio": 3}
+
 # One of each kind at most: the block has one input port per kind.
 INPUT_KINDS = ("text", "image", "video", "audio")
 OUTPUT_KINDS = ("image", "video")
@@ -56,7 +61,8 @@ class Input:
     input: str
     min: int  # 0: optional
     max: int  # how many files; a prompt is one
-    mention: str | None = None  # how a prompt names this input, such as "<Picture 1>"
+    mention: str | None = None  # how a prompt names a file: "<Picture {n}>", {n} being its number in its kind
+    references: bool = False  # its files go in the node's list of references
 
 
 @dataclass(frozen=True)
@@ -146,6 +152,7 @@ class Manifest:
     stages: Mapping[str, str]
     models: tuple[Model, ...]
     loras: Loras | None
+    min_files: int  # in all the file inputs together
     digest: str  # changes when anything in the manifest does, api included
 
     def node_classes(self) -> list[str]:
@@ -158,6 +165,7 @@ class Manifest:
             "inputs": [{"name": i.name, "kind": i.kind, "min": i.min, "max": i.max, "mention": i.mention}
                        for i in self.inputs],
             "controls": [{"name": c.name, "type": c.type, "label": c.label, **c.public()} for c in self.controls],
+            "min_files": self.min_files,
             "output_kind": self.output.kind,
             "digest": self.digest,
             "loras": self.loras.public() if self.loras else None,
@@ -271,20 +279,30 @@ def _target(doc: dict[str, Any], where: str, api: dict[str, Any]) -> dict[str, s
 
 
 def _input(value: Any, where: str, api: dict[str, Any]) -> Input:
-    doc = _object(value, where, ("name", "kind", "node", "input", "min", "max"), ("mention",))
-    # One graph input takes one file. More needs a node that takes a list.
-    most = _integer(doc["max"], f"{where}.max", 1, MAX_FIELDS)
+    doc = _object(value, where, ("name", "kind", "node", "input", "min", "max"), ("mention", "as"))
+    kind = _choice(doc["kind"], f"{where}.kind", INPUT_KINDS)
+    target = _target(doc, where, api)
+    references = "as" in doc
+    if references:
+        _choice(doc["as"], f"{where}.as", (REFERENCES,))
+        if kind == "text":
+            _fail(f"{where}.as", "is only for a file")
+        if api[target["node"]]["class_type"] != REFERENCES_CLASS:
+            _fail(f"{where}.node", f"must be a {REFERENCES_CLASS} node")
+        if target["input"] != REFERENCES_INPUT:
+            _fail(f"{where}.input", f"must be {REFERENCES_INPUT}")
+    # Any other graph input takes one file.
+    most = _integer(doc["max"], f"{where}.max", 1, MAX_REFERENCES[kind] if references else 1)
     least = _integer(doc["min"], f"{where}.min", 0, most)
-    if most > 1:
-        _fail(f"{where}.max", "is more than this version of BlockFlow can send (1)")
     mention = doc.get("mention")
-    if mention is not None and doc["kind"] == "text":
-        _fail(f"{where}.mention", "is only for a file")
-    return Input(name=_match(doc["name"], f"{where}.name", _FIELD_NAME),
-                 kind=_choice(doc["kind"], f"{where}.kind", INPUT_KINDS),
-                 min=least, max=most,
-                 mention=None if mention is None else _text(mention, f"{where}.mention", MAX_MENTION),
-                 **_target(doc, where, api))
+    if mention is not None:
+        if kind == "text":
+            _fail(f"{where}.mention", "is only for a file")
+        _text(mention, f"{where}.mention", MAX_MENTION)
+        if most > 1 and "{n}" not in mention:
+            _fail(f"{where}.mention", "needs {n}, the number of the file")
+    return Input(name=_match(doc["name"], f"{where}.name", _FIELD_NAME), kind=kind, min=least, max=most,
+                 mention=mention, references=references, **target)
 
 
 _CONTROL_FIELDS = {
@@ -368,7 +386,7 @@ def _digest(doc: dict[str, Any]) -> str:
 
 def parse_manifest(value: Any) -> Manifest:
     doc = _object(value, "blockflow", ("schema", "id", "version", "title", "api", "inputs", "controls", "output",
-                                       "stages", "models"), ("loras",))
+                                       "stages", "models"), ("loras", "min_files"))
     if type(doc["schema"]) is not int or doc["schema"] != SCHEMA:
         _fail("schema", f"must be {SCHEMA}")
     api = _api(doc["api"])
@@ -379,7 +397,10 @@ def parse_manifest(value: Any) -> Manifest:
     _unique([i.kind for i in inputs], "inputs: kind")
     fields = [*inputs, *controls]
     _unique([f.name for f in fields], "inputs and controls: name")
-    if len({(f.node, f.input) for f in fields}) != len(fields):
+    # The inputs that share a list of references are one target.
+    lists = {(i.node, i.input) for i in inputs if i.references}
+    others = [(f.node, f.input) for f in (*(i for i in inputs if not i.references), *controls)]
+    if len({*lists, *others}) != len(lists) + len(others):
         _fail("inputs and controls", "set the same node input twice")
 
     output = _object(doc["output"], "output", ("kind", "node"))
@@ -400,5 +421,6 @@ def parse_manifest(value: Any) -> Manifest:
         stages={_node(k, "stages: a key", api): _text(v, "stages: a label", MAX_LABEL) for k, v in stages.items()},
         models=models,
         loras=_loras(doc["loras"], api, fields) if "loras" in doc else None,
+        min_files=_integer(doc.get("min_files", 0), "min_files", 0, sum(i.max for i in inputs if i.kind != "text")),
         digest=_digest(doc),
     )

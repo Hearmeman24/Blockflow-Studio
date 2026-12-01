@@ -5,7 +5,7 @@ import hashlib
 import json
 
 import pytest
-from remote_comfyui_fakes import LORAS, MAX_SEED, RATIOS, lora_manifest, manifest
+from remote_comfyui_fakes import LORAS, MAX_SEED, RATIOS, lora_manifest, manifest, references_manifest
 
 from backend.remote_comfyui.manifest import MAX_DEPTH, MAX_VALUES, ManifestError, parse_manifest
 from backend.remote_comfyui.validation import validate_controls, validate_inputs
@@ -29,7 +29,9 @@ def test_parses_a_manifest():
 
 def test_the_public_form_has_no_graph_and_no_node_ids():
     public = parse_manifest(manifest()).public()
-    assert set(public) == {"id", "version", "title", "inputs", "controls", "output_kind", "digest", "loras"}
+    assert set(public) == {"id", "version", "title", "inputs", "controls", "output_kind", "digest", "loras",
+                           "min_files"}
+    assert public["min_files"] == 0
     assert public["loras"] is None
     assert public["inputs"] == [{"name": "prompt", "kind": "text", "min": 1, "max": 1, "mention": None},
                                 {"name": "image", "kind": "image", "min": 1, "max": 1, "mention": None}]
@@ -253,6 +255,58 @@ def test_refuses_two_fields_that_set_the_same_node_input():
     doc["controls"][1].update(node="154", input="noise_seed")
     with pytest.raises(ManifestError, match="same node input"):
         parse_manifest(doc)
+
+
+# === several files per input ================================================
+
+def test_inputs_of_different_kinds_share_one_list_of_references():
+    public = parse_manifest(references_manifest()).public()
+    assert public["min_files"] == 1
+    assert public["inputs"][1:] == [
+        {"name": "sounds", "kind": "audio", "min": 0, "max": 3, "mention": "<Audio {n}>"},
+        {"name": "clips", "kind": "video", "min": 0, "max": 3, "mention": "<Video {n}>"},
+        {"name": "images", "kind": "image", "min": 0, "max": 9, "mention": "<Picture {n}>"}]
+    parse_manifest(references_manifest(min_files=15))
+
+
+def references(index=3, **changes):
+    """``references_manifest`` with one input changed: 1 audio, 2 video, 3 image. None removes a field."""
+    doc = references_manifest()
+    doc["inputs"][index] = {k: v for k, v in {**doc["inputs"][index], **changes}.items() if v is not None}
+    return doc
+
+
+def other_class():
+    doc = references_manifest()
+    doc["api"]["200"]["class_type"] = "MiniMaxH3ReferencePack2"
+    return doc
+
+
+def control_on_the_list():
+    doc = references_manifest()
+    doc["controls"][1].update(node="200", input="references_json")
+    return doc
+
+
+@pytest.mark.parametrize("doc,reason", [
+    (references(max=10), "max"), (references(1, max=4), "max"), (references(2, max=4), "max"),
+    (references(min=10), "min"),
+    (references(**{"as": "list"}), "as"), (references(**{"as": None}), "max"),
+    (references(**{"as": None, "max": 1, "mention": None}), "same node input"),
+    (references(0, **{"as": "references"}), "as"), (references(input="prompt_provider"), "input"),
+    (references(node="182", input="image"), "node"), (other_class(), "node"), (control_on_the_list(), "same node input"),
+    (references(kind="video", max=3), "kind"), (references(mention="<Picture 1>"), "mention"),
+    (references_manifest(min_files=16), "min_files"), (references_manifest(min_files=-1), "min_files"),
+    (references_manifest(min_files=True), "min_files"), (manifest(min_files=2), "min_files"),
+])
+def test_refuses_any_other_list(doc, reason):
+    with pytest.raises(ManifestError, match=reason):
+        parse_manifest(doc)
+
+
+def test_a_mention_is_optional_and_one_file_needs_no_number():
+    parse_manifest(references(mention=None))
+    parse_manifest(references(max=1, mention="<Picture 1>"))
 
 
 # === limits =================================================================

@@ -19,10 +19,10 @@ export type RemoteOutputKind = (typeof REMOTE_OUTPUT_KINDS)[number]
 export interface RemoteInput {
   name: string
   kind: RemoteInputKind
-  /** How many it takes: 0 to 1 is optional, 1 to 1 is exactly one. */
+  /** How many it takes: 0 to 1 is optional, 1 to 1 is exactly one, 0 to 9 is up to nine files. */
   min: number
   max: number
-  /** How a prompt names this input, such as "<Picture 1>". Null when it has no name. */
+  /** How a prompt names a file, such as "<Picture {n}>": `{n}` is its number in its kind. Null when it has no name. */
   mention?: string | null
 }
 
@@ -74,6 +74,8 @@ export interface RemoteWorkflow {
   title: string
   inputs: RemoteInput[]
   controls: RemoteControl[]
+  /** How many files it needs in all, of any kind. */
+  min_files: number
   output_kind: RemoteOutputKind
   /** Null when the user can't add LoRAs to it. */
   loras: RemoteLoras | null
@@ -131,7 +133,8 @@ export interface RemoteRunRequest {
   /** The pod and the workflow the user was looking at: the backend refuses anything else. */
   pod: string
   digest: string
-  inputs: Record<string, string>
+  /** A text or a file, or a list of files for an input that takes more than one. */
+  inputs: Record<string, string | string[]>
   /** A null seed is a random one, drawn by the backend. */
   settings: Record<string, string | number | null>
   /** In the order they are applied. */

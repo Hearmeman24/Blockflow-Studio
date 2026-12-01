@@ -41,9 +41,22 @@ from backend.remote_comfyui.comfy import Place
 from backend.remote_comfyui.connection import Pod
 from backend.remote_comfyui.discovery import shown
 from backend.remote_comfyui.live import Reader, SocketClosed, SocketIdle, Step, Throttle
-from backend.remote_comfyui.manifest import OUTPUT_KINDS, Manifest, SeedControl, is_lora_key
+from backend.remote_comfyui.manifest import (
+    INPUT_KINDS,
+    OUTPUT_KINDS,
+    REFERENCES_INPUT,
+    Manifest,
+    SeedControl,
+    is_lora_key,
+)
 from backend.remote_comfyui.states import RunEvent, RunState, next_run
-from backend.remote_comfyui.validation import Issue, validate_controls, validate_inputs, validate_loras
+from backend.remote_comfyui.validation import (
+    Issue,
+    files_of,
+    validate_controls,
+    validate_inputs,
+    validate_loras,
+)
 from backend.statuses import ErrorKind, JobStatus, RemoteConnectionStatus, RemoteReadinessStatus
 
 logger = logging.getLogger(__name__)
@@ -59,7 +72,7 @@ CONFIRM_CHECKS = 30
 CANCEL_CHECK_S = 0.5
 CANCEL_TRIES = 10
 CANCEL_WAIT_S = 1.0
-UPLOAD_BUDGET_S = 10 * 60.0
+UPLOAD_BUDGET_S = 10 * 60.0   # for all the files of a job
 RECONNECT_FIRST_S = 1.0
 RECONNECT_MAX_S = 30.0
 MAX_WORKERS = 8
@@ -139,7 +152,7 @@ class Target:
 class Plan:
     target: Target
     manifest: Manifest
-    inputs: Mapping[str, str]
+    inputs: Mapping[str, str | list[str]]
     settings: Mapping[str, Any]
     loras: Sequence[Mapping[str, Any]]
     client_request_id: str | None
@@ -180,7 +193,7 @@ class Checked:
     pod: Pod
     readiness: readiness.Readiness
     manifest: Manifest
-    inputs: Mapping[str, str]
+    inputs: Mapping[str, str | list[str]]
     settings: Mapping[str, Any]
     loras: Sequence[Mapping[str, Any]]
 
@@ -240,16 +253,17 @@ def _media_file(value: str, kind: str) -> Path:
 
 
 def _checked_inputs(manifest: Manifest, raw: Any,
-                    pending: Sequence[str]) -> tuple[dict[str, str], list[dict[str, Any]]]:
+                    pending: Sequence[str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if not isinstance(raw, dict):
         return {}, _named("inputs", validate_inputs(manifest, raw))
     values, issues, too_many = dict(raw), [], set()
     for spec in manifest.inputs:
         value = values.get(spec.name)
-        if spec.kind == "text" or not isinstance(value, list):
+        if spec.kind == "text" or spec.max > 1 or not isinstance(value, list):
             continue
-        values[spec.name] = value[0] if len(value) == 1 else None  # an empty list is a missing input
-        if len(value) > 1:
+        if len(value) <= 1:
+            values[spec.name] = value[0] if value else None  # an empty list is a missing input
+        else:
             too_many.add(spec.name)
             issues.append(_issue(f"inputs.{spec.name}", "too_many", f"This workflow takes one {spec.kind}."))
     known = {spec.name for spec in manifest.inputs}
@@ -260,11 +274,11 @@ def _checked_inputs(manifest: Manifest, raw: Any,
     issues += _named("inputs", [i for i in validate_inputs(manifest, values, pending) if i.field not in too_many])
     if not issues:
         for spec in manifest.inputs:
-            value = values.get(spec.name)
-            if spec.kind == "text" or value is None:
+            if spec.kind == "text":
                 continue
             try:
-                _media_file(value, spec.kind)
+                for value in files_of(values.get(spec.name)):
+                    _media_file(value, spec.kind)
             except LocalFileError as err:
                 issues.append(_issue(f"inputs.{spec.name}", "invalid_file", str(err)))
     return {k: v for k, v in values.items() if v is not None}, issues
@@ -527,11 +541,29 @@ class _Run:
     def _send(self, plan: Plan) -> None:
         self._update(status=JobStatus.RUNNING, message="Preparing")
         graph = copy.deepcopy(dict(plan.manifest.api))
-        for spec in plan.manifest.inputs:
+        client, deadline = self._client(UPLOAD_BUDGET_S), monotonic() + UPLOAD_BUDGET_S
+        # Each list is replaced, also by an empty one: nothing the author left there runs.
+        lists: dict[str, list[dict[str, Any]]] = {i.node: [] for i in plan.manifest.inputs if i.references}
+        # By kind, as in a list: images, videos, then audio.
+        for spec in sorted(plan.manifest.inputs, key=lambda i: INPUT_KINDS.index(i.kind)):
             value = plan.inputs.get(spec.name)
-            if value is not None:
-                graph[spec.node]["inputs"][spec.input] = (
-                    value if spec.kind == "text" else self._upload(value, spec.kind))
+            if spec.kind == "text":
+                if value is not None:
+                    graph[spec.node]["inputs"][spec.input] = value
+                continue
+            files = files_of(value)
+            for n, file in enumerate(files, start=1):
+                self._show(f"Uploading {spec.kind}" if len(files) == 1
+                           else f"Uploading {spec.kind} {n} of {len(files)}")
+                name = self._upload(client, deadline, file, spec.kind)
+                if not spec.references:
+                    graph[spec.node]["inputs"][spec.input] = name
+                elif spec.kind == "video":  # its soundtrack would take the first <Audio n> numbers
+                    lists[spec.node].append({"kind": "video", "file": name, "use_soundtrack": False})
+                else:
+                    lists[spec.node].append({"kind": spec.kind, "file": name})
+        for node_id, entries in lists.items():
+            graph[node_id]["inputs"][REFERENCES_INPUT] = json.dumps({"references": entries})
         for control in plan.manifest.controls:
             graph[control.node]["inputs"][control.input] = plan.settings[control.name]
         if plan.manifest.loras:
@@ -565,10 +597,7 @@ class _Run:
                 assert_never(outcome)
         self._follow()
 
-    def _upload(self, value: str, kind: str) -> str:
-        self._show(f"Uploading {kind}")
-        deadline = monotonic() + UPLOAD_BUDGET_S
-
+    def _upload(self, client: PodClient, deadline: float, value: str, kind: str) -> str:
         def check() -> None:
             self._check_sometimes()
             if monotonic() >= deadline:
@@ -577,7 +606,7 @@ class _Run:
         try:
             path = _media_file(value, kind)  # again: it may have changed since the submit
             name = f"blockflow_{uuid.uuid4().hex}{path.suffix.lower()}"
-            self._client(UPLOAD_BUDGET_S).upload_input(path, name, check)
+            client.upload_input(path, name, check)
         except LocalFileError as err:
             raise _Failed(ErrorKind.VALIDATION, str(err)) from None
         self._check()
