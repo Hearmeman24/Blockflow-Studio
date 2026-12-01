@@ -24,6 +24,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { copyText } from '@/lib/clipboard'
 import { generateWithWriter } from '@/lib/prompt-writer/api'
 import {
   MAX_TOKENS_RANGE,
@@ -570,7 +571,7 @@ function ResultField({ id, value, onChange, keep, onKeepChange }: {
 }) {
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(value)
+      await copyText(value)
       toast.success('Prompt copied.')
     } catch {
       toast.error('Could not copy the prompt. Select the text and copy it instead.')

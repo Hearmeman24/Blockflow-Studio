@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { AlertPanel } from '@/components/alert-panel'
+import { copyText } from '@/lib/clipboard'
 import { usePipeline } from '@/lib/pipeline/pipeline-context'
 import { describeUnsupportedBlock, extractRecoverableText } from '@/lib/pipeline/legacy-blocks'
 import type { PipelineBlock } from '@/lib/pipeline/types'
@@ -19,10 +20,9 @@ interface UnsupportedBlockCardProps {
   displayNumber: string
 }
 
-async function copyText(text: string) {
+async function copyWithToast(text: string) {
   try {
-    if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
-    await navigator.clipboard.writeText(text)
+    await copyText(text)
     toast.success('Copied to clipboard')
   } catch {
     toast.error('Could not copy to the clipboard')
@@ -125,7 +125,7 @@ export function UnsupportedBlockCard({ block, displayNumber }: UnsupportedBlockC
                   variant="outline"
                   size="sm"
                   className="h-6 px-2 text-2xs"
-                  onClick={() => void copyText(entry.text)}
+                  onClick={() => void copyWithToast(entry.text)}
                   aria-label={`Copy ${entry.label}`}
                 >
                   <Copy className="size-3" aria-hidden="true" />
