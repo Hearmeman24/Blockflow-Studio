@@ -5,7 +5,15 @@ import hashlib
 import json
 
 import pytest
-from remote_comfyui_fakes import LORAS, MAX_SEED, RATIOS, lora_manifest, manifest, references_manifest
+from remote_comfyui_fakes import (
+    LORAS,
+    MAX_SEED,
+    RATIOS,
+    lora_manifest,
+    manifest,
+    references_manifest,
+    resolution_manifest,
+)
 
 from backend.remote_comfyui.manifest import MAX_DEPTH, MAX_VALUES, ManifestError, parse_manifest
 from backend.remote_comfyui.validation import validate_controls, validate_inputs
@@ -307,6 +315,25 @@ def test_refuses_any_other_list(doc, reason):
 def test_a_mention_is_optional_and_one_file_needs_no_number():
     parse_manifest(references(mention=None))
     parse_manifest(references(max=1, mention="<Picture 1>"))
+
+
+# === select options that are numbers in the graph ===========================
+
+def test_the_numbers_of_a_select_stay_in_the_backend():
+    parsed = parse_manifest(resolution_manifest())
+    assert parsed.controls[-1].values == (0.4, 0.7, 1.0)
+    assert parsed.public()["controls"][-1] == {
+        "name": "resolution", "type": "select", "label": "Resolution", "options": ["0.4 MP", "0.7 MP", "1 MP"],
+        "default": "0.7 MP"}
+
+
+@pytest.mark.parametrize("values", [
+    None, 0.4, "abc", [], [0.4, 0.7], [0.4, 0.7, 1, 2], [0.4, 0.7, 0.7], [0.4, 1, 1.0], [0.4, 0.7, True],
+    [0.4, 0.7, "1"], [0.4, 0.7, None], [0.4, 0.7, float("nan")], [0.4, 0.7, float("inf")], [0.4, 0.7, 10**400],
+])
+def test_refuses_numbers_that_do_not_match_the_options(values):
+    with pytest.raises(ManifestError, match="values"):
+        parse_manifest(resolution_manifest(values=values))
 
 
 # === limits =================================================================

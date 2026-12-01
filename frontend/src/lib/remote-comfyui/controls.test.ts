@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { randomSeed, readControl, toDraft, workflowSettings, type ControlDraft } from './controls'
+import { readControl, toDraft, workflowSettings, type ControlDraft } from './controls'
 import type { IntegerControl, SeedControl, SelectControl } from './types'
 
 const ratio: SelectControl = { name: 'aspect_ratio', type: 'select', label: 'Aspect ratio', options: ['1:1', '9:16'], default: '9:16' }
@@ -44,15 +44,6 @@ describe('toDraft', () => {
     expect(toDraft('-1')).toBe(-1)
     expect(toDraft('9007199254740991')).toBe(Number.MAX_SAFE_INTEGER)
     for (const text of ['', '1.5', '05', '-0', '1e1', ' 5', '9007199254740992']) expect(toDraft(text)).toBe(text)
-  })
-})
-
-describe('randomSeed', () => {
-  it('always stays inside the limits', () => {
-    expect(randomSeed(seed, () => 0)).toBe(0)
-    const top = randomSeed(seed, () => 1 - 2 ** -53)
-    expect(readControl(seed, top)).toEqual({ ok: true, value: top })
-    expect(randomSeed({ ...seed, min: 7, max: 7 }, () => 0.9)).toBe(7)
   })
 })
 

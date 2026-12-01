@@ -6,7 +6,7 @@
 import { useEffect } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 vi.mock('sonner', () => ({ toast: { warning: vi.fn(), error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -93,7 +93,7 @@ const submitted = () => waitFor(() => expect(api.jobs).toHaveLength(1))
 describe('a run', () => {
   it('sends what is on screen, with the pod and digest of the list it came from, and gives the video', async () => {
     const { props } = await renderReady()
-    fireEvent.change(screen.getByLabelText('Duration (s)'), { target: { value: '7' } })
+    for (let i = 0; i < 2; i++) fireEvent.click(screen.getByRole('button', { name: 'Longer' }))
     const run = start(props)
     await submitted()
     expect(api.runs).toEqual([{
@@ -111,7 +111,7 @@ describe('a run', () => {
       job_id: 'job-1', prompt: 'A fox', settings: { aspect_ratio: '9:16', duration: 7, seed: 4242 },
     }))
     // The seed that was used is recorded, and the block stays on random.
-    expect(screen.getByRole('switch', { name: 'Random seed each run' })).toBeChecked()
+    expect(screen.getByLabelText('Seed: Random')).toBeInTheDocument()
   })
 
   it('reads the inputs it is given, and a second run is a new job', async () => {
@@ -225,11 +225,13 @@ describe('refusals', () => {
       expect(screen.getAllByText(text)).toHaveLength(1)
       expect(error.message).not.toContain(text)
     }
-    const duration = screen.getByLabelText('Duration (s)')
+    const duration = screen.getByLabelText(/^Duration:/)
     expect(duration).toHaveAccessibleDescription('Too long.')
     expect(screen.getByLabelText('Prompt')).toHaveAccessibleDescription('No words.')
-    fireEvent.change(duration, { target: { value: '6' } })
-    expect(duration).toBeValid()
+    expect(within(duration).getByTestId('chip-invalid')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Longer' }))
+    expect(within(duration).queryByTestId('chip-invalid')).toBeNull()
+    expect(screen.queryByText('Too long.')).toBeNull()
     expect(screen.getByText('No words.')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Words' } })
     expect(screen.queryByText('No words.')).toBeNull()

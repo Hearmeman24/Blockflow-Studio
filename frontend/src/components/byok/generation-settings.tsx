@@ -167,9 +167,14 @@ function InvalidMark({ invalid }: { invalid: boolean }) {
   return invalid ? <AlertTriangle aria-hidden className="text-warning size-3" data-testid="chip-invalid" /> : null
 }
 
+/** Only when there is one: an undefined prop would replace the one the tooltip sets. */
+function describedByProp(id: string | undefined) {
+  return id ? { 'aria-describedby': id } : {}
+}
+
 const DEFAULT_CHOICE = '__default__'
 
-function ChoiceChip({
+export function ChoiceChip({
   keyName,
   label,
   description,
@@ -177,6 +182,8 @@ function ChoiceChip({
   value,
   invalid,
   onChange,
+  format = String,
+  describedBy,
 }: {
   keyName: string
   label: string
@@ -185,16 +192,20 @@ function ChoiceChip({
   value: SettingValue
   invalid: boolean
   onChange: (value: string | null) => void
+  /** A shorter text for the chip; the menu keeps the whole value. */
+  format?: (value: string) => string
+  /** The id of the message about the value. */
+  describedBy?: string
 }) {
   const Icon = ICONS[keyName] ?? SlidersHorizontal
-  const shown = value === null || value === undefined ? 'Default' : String(value)
+  const shown = value === null || value === undefined ? 'Default' : format(String(value))
   const [menuOpen, setMenuOpen] = useState(false)
   return (
     <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
       <WithTip tip={settingTip(label, description)} suppressed={menuOpen}>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="outline" size="xs" aria-label={`${label}: ${shown}`}
-            aria-invalid={invalid || undefined}
+            aria-invalid={invalid || undefined} {...describedByProp(describedBy)}
             className={cn(CHIP, invalid && 'border-warning/70')}>
             <Icon aria-hidden className="size-3" />
             {shown}
@@ -246,22 +257,39 @@ function toWholeNumber(raw: string): number | null {
   return Number.isFinite(n) ? Math.round(n) : null
 }
 
-function NumberChip({ setting, value, invalid, onChange }: { setting: SettingSpec; value: SettingValue; invalid: boolean; onChange: (v: number | null) => void }) {
+/** Keeps what is typed in a `NumberChip` as it is, instead of rounding it. */
+export interface TypedNumber {
+  /** "" for text the browser does not give, such as "-". Null when there is no value. */
+  text: string | null
+  /** `badInput`: the field is not empty, but the browser gives "" for its text. */
+  onInput: (text: string, badInput: boolean) => void
+  /** The id of the message about the value. */
+  describedBy?: string
+}
+
+type NumberChipProps = { setting: Pick<SettingSpec, 'key' | 'label' | 'description' | 'minimum' | 'maximum'>; invalid: boolean } & (
+  | { value: SettingValue; onChange: (v: number | null) => void; typed?: undefined }
+  | { typed: TypedNumber; value?: undefined; onChange?: undefined }
+)
+
+export function NumberChip({ setting, value, invalid, onChange, typed }: NumberChipProps) {
   const Icon = ICONS[setting.key] ?? SlidersHorizontal
   const inputId = useId()
-  const shown = typeof value === 'number' ? String(value) : setting.key === 'seed' ? 'Random' : 'Default'
-  const [draft, setDraft] = useState<string>(typeof value === 'number' ? String(value) : '')
+  const text = typed ? typed.text : typeof value === 'number' ? String(value) : null
+  const shown = text === null ? (setting.key === 'seed' ? 'Random' : 'Default') : text || '?'
+  const [draft, setDraft] = useState<string>(text ?? '')
   const [popoverOpen, setPopoverOpen] = useState(false)
   const range = setting.minimum !== null && setting.maximum !== null ? `${setting.minimum}–${setting.maximum}` : null
   return (
     <Popover open={popoverOpen} onOpenChange={(open) => {
       setPopoverOpen(open)
-      if (open) setDraft(typeof value === 'number' ? String(value) : '')
+      if (open) setDraft(text ?? '')
     }}>
       <WithTip tip={settingTip(setting.label, setting.description)} suppressed={popoverOpen}>
         <PopoverTrigger asChild>
           <Button type="button" variant="outline" size="xs" aria-label={`${setting.label}: ${shown}`}
-            aria-invalid={invalid || undefined} className={cn(CHIP, invalid && 'border-warning/70')}>
+            aria-invalid={invalid || undefined} {...describedByProp(typed?.describedBy)}
+            className={cn(CHIP, invalid && 'border-warning/70')}>
             <Icon aria-hidden className="size-3" />
             {setting.key === 'seed' ? `Seed ${shown}` : shown}
             <InvalidMark invalid={invalid} />
@@ -281,8 +309,12 @@ function NumberChip({ setting, value, invalid, onChange }: { setting: SettingSpe
           placeholder={setting.key === 'seed' ? 'Random' : 'Default'}
           onChange={(e) => {
             setDraft(e.target.value)
-            onChange(toWholeNumber(e.target.value))
+            onChange?.(toWholeNumber(e.target.value))
           }}
+          // React's onChange does not run when "" becomes "-": the field's text is "" for both.
+          onInput={typed && ((e) => typed.onInput(e.currentTarget.value, e.currentTarget.validity.badInput))}
+          aria-invalid={(typed && invalid) || undefined}
+          aria-describedby={typed?.describedBy}
           className="h-7 text-xs"
         />
         {range && <p className="text-muted-foreground text-3xs">{range}</p>}
@@ -307,6 +339,46 @@ function coerceChoice(setting: SettingSpec, raw: string): SettingValue {
   return match ?? raw
 }
 
+/** − value + for whole seconds. A step from outside the limits goes to the nearest one. */
+export function SecondsStepper({ label = 'Duration', min, max, value, invalid, onChange, text, tip, describedBy }: {
+  label?: string
+  min: number
+  max: number
+  /** Where a step starts. Null: no steps, with `text` shown instead. */
+  value: number | null
+  invalid: boolean
+  onChange: (value: number) => void
+  /** Shown instead of `value`. */
+  text?: { short: string; long: string }
+  tip: ReactNode
+  /** The id of the message about the value. */
+  describedBy?: string
+}) {
+  const step = (delta: number) => {
+    if (value !== null) onChange(Math.min(max, Math.max(min, value + delta)))
+  }
+  return (
+    <WithTip tip={tip}>
+      <div role="group" aria-label={`${label}: ${text?.long ?? `${value} seconds`}`} {...describedByProp(describedBy)}
+        className={cn('border-input flex h-6 items-center rounded-full border', invalid && 'border-warning/70')}>
+        <Button type="button" variant="ghost" size="icon-xs" className="rounded-full" aria-label="Shorter"
+          disabled={value === null || value <= min} onClick={() => step(-1)}>
+          <Minus aria-hidden />
+        </Button>
+        <span className="flex items-center gap-1 px-0.5 text-2xs tabular-nums" data-testid="duration-value">
+          <Timer aria-hidden className="size-3" />
+          {text?.short ?? `${value} s`}
+        </span>
+        <InvalidMark invalid={invalid} />
+        <Button type="button" variant="ghost" size="icon-xs" className="rounded-full" aria-label="Longer"
+          disabled={value === null || value >= max} onClick={() => step(1)}>
+          <Plus aria-hidden />
+        </Button>
+      </div>
+    </WithTip>
+  )
+}
+
 function DurationChip({
   spec,
   value,
@@ -323,31 +395,11 @@ function DurationChip({
   const d = spec.duration!
   const auto = d.auto_value !== null && value === d.auto_value
   const current = auto ? null : (value ?? fallback ?? d.default)
-  const step = (delta: number) => {
-    const base = current ?? d.default
-    onChange(Math.min(d.max_s, Math.max(d.min_s, base + delta)))
-  }
   const tip = settingTip('Duration', `${d.min_s}–${d.max_s} seconds${d.auto_value !== null ? ', or let the model choose' : ''}`)
   return (
     <>
-      <WithTip tip={tip}>
-        <div role="group" aria-label={`Duration: ${auto ? 'auto' : `${current} seconds`}`}
-          className={cn('border-input flex h-6 items-center rounded-full border', invalid && 'border-warning/70')}>
-          <Button type="button" variant="ghost" size="icon-xs" className="rounded-full" aria-label="Shorter"
-            disabled={auto || current === null || current <= d.min_s} onClick={() => step(-1)}>
-            <Minus aria-hidden />
-          </Button>
-          <span className="flex items-center gap-1 px-0.5 text-2xs tabular-nums" data-testid="duration-value">
-            <Timer aria-hidden className="size-3" />
-            {auto ? 'Auto' : `${current} s`}
-          </span>
-          <InvalidMark invalid={invalid} />
-          <Button type="button" variant="ghost" size="icon-xs" className="rounded-full" aria-label="Longer"
-            disabled={auto || current === null || current >= d.max_s} onClick={() => step(1)}>
-            <Plus aria-hidden />
-          </Button>
-        </div>
-      </WithTip>
+      <SecondsStepper min={d.min_s} max={d.max_s} value={current} invalid={invalid} onChange={onChange}
+        text={auto ? { short: 'Auto', long: 'auto' } : undefined} tip={tip} />
       {d.auto_value !== null && (
         <WithTip tip="Let the model choose the duration.">
           <Button type="button" size="xs" variant={auto ? 'secondary' : 'outline'} aria-pressed={auto}

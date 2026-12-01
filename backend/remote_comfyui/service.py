@@ -47,6 +47,7 @@ from backend.remote_comfyui.manifest import (
     REFERENCES_INPUT,
     Manifest,
     SeedControl,
+    SelectControl,
     is_lora_key,
 )
 from backend.remote_comfyui.states import RunEvent, RunState, next_run
@@ -565,7 +566,9 @@ class _Run:
         for node_id, entries in lists.items():
             graph[node_id]["inputs"][REFERENCES_INPUT] = json.dumps({"references": entries})
         for control in plan.manifest.controls:
-            graph[control.node]["inputs"][control.input] = plan.settings[control.name]
+            value = plan.settings[control.name]
+            graph[control.node]["inputs"][control.input] = (
+                control.graph_value(value) if isinstance(control, SelectControl) else value)
         if plan.manifest.loras:
             node = graph[plan.manifest.loras.node]
             # Nothing the author left there runs, in any letter case.

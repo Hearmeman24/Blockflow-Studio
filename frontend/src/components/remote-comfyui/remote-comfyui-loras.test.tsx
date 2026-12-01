@@ -445,7 +445,7 @@ describe('the check when Run is clicked', () => {
   it('sends the current values, and what comes from an earlier block only by name', async () => {
     savedLoras([FILM, 1])
     await renderReady()
-    type(screen.getByLabelText('Duration (s)'), '9')
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole('button', { name: 'Longer' }))
     type(strengthOf(0), '0.25')
     type(screen.getByLabelText('Prompt'), 'A red fox')
     expect(await check()).toEqual([])
@@ -471,7 +471,7 @@ describe('the check when Run is clicked', () => {
     await renderReady()
     api.onValidate = () => refusal(issue('settings.duration', 'Too long.'), issue('loras.1.strength', 'Too strong.'))
     expect((await check()).join(' ')).toMatch(/Too long.*Too strong/)
-    expect(screen.getByLabelText('Duration (s)')).toHaveAccessibleDescription('Too long.')
+    expect(screen.getByLabelText(/^Duration:/)).toHaveAccessibleDescription('Too long.')
     expect(strengthOf(1)).toHaveAccessibleDescription('Too strong.')
     for (const text of ['Too long.', 'Too strong.']) expect(screen.getAllByText(text)).toHaveLength(1)
     api.onValidate = undefined
@@ -557,7 +557,7 @@ describe('the check when Run is clicked', () => {
     let result!: Promise<string[]>
     act(() => { result = getRunPreflight('rc')!(new AbortController().signal) })
     await waitFor(() => expect(api.checks).toHaveLength(1))
-    type(screen.getByLabelText('Duration (s)'), '6')
+    fireEvent.click(screen.getByRole('button', { name: 'Longer' }))
     type(screen.getByLabelText('Prompt'), 'New words')
     type(strengthOf(1), '0.5')
     await user.click(row(0).getByRole('button', { name: `Remove ${GRAIN}` }))

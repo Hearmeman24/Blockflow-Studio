@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -73,7 +74,11 @@ class SelectControl:
     input: str
     options: tuple[str, ...]
     default: str
+    values: tuple[float, ...] | None = None  # the number each option sends to the graph, instead of its text
     type: Literal["select"] = "select"
+
+    def graph_value(self, option: str) -> str | float:
+        return option if self.values is None else self.values[self.options.index(option)]
 
     def public(self) -> dict[str, Any]:
         return {"options": list(self.options), "default": self.default}
@@ -306,7 +311,7 @@ def _input(value: Any, where: str, api: dict[str, Any]) -> Input:
 
 
 _CONTROL_FIELDS = {
-    "select": (("options", "default"), ()),
+    "select": (("options", "default"), ("values",)),
     "integer": (("min", "max", "default"), ("unit",)),
     "seed": (("min", "max"), ()),
 }
@@ -326,7 +331,15 @@ def _control(value: Any, where: str, api: dict[str, Any]) -> Control:
         _unique(options, f"{where}.options")
         if doc["default"] not in options:
             _fail(f"{where}.default", "must be one of the options")
-        return SelectControl(**common, options=tuple(options), default=doc["default"])
+        values = None
+        if "values" in doc:
+            values = [_number(v, f"{where}.values", -sys.float_info.max, sys.float_info.max)
+                      for v in _list(doc["values"], f"{where}.values", MAX_OPTIONS)]
+            _unique(values, f"{where}.values")
+            if len(values) != len(options):
+                _fail(f"{where}.values", "must have one number for each option")
+        return SelectControl(**common, options=tuple(options), default=doc["default"],
+                             values=None if values is None else tuple(values))
     lowest = 0 if kind == "seed" else -MAX_SAFE_INTEGER
     low = _integer(doc["min"], f"{where}.min", lowest, MAX_SAFE_INTEGER)
     high = _integer(doc["max"], f"{where}.max", low, MAX_SAFE_INTEGER)

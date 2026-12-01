@@ -46,11 +46,6 @@ export function toDraft(text: string): ControlDraft {
   return Number.isSafeInteger(value) && String(value) === text ? value : text
 }
 
-/** A first fixed seed, when the user turns random seeds off. */
-export function randomSeed({ min, max }: SeedControl, random: () => number = Math.random): number {
-  return Math.min(max, min + Math.floor(random() * (max - min + 1)))
-}
-
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** One workflow's drafts from the saved `settings` (a map by workflow id). */

@@ -94,6 +94,15 @@ def references_manifest(**changes: Any) -> dict[str, Any]:
     return {**doc, **changes}
 
 
+def resolution_manifest(**changes: Any) -> dict[str, Any]:
+    """With a resolution, whose options are numbers in the graph."""
+    doc = manifest()
+    doc["controls"].append({"name": "resolution", "type": "select", "label": "Resolution", "node": "115",
+                            "input": "megapixels", "options": ["0.4 MP", "0.7 MP", "1 MP"],
+                            "values": [0.4, 0.7, 1.0], "default": "0.7 MP", **changes})
+    return doc
+
+
 def workflow(blockflow: Any) -> dict[str, Any]:
     """The file ComfyUI saves: its own graph plus our section."""
     return {"nodes": [], "links": [], "extra": {"ds": {}, "blockflow": blockflow}}

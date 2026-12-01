@@ -113,10 +113,11 @@ def find_missing(client: PodClient, manifest: Manifest) -> tuple[tuple[Missing, 
     as the models in that folder. Raises ``PodError`` when the pod cannot be read."""
     client.confirm_reachable()
     classes = manifest.node_classes()
+    # An option that is a number in the graph has no list on the live node.
+    listed = [c for c in manifest.controls if isinstance(c, SelectControl) and c.values is None]
     selects: dict[str, list[SelectControl]] = {c: [] for c in classes}
-    for control in manifest.controls:
-        if isinstance(control, SelectControl):
-            selects[manifest.api[control.node]["class_type"]].append(control)
+    for control in listed:
+        selects[manifest.api[control.node]["class_type"]].append(control)
     nodes = dict(zip(classes, in_parallel(lambda c: _options_missing(client, c, selects[c]), classes), strict=True))
     wanted: dict[str, set[str] | None] = {}
     for model in manifest.models:
@@ -128,9 +129,7 @@ def find_missing(client: PodClient, manifest: Manifest) -> tuple[tuple[Missing, 
     missing = [Missing("node", shown(c, client.pod)) for c in classes if nodes[c] is None]
     missing += [Missing("model", shown(m.name, client.pod), shown(m.folder, client.pod))
                 for m in manifest.models if m.name not in models[m.folder]]
-    for control in manifest.controls:
-        if not isinstance(control, SelectControl):
-            continue
+    for control in listed:
         options = nodes[manifest.api[control.node]["class_type"]]
         if options is not None:  # else it is already listed as a missing node
             missing += [Missing("option", o, control.label) for o in options[control.name]]

@@ -337,6 +337,10 @@ limit, return every problem as a message, and change no saved value in it.
 What is known without asking anything stays a run blocker
 (`run-blockers.ts`).
 
+`suggestedUpstream` is what the add-block menu suggests first when a block
+is inserted before this one; `SUGGESTED_NEXT_BY_TYPE`
+(`lib/pipeline/block-suggestions.ts`) is what it suggests after one.
+
 Block rules: "block" is the product term (not node, step or stage); one global
 **Run Pipeline** button, no per-block run action; `execute` reads the `inputs`
 it is given, not stale state; async work honours the `AbortSignal`; multiple
@@ -379,7 +383,8 @@ strictly by `manifest.py`): the API graph that runs, the inputs (each with a
 `min`, a `max` and an optional prompt `mention`; kinds it doesn't list are
 ignored; only an input with `"as": "references"`, the list of a
 `MiniMaxH3ReferencePack` node, can have a `max` above 1, and `min_files` is
-how many files it needs in total), the settings
+how many files it needs in total), the settings (a select can send numbers
+with `values`, as Resolution does for megapixels)
 with their hard limits, the output, the stage names, the models it needs
 and, optionally, the one Power Lora Loader (rgthree) node users control.
 That node matches names loosely, so only exact names from the pod's live
@@ -644,7 +649,8 @@ is allowed only when labelled as one, with follow-up work tracked.
   `pipeline/collapsible-section`, `pipeline/block-info-button` (rendered by the
   block card from `BlockDef.info`), `ChipTooltip`,
   `byok/media-thumb`, `byok/reference-badges` (input badges that add their
-  mention to a prompt), and the `lib/` helpers. Add to a shared module before
+  mention to a prompt), the setting chips in `byok/generation-settings`
+  (`ChoiceChip`, `SecondsStepper`, `NumberChip`), and the `lib/` helpers. Add to a shared module before
   pasting a second copy. Async state uses `useResource` / `fromSWR`
   (`lib/resource.ts`) for reads and `useMutation` (`lib/mutation.ts`) for
   writes, not hand-rolled `loading` / `error` / `saving` flags.

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import '@/components/pipeline/custom_blocks/_register'
 import { getBlockDef } from '@/lib/pipeline/registry'
 import { getRunBlockers } from '@/lib/pipeline/run-blockers'
@@ -125,13 +126,13 @@ describe('Remote ComfyUI block', () => {
     save('workflow_id', 'i2v')
     const { props } = renderBlock()
     expect(await screen.findByText('Ready')).toBeInTheDocument()
-    expect(screen.getByLabelText('Aspect ratio')).toHaveTextContent('9:16')
-    const duration = screen.getByLabelText('Duration (s)')
-    expect(duration).toHaveValue(5)
-    expect(duration).toHaveAttribute('min', '1')
-    expect(duration).toHaveAttribute('max', '15')
-    expect(screen.getByRole('switch', { name: 'Random seed each run' })).toBeChecked()
-    expect(screen.queryByLabelText('Seed')).toBeNull()
+    expect(screen.getByLabelText(/^Aspect ratio:/)).toHaveTextContent('9:16')
+    expect(screen.getByLabelText('Duration: 5 seconds')).toHaveTextContent('5 s')
+    for (let i = 0; i < 20; i++) fireEvent.click(screen.getByRole('button', { name: 'Shorter' }))
+    expect(screen.getByLabelText('Duration: 1 seconds')).toBeInTheDocument()
+    for (let i = 0; i < 20; i++) fireEvent.click(screen.getByRole('button', { name: 'Longer' }))
+    expect(screen.getByLabelText('Duration: 15 seconds')).toBeInTheDocument()
+    expect(screen.getByLabelText('Seed: Random')).toHaveTextContent('Seed Random')
     expect(screen.getByText(/Edits made in ComfyUI/)).toBeInTheDocument()
     expect(screen.getByText(/Needs an image from a block before this one/)).toBeInTheDocument()
     expect(props.setOutputHint).toHaveBeenLastCalledWith('video')
@@ -195,9 +196,9 @@ describe('Remote ComfyUI block', () => {
     save('prompt', 'my own')
     renderBlock()
     await screen.findByText('Ready')
-    const duration = screen.getByLabelText('Duration (s)')
+    const duration = screen.getByLabelText(/^Duration:/)
     const prompt = screen.getByLabelText('Prompt')
-    fireEvent.change(duration, { target: { value: '9' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Longer' }))
     const list = held()
     api.holdList = list.promise
     const before = api.calls.length
@@ -208,9 +209,9 @@ describe('Remote ComfyUI block', () => {
     expect(refreshButton()).toBeDisabled()
     expect(screen.getByLabelText('Workflow')).toHaveTextContent('Image to Video')
     // The same elements, so what the user is typing and their focus are kept.
-    expect(screen.getByLabelText('Duration (s)')).toBe(duration)
+    expect(screen.getByLabelText(/^Duration:/)).toBe(duration)
     expect(screen.getByLabelText('Prompt')).toBe(prompt)
-    expect(screen.getByLabelText('Aspect ratio')).toBeInTheDocument()
+    expect(screen.getByLabelText(/^Aspect ratio:/)).toBeInTheDocument()
     fireEvent.change(prompt, { target: { value: 'edited meanwhile' } })
     fireEvent.click(refreshButton())
     expect(api.calls.slice(before)).toEqual([LIST])
@@ -220,7 +221,7 @@ describe('Remote ComfyUI block', () => {
     expect(refreshButton()).toBeEnabled()
     expect(screen.getByLabelText('Prompt')).toBe(prompt)
     expect(prompt).toHaveValue('edited meanwhile')
-    expect(duration).toHaveValue(9)
+    expect(duration).toHaveAccessibleName('Duration: 6 seconds')
     expect(api.calls.slice(before)).toEqual([LIST, CHECK])
   })
 
@@ -245,8 +246,8 @@ describe('Remote ComfyUI block', () => {
     save('workflow_id', 'i2v')
     renderBlock()
     await screen.findByText('Ready')
-    const duration = screen.getByLabelText('Duration (s)')
-    fireEvent.change(duration, { target: { value: '9' } })
+    const duration = screen.getByLabelText(/^Duration:/)
+    fireEvent.click(screen.getByRole('button', { name: 'Longer' }))
     api.listError = "Can't connect to ComfyUI."
     const before = api.calls.length
     fireEvent.click(refreshButton())
@@ -256,8 +257,8 @@ describe('Remote ComfyUI block', () => {
     expect(screen.queryByTestId('remote-readiness')).toBeNull()
     expect(screen.getByLabelText('Workflow')).toHaveTextContent('Image to Video')
     expect(screen.getByLabelText('Prompt')).toBeInTheDocument()
-    expect(screen.getByLabelText('Duration (s)')).toBe(duration)
-    expect(duration).toHaveValue(9)
+    expect(screen.getByLabelText(/^Duration:/)).toBe(duration)
+    expect(duration).toHaveAccessibleName('Duration: 6 seconds')
     expect(api.calls.slice(before)).toEqual([LIST])
 
     api.listError = null
@@ -265,7 +266,7 @@ describe('Remote ComfyUI block', () => {
     expect(await screen.findByText('Ready')).toBeInTheDocument()
     expect(screen.queryByText("Can't connect to ComfyUI.")).toBeNull()
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
-    expect(screen.getByLabelText('Duration (s)')).toBe(duration)
+    expect(screen.getByLabelText(/^Duration:/)).toBe(duration)
     expect(api.calls.slice(before)).toEqual([LIST, LIST, CHECK])
   })
 
@@ -280,7 +281,7 @@ describe('Remote ComfyUI block', () => {
     await waitFor(() => expect(screen.getByLabelText('Workflow')).toHaveTextContent('i2v (not available)'))
     expect(await screen.findByText('This workflow is not on the connected pod.')).toBeInTheDocument()
     expect(saved('workflow_id')).toBe('i2v')
-    expect(screen.queryByLabelText('Duration (s)')).toBeNull()
+    expect(screen.queryByLabelText(/^Duration:/)).toBeNull()
     expect(props.setOutputHint).toHaveBeenLastCalledWith('')
     expect(api.calls.slice(before)).toEqual([LIST, CHECK])
   })
@@ -300,9 +301,9 @@ describe('Remote ComfyUI block', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Change' }))
     fireEvent.change(screen.getByLabelText('Pod address'), { target: { value: URL_TEXT } })
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
-    await waitFor(() => expect(screen.queryByLabelText('Duration (s)')).toBeNull())
+    await waitFor(() => expect(screen.queryByLabelText(/^Duration:/)).toBeNull())
     await act(async () => oldPod.release())
-    expect(screen.queryByLabelText('Duration (s)')).toBeNull()
+    expect(screen.queryByLabelText(/^Duration:/)).toBeNull()
     expect(screen.queryByLabelText('Workflow')).toBeNull()
     await act(async () => newPod.release())
     await waitFor(() => expect(screen.getByLabelText('Workflow')).toHaveTextContent('i2v (not available)'))
@@ -327,7 +328,7 @@ describe('Remote ComfyUI block', () => {
     await waitFor(() => expect(screen.getByLabelText('Workflow')).toHaveTextContent(`${id} (not available)`))
     await waitFor(() => expect(screen.getByTestId('remote-readiness')).toHaveTextContent('not on the connected pod'))
     expect(saved('workflow_id')).toBe(id)
-    expect(screen.queryByLabelText('Duration (s)')).toBeNull()
+    expect(screen.queryByLabelText(/^Duration:/)).toBeNull()
     expect(props.setOutputHint).toHaveBeenLastCalledWith('')
   })
 
@@ -347,25 +348,30 @@ describe('Remote ComfyUI block', () => {
     ]))
   })
 
-  it.each(['0', '16', '1.5', ''])('keeps a duration of "%s" as typed, with the error next to it', async (text) => {
+  it.each<[number | string, string, string, number]>([
+    [0, '0 s', 'Longer', 1], [16, '16 s', 'Shorter', 15], ['1.5', '1.5 s', 'Longer', 6], ['', '? s', 'Shorter', 4],
+  ])('keeps a saved duration of "%s", with its error, until a step gives a valid one', async (draft, text, step, next) => {
     save('workflow_id', 'i2v')
+    save('settings', { i2v: { duration: draft } })
     renderBlock()
-    const duration = await screen.findByLabelText('Duration (s)')
-    fireEvent.change(duration, { target: { value: text } })
-    expect(duration).toHaveDisplayValue(text)
-    expect(duration).toBeInvalid()
+    const duration = await screen.findByLabelText(/^Duration:/)
+    expect(duration).toHaveTextContent(text)
+    expect(within(duration).getByTestId('chip-invalid')).toBeInTheDocument()
     expect(duration).toHaveAccessibleDescription('Duration must be a whole number from 1 to 15.')
-    fireEvent.change(duration, { target: { value: '15' } })
-    expect(duration).toBeValid()
-    expect(saved('settings')).toEqual({ i2v: { duration: 15 } })
+    expect(saved('settings')).toEqual({ i2v: { duration: draft } })
+    fireEvent.click(screen.getByRole('button', { name: step }))
+    expect(within(duration).queryByTestId('chip-invalid')).toBeNull()
+    expect(duration).not.toHaveAccessibleDescription()
+    expect(saved('settings')).toEqual({ i2v: { duration: next } })
   })
 
   it('keeps a saved option the workflow no longer offers, with an error', async () => {
     save('workflow_id', 'i2v')
     save('settings', { i2v: { aspect_ratio: '4:3' } })
     renderBlock()
-    const select = await screen.findByLabelText('Aspect ratio')
+    const select = await screen.findByLabelText(/^Aspect ratio:/)
     expect(select).toHaveTextContent('4:3')
+    expect(select).toBeInvalid()
     expect(select).toHaveAccessibleDescription('Aspect ratio must be one of the listed options.')
     expect(saved('settings')).toEqual({ i2v: { aspect_ratio: '4:3' } })
   })
@@ -373,17 +379,86 @@ describe('Remote ComfyUI block', () => {
   it('a fixed seed replaces the random one, with its limits checked', async () => {
     save('workflow_id', 'i2v')
     renderBlock()
-    fireEvent.click(await screen.findByRole('switch', { name: 'Random seed each run' }))
+    const chip = await screen.findByLabelText('Seed: Random')
+    fireEvent.click(chip)
     const field = screen.getByLabelText('Seed')
-    expect(field).toBeValid()
-    expect(Number.isSafeInteger(saved('settings').i2v.seed)).toBe(true)
-    fireEvent.change(field, { target: { value: '9007199254740992' } })
+    expect(field).toHaveValue(null)
+    expect(screen.getByText('0–9007199254740991')).toBeInTheDocument()
+    fireEvent.input(field, { target: { value: '9007199254740992' } })
     expect(field).toBeInvalid()
-    fireEvent.change(field, { target: { value: '9007199254740991' } })
+    expect(chip).toBeInvalid()
+    expect(chip).toHaveAccessibleDescription('Seed must be a whole number from 0 to 9007199254740991.')
+    expect(saved('settings')).toEqual({ i2v: { seed: '9007199254740992' } })
+    fireEvent.input(field, { target: { value: '9007199254740991' } })
     expect(field).toBeValid()
-    fireEvent.click(screen.getByRole('switch', { name: 'Random seed each run' }))
-    expect(screen.queryByLabelText('Seed')).toBeNull()
+    expect(chip).toHaveTextContent('Seed 9007199254740991')
+    expect(saved('settings')).toEqual({ i2v: { seed: 9007199254740991 } })
+    fireEvent.input(field, { target: { value: '' } })
+    expect(chip).toHaveTextContent('Seed Random')
     expect(saved('settings')).toEqual({ i2v: { seed: null } })
+  })
+
+  it('a seed that is not a whole number stays an error, and is never sent rounded or as random', async () => {
+    save('workflow_id', 'i2v')
+    save('prompt', 'A fox')
+    const { props } = renderBlock({ ...blockProps('rc'), inputs: { image: { kind: 'image-ref', local: '/outputs/a.png' } } })
+    await screen.findByText('Ready')
+    const chip = screen.getByLabelText('Seed: Random')
+    fireEvent.click(chip)
+    const field = screen.getByLabelText('Seed')
+    const refused = async () => {
+      expect(chip).toBeInvalid()
+      expect(getRunBlockers('rc')).toEqual([expect.stringMatching(/Seed must be a whole number/)])
+      await expect(latestExecute(props)(props.inputs, new AbortController().signal)).rejects.toThrow(/Seed must be a whole number/)
+      expect(api.runs).toEqual([])
+    }
+    fireEvent.input(field, { target: { value: '1.5' } })
+    expect(chip).toHaveTextContent('Seed 1.5')
+    expect(saved('settings')).toEqual({ i2v: { seed: '1.5' } })
+    await refused()
+
+    // A browser gives "" for "-" too: only `badInput` tells it from an empty field.
+    fireEvent.input(field, { target: { value: '' } })
+    expect(chip).toHaveTextContent('Seed Random')
+    Object.defineProperty(field, 'validity', { value: { badInput: true } })
+    fireEvent.input(field)
+    expect(saved('settings')).toEqual({ i2v: { seed: '' } })
+    await refused()
+  })
+
+  it('shows, changes and sends a resolution, between the duration and the aspect ratio', async () => {
+    save('workflow_id', 'i2v')
+    save('prompt', 'A fox')
+    const full = '9:16 (Portrait Widescreen)'
+    const [ratio, ...others] = I2V.controls
+    api.workflows = [{
+      ...I2V, controls: [
+        { ...ratio, options: ['1:1 (Square)', full], default: full } as typeof ratio,
+        { name: 'resolution', type: 'select', label: 'Resolution', options: ['0.7 MP', '1 MP'], default: '0.7 MP' },
+        ...others,
+      ],
+    }]
+    const user = userEvent.setup()
+    const { props } = renderBlock({ ...blockProps('rc'), inputs: { image: { kind: 'image-ref', local: '/outputs/a.png' } } })
+    await screen.findByText('Ready')
+    const toolbar = screen.getByRole('toolbar', { name: 'Settings' })
+    expect([...toolbar.children].map((chip) => chip.getAttribute('aria-label'))).toEqual([
+      'Duration: 5 seconds', 'Resolution: 0.7 MP', 'Aspect ratio: 9:16', 'Seed: Random',
+    ])
+    await user.click(screen.getByLabelText('Aspect ratio: 9:16'))
+    expect(screen.getByRole('menuitemradio', { name: full })).toBeChecked()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByLabelText('Resolution: 0.7 MP'))
+    await user.click(screen.getByRole('menuitemradio', { name: '1 MP' }))
+    expect(screen.getByLabelText('Resolution: 1 MP')).toBeInTheDocument()
+
+    const controller = new AbortController()
+    let run!: Promise<unknown>
+    act(() => { run = latestExecute(props)(props.inputs, controller.signal).catch(() => {}) })
+    await waitFor(() => expect(api.runs).toHaveLength(1))
+    expect(api.runs[0].settings).toEqual({ duration: 5, resolution: '1 MP', aspect_ratio: full, seed: null })
+    controller.abort()
+    await act(async () => { await run })
   })
 
   it('takes the prompt from upstream by default when there is one, and keeps the own prompt', async () => {
@@ -536,7 +611,7 @@ describe('Remote ComfyUI pod and workflow changes', () => {
     api.holdList = list.promise
     focusPage()
     await waitFor(() => expect(screen.queryByText('Ready')).toBeNull())
-    expect(screen.queryByLabelText('Duration (s)')).toBeNull()
+    expect(screen.queryByLabelText(/^Duration:/)).toBeNull()
     await act(async () => list.release())
     await waitFor(() => expect(screen.getByLabelText('Workflow')).toHaveTextContent('i2v (not available)'))
     expect(await screen.findByText('Not on this pod.')).toBeInTheDocument()
@@ -547,11 +622,11 @@ describe('Remote ComfyUI pod and workflow changes', () => {
   it('a connection that did not change keeps the fields as they are', async () => {
     renderBlock()
     await screen.findByText('Ready')
-    const duration = screen.getByLabelText('Duration (s)')
+    const duration = screen.getByLabelText(/^Duration:/)
     const before = api.calls.length
     focusPage()
     await waitFor(() => expect(api.calls.slice(before)).toContain(CONNECTION))
-    expect(screen.getByLabelText('Duration (s)')).toBe(duration)
+    expect(screen.getByLabelText(/^Duration:/)).toBe(duration)
     expect(screen.getByText('Ready')).toBeInTheDocument()
     expect(api.calls.slice(before)).toEqual([CONNECTION])
   })
@@ -561,7 +636,7 @@ describe('Remote ComfyUI pod and workflow changes', () => {
     api.onCheck = () => { throw new Error('nothing to check') }
     const { props } = renderBlock()
     expect(await screen.findByText(/connected pod changed/i)).toBeInTheDocument()
-    expect(screen.queryByLabelText('Duration (s)')).toBeNull()
+    expect(screen.queryByLabelText(/^Duration:/)).toBeNull()
     expect(props.setOutputHint).not.toHaveBeenCalledWith('video')
     expect(api.count(CONNECTION)).toBe(2)
     expect(api.count(LIST)).toBe(1)
@@ -601,7 +676,7 @@ describe('Remote ComfyUI pod and workflow changes', () => {
     const firstCheck = held()
     api.hold.i2v = firstCheck.promise
     renderBlock()
-    await screen.findByLabelText('Duration (s)')
+    await screen.findByLabelText(/^Duration:/)
     api.workflows = [changed, UPSCALE]
     const list = held()
     api.holdList = list.promise
@@ -611,7 +686,7 @@ describe('Remote ComfyUI pod and workflow changes', () => {
     expect(screen.queryByText('Ready')).toBeNull()
     await act(async () => list.release())
     expect(await screen.findByText('Ready')).toBeInTheDocument()
-    expect(screen.queryByLabelText('Duration (s)')).toBeNull()
+    expect(screen.queryByLabelText(/^Duration:/)).toBeNull()
     expect([api.count(LIST), api.count(CHECK)]).toEqual([2, 2])
   })
 
@@ -621,7 +696,7 @@ describe('Remote ComfyUI pod and workflow changes', () => {
     api.onCheck = () => { api.workflows = [I2V, UPSCALE] }
     renderBlock()
     expect(await screen.findByText('Ready')).toBeInTheDocument()
-    expect(screen.getByLabelText('Duration (s)')).toBeInTheDocument()
+    expect(screen.getByLabelText(/^Duration:/)).toBeInTheDocument()
     expect([api.count(LIST), api.count(CHECK)]).toEqual([2, 2])
   })
 
@@ -647,7 +722,7 @@ describe('Remote ComfyUI pod and workflow changes', () => {
     expect(screen.queryByText(/No labelled workflows/)).toBeNull()
     expect(screen.queryByText(/not available/)).toBeNull()
     expect(screen.queryByText('Ready')).toBeNull()
-    expect(screen.queryAllByLabelText('Duration (s)')).toHaveLength(workflows.length)
+    expect(screen.queryAllByLabelText(/^Duration:/)).toHaveLength(workflows.length)
     expect(api.count(CHECK)).toBe(0)
     expect(getRunBlockers('rc')).toEqual(["can't read every workflow on the pod"])
     api.incomplete = false
@@ -669,13 +744,13 @@ describe('Remote ComfyUI pod and workflow changes', () => {
   it('an incomplete refresh keeps the list on screen, with one error and no old Ready', async () => {
     renderBlock()
     await screen.findByText('Ready')
-    const duration = screen.getByLabelText('Duration (s)')
+    const duration = screen.getByLabelText(/^Duration:/)
     api.incomplete = true
     api.workflows = []
     fireEvent.click(refreshButton())
     expect(await screen.findAllByText(/Not every workflow on the pod could be read/)).toHaveLength(1)
     expect(screen.getByLabelText('Workflow')).toHaveTextContent('Image to Video')
-    expect(screen.getByLabelText('Duration (s)')).toBe(duration)
+    expect(screen.getByLabelText(/^Duration:/)).toBe(duration)
     expect(screen.queryByText('Ready')).toBeNull()
     expect(screen.queryByTestId('remote-readiness')).toBeNull()
     // Still incomplete: still one error.

@@ -32,6 +32,7 @@ from remote_comfyui_fakes import (
     manifest,
     ok,
     references_manifest,
+    resolution_manifest,
     unkeyed_names,
     workflow,
 )
@@ -225,6 +226,18 @@ def test_the_job_record_has_what_artifacts_needs_and_no_graph(env):
     assert request["output"] == {"node": "119", "kind": "video"}
     assert request["stages"] == manifest()["stages"]
     assert "class_type" not in json.dumps(request)
+
+
+def test_an_option_with_a_number_sends_it_and_the_record_keeps_the_option(env):
+    # The live node has no list of megapixels to compare: the run is still ready.
+    env.pod.files = {"i2v.json": workflow(resolution_manifest())}
+    finish_after(env)
+    settings = {**env.payload()["settings"], "resolution": "1 MP"}
+    assert env.run(settings=settings)["request"]["settings"] == settings
+    sent = env.pod.prompts[0]["prompt"]["115"]["inputs"]
+    assert sent == {"aspect_ratio": RATIOS[6], "megapixels": 1.0}
+    r = env.post(settings={**settings, "resolution": 1.0})
+    assert (r.status_code, [i["field"] for i in r.json()["issues"]]) == (422, ["settings.resolution"])
 
 
 @pytest.mark.parametrize("seed", [{"seed": None}, {}])
