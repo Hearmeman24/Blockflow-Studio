@@ -139,6 +139,8 @@ def _validate_app_pref(name: str, value: str) -> str:
     - Local LLM server URLs (ollama_base_url, lmstudio_base_url) must be
       http/https without credentials, query or fragment; they are stored
       normalised. Empty string means 'use default'. Errors never echo the value.
+    - The custom LLM server's URL (custom_llm_base_url) is checked the same way
+      and stored as its API base. Empty string means 'none'.
     - mcp_budget is the JSON PUT /api/mcp/budget stores, checked the same way.
     """
     if name == mcp_budget.PREF:
@@ -151,6 +153,13 @@ def _validate_app_pref(name: str, value: str) -> str:
             return ""
         try:
             return base_urls.validate_base_url(value)
+        except base_urls.InvalidBaseUrl as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if name == base_urls.CUSTOM_PREF:
+        if value.strip() == "":
+            return ""
+        try:
+            return base_urls.normalize_custom_url(value)
         except base_urls.InvalidBaseUrl as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
     if name in ("price_ledger_url", "price_ledger_repo"):
@@ -185,6 +194,8 @@ def put_app_pref(name: str, body: AppPrefBody) -> JSONResponse:
     if name == output_folder.OUTPUT_DIR_PREF:
         # Takes effect now; the folder it replaces stays readable at /outputs.
         output_folder.switch_to(value or None)
+    elif name == base_urls.CUSTOM_PREF:
+        settings_store.set_custom_llm_url(value)  # a changed URL deletes its key
     else:
         settings_store.set_app_pref(name, value)
         if name in output_folder.STATE_PREFS:

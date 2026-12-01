@@ -945,3 +945,95 @@ describe('temperature and max tokens', () => {
     expect(JSON.parse(sessionStorage.getItem('block_pw1_local_settings')!)).toMatchObject({ temperature: 1.4, max_tokens: 5000 })
   })
 })
+
+describe('custom server', () => {
+  const CUSTOM: WriterProviderStatus = {
+    id: 'custom', label: 'Custom server', kind: 'custom', available: true, reason: null,
+    models: [{ id: 'writer', name: 'writer', accepts: null }, { id: 'other', name: 'other', accepts: null }],
+    models_error: null, base_url: 'http://llm.example/v1',
+  }
+  const UNAVAILABLE = [OPENROUTER_NO_KEY, OLLAMA_DOWN, LMSTUDIO_DOWN]
+  const IMAGE = { image: [{ kind: 'image', role: 'reference', local: '/outputs/a.png', url: '/outputs/a.png', label: 'a.png' }] }
+  const saved = () => JSON.parse(sessionStorage.getItem('block_pw1_local_settings') ?? 'null')
+
+  it('is not chosen over an available provider', async () => {
+    backend.providers = [OPENROUTER_UP, OLLAMA_DOWN, LMSTUDIO_DOWN, CUSTOM]
+    renderBlock()
+    expect(await screen.findByRole('combobox', { name: 'Provider' })).toHaveTextContent('OpenRouter')
+  })
+
+  it('never picks a model itself; a chosen one is sent without sampling settings and saved', async () => {
+    backend.providers = [...UNAVAILABLE, CUSTOM]
+    const { user, run } = renderBlock()
+    expect(await screen.findByRole('combobox', { name: 'Model' })).toHaveTextContent('Choose a model')
+    expect(screen.getByText('Temperature and length are set on your server.')).toBeInTheDocument()
+    await typeIdea(user, 'a fox')
+    await expect(run()).rejects.toThrow('Choose a model.')
+    await user.click(screen.getByRole('combobox', { name: 'Model' }))
+    await user.click(option('writer'))
+    await run()
+    const [body] = generateBodies()
+    expect(body).toMatchObject({ provider: 'custom', model: 'writer' })
+    expect(body).not.toHaveProperty('temperature')
+    expect(body).not.toHaveProperty('max_tokens')
+    expect(saved()).toMatchObject({ provider: 'custom', models: { custom: 'writer' } })
+  })
+
+  it('takes a typed model ID even when the server lists models, and can go back to the list', async () => {
+    backend.providers = [...UNAVAILABLE, CUSTOM]
+    const { user, run } = renderBlock()
+    await user.click(await screen.findByRole('button', { name: 'Type a model ID' }))
+    await user.type(screen.getByRole('textbox', { name: 'Model ID' }), 'team/hidden')
+    await typeIdea(user, 'a fox')
+    await run()
+    expect(generateBodies()[0]).toMatchObject({ provider: 'custom', model: 'team/hidden' })
+    await user.click(screen.getByRole('button', { name: 'Choose from the list' }))
+    expect(screen.getByRole('combobox', { name: 'Model' })).toHaveTextContent('team/hidden (not listed)')
+  })
+
+  it('other providers with a list have no typed model ID', async () => {
+    backend.providers = [OPENROUTER_UP, OLLAMA_DOWN, LMSTUDIO_DOWN, CUSTOM]
+    renderBlock()
+    await screen.findByRole('combobox', { name: 'Model' })
+    expect(screen.queryByRole('button', { name: 'Type a model ID' })).not.toBeInTheDocument()
+  })
+
+  it('without a list asks for a model ID and says why', async () => {
+    backend.providers = [...UNAVAILABLE, { ...CUSTOM, models: [], models_error: 'The server listed no models, so type a model ID.' }]
+    renderBlock()
+    expect(await screen.findByRole('textbox', { name: 'Model ID' })).toBeInTheDocument()
+    expect(screen.getByText('The server listed no models, so type a model ID.')).toBeInTheDocument()
+  })
+
+  it('warns about images only when they are ticked, and still sends them', async () => {
+    backend.providers = [...UNAVAILABLE, CUSTOM]
+    const { user, run } = renderBlock('pw1', IMAGE)
+    await user.click(await screen.findByRole('combobox', { name: 'Model' }))
+    await user.click(option('writer'))
+    const warning = /can't tell whether this model uses images/i
+    expect(screen.queryByText(warning)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Images (1)' }))
+    expect(screen.getByText(warning)).toBeInTheDocument()
+    expect(screen.queryByTestId('media-blocker')).not.toBeInTheDocument()
+    await typeIdea(user, 'a fox')
+    await run()
+    expect(generateBodies()[0].media).toHaveLength(1)
+  })
+
+  it('when unavailable, a saved choice is kept and the block says what to fix', async () => {
+    sessionStorage.setItem('block_pw1_local_settings', JSON.stringify({ provider: 'custom', models: { custom: 'writer' } }))
+    backend.providers = [OPENROUTER_UP, OLLAMA_DOWN, LMSTUDIO_DOWN,
+      { ...CUSTOM, available: false, reason: 'No custom server is saved', models: [] }]
+    renderBlock()
+    expect(await screen.findByText('Custom server is not available')).toBeInTheDocument()
+    expect(screen.getByText(/Check its address in Settings → Prompt Writer/)).toBeInTheDocument()
+    expect(saved()).toMatchObject({ provider: 'custom', models: { custom: 'writer' } })
+  })
+
+  it('is in the setup guidance', async () => {
+    backend.providers = [...UNAVAILABLE, { ...CUSTOM, available: false, reason: 'No custom server is saved', models: [] }]
+    renderBlock()
+    expect(await screen.findByText(/any OpenAI-compatible server/)).toBeInTheDocument()
+    expect(screen.getByText('No custom server is saved.')).toBeInTheDocument()
+  })
+})

@@ -80,7 +80,7 @@ describe('mediaBlocker', () => {
     expect(mediaBlocker(OLLAMA, 'llava', ['image', 'video'])).toBe(
       'No Ollama model accepts videos. Untick Videos, or choose OpenRouter and a model that accepts videos.',
     )
-    const noAudio = { ...OPENROUTER, models: OPENROUTER.models.filter((m) => !m.accepts.includes('audio')) }
+    const noAudio = { ...OPENROUTER, models: OPENROUTER.models.filter((m) => !m.accepts?.includes('audio')) }
     expect(mediaBlocker(noAudio, 'see/image', ['audio'])).toBe('No OpenRouter model accepts audio. Untick Audio.')
   })
 })
@@ -100,5 +100,26 @@ describe('upstreamMedia', () => {
 
   it('is empty with nothing upstream', () => {
     expect(upstreamMedia({}).counts).toEqual({ image: 0, video: 0, audio: 0 })
+  })
+})
+
+describe('custom server', () => {
+  const CUSTOM: WriterProviderStatus = {
+    id: 'custom', label: 'Custom server', kind: 'custom', available: true, reason: null,
+    models: [{ id: 'writer', name: 'writer', accepts: null }],
+    models_error: null, base_url: 'http://llm.example/v1',
+  }
+
+  it('does not know whether a model takes images, so it never blocks them', () => {
+    expect(modelAccepts(CUSTOM, 'writer', 'image')).toBeNull()
+    expect(modelAccepts(CUSTOM, 'typed', 'image')).toBeNull()
+    expect(unavailableReason(CUSTOM, 'writer', ['image'])).toBeNull()
+    expect(mediaBlocker(CUSTOM, 'writer', ['image'])).toBeNull()
+    expect(mediaBlocker(CUSTOM, 'typed', ['image'])).toBeNull()
+  })
+
+  it('never takes video or audio', () => {
+    expect(modelAccepts(CUSTOM, 'writer', 'video')).toBe(false)
+    expect(mediaBlocker({ ...CUSTOM, models: [] }, 'typed', ['audio'])).toContain('choose OpenRouter')
   })
 })

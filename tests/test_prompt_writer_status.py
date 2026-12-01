@@ -52,6 +52,7 @@ def test_every_provider_is_reported_in_a_fixed_order_with_its_kind():
         ("openrouter", "OpenRouter", "hosted"),
         ("ollama", "Ollama", "local"),
         ("lmstudio", "LM Studio", "local"),
+        ("custom", "Custom server", "custom"),
     ]
     for s in statuses:
         assert set(s) >= {"id", "label", "kind", "available", "reason", "models", "models_error", "base_url"}

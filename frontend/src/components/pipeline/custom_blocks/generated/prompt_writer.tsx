@@ -14,7 +14,7 @@ import { PORT_AUDIO, PORT_IMAGE, PORT_TEXT, PORT_VIDEO, type BlockDef } from '@/
 export const blockDef: BlockDef = {
   type: 'promptWriter',
   label: 'Prompt Writer',
-  description: 'Turn a short idea into a full image or video prompt with OpenRouter, Ollama or LM Studio.',
+  description: 'Turn a short idea into a full image or video prompt with OpenRouter, Ollama, LM Studio or your own server.',
   size: 'lg',
   role: 'prompt',
   canStart: true,

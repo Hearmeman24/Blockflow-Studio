@@ -1,9 +1,12 @@
-"""Base URLs of the local LLM servers, stored as app prefs.
+"""Base URLs of the local LLM servers and the custom server, stored as app prefs.
 
 A URL must be ``http``/``https`` with a host, no user name or password, no
 query and no fragment. A trailing slash is removed and the scheme and host
 are lowercased. An empty pref means "use the default". A stored value that
 fails validation is never used.
+
+The custom server has no default, and its URL is the full API base: see
+``normalize_custom_url``.
 """
 from __future__ import annotations
 
@@ -17,6 +20,9 @@ PREF_NAMES: dict[str, str] = {
     "ollama": "ollama_base_url",
     "lmstudio": "lmstudio_base_url",
 }
+CUSTOM_PREF = "custom_llm_base_url"
+# Full API routes a user may paste; the base URL is what comes before them.
+_CUSTOM_ROUTES = ("/chat/completions", "/models")
 MAX_URL_LENGTH = 2048
 
 
@@ -57,6 +63,17 @@ def validate_base_url(raw: str) -> str:
         raise InvalidBaseUrl("The URL has an invalid port.")
     path = parts.path.rstrip("/")
     return urlunsplit((scheme, netloc, path, "", ""))
+
+
+def normalize_custom_url(raw: str) -> str:
+    """The custom server's API base: a pasted ``/models`` or
+    ``/chat/completions`` ending is removed, ``/v1`` is added when there is no
+    path, and any other path is kept. Normalising twice changes nothing."""
+    parts = urlsplit(validate_base_url(raw))
+    path = parts.path
+    while route := next((r for r in _CUSTOM_ROUTES if path.endswith(r)), None):
+        path = path.removesuffix(route).rstrip("/")
+    return urlunsplit((parts.scheme, parts.netloc, path or "/v1", "", ""))
 
 
 def resolve_base_url(provider: str, stored: str | None) -> tuple[str | None, str | None]:

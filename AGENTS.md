@@ -160,7 +160,9 @@ backend/
   job_store.py, job_routes.py         persisted jobs, /api/jobs*
   settings_store.py, settings_routes.py  allow-listed credentials and app prefs
   characters.py, character_routes.py    Characters
-  prompt_writer/            Prompt Writer LLM adapters (OpenRouter, Ollama, LM Studio)
+  prompt_writer/            Prompt Writer LLM adapters (OpenRouter, Ollama, LM Studio, and one custom
+                            OpenAI-compatible server: its key is deleted when its URL changes, and its
+                            requests never follow redirects)
   remote_comfyui/           the user's own ComfyUI pod on RunPod: connection, workflow manifests and
                             their limits, readiness, runs (live progress, cancel, resume, downloads);
                             /api/remote-comfyui/*

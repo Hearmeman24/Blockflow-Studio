@@ -3,17 +3,20 @@ import type { KeyCheckResult } from '@/lib/settings/client'
 import {
   WRITER_ERROR_KINDS,
   WRITER_MEDIA_KINDS,
+  WRITER_PROVIDER_KINDS,
   isWriterMediaKind,
   isWriterProviderId,
   type WriterErrorKind,
   type WriterGenerateRequest,
   type WriterGenerateResult,
   type WriterModel,
+  type WriterProviderKind,
   type WriterProviderStatus,
 } from './types'
 
 export const WRITER_PROVIDERS_URL = '/api/blocks/prompt_writer/providers'
 const GENERATE_URL = '/api/blocks/prompt_writer/generate'
+const CHECK_SERVER_URL = '/api/blocks/prompt_writer/check-server'
 const CHECK_KEY_URL = '/api/blocks/prompt_writer/check-key'
 
 function parseModel(raw: unknown): WriterModel | null {
@@ -25,8 +28,12 @@ function parseModel(raw: unknown): WriterModel | null {
   return {
     id,
     name: typeof name === 'string' && name ? name : id,
-    accepts: WRITER_MEDIA_KINDS.filter((k) => kinds.includes(k)),
+    accepts: accepts === null ? null : WRITER_MEDIA_KINDS.filter((k) => kinds.includes(k)),
   }
+}
+
+function parseKind(raw: unknown): WriterProviderKind {
+  return WRITER_PROVIDER_KINDS.find((kind) => kind === raw) ?? 'local'
 }
 
 function parseStatus(raw: unknown): WriterProviderStatus | null {
@@ -37,7 +44,7 @@ function parseStatus(raw: unknown): WriterProviderStatus | null {
   return {
     id: r.id,
     label: typeof r.label === 'string' && r.label ? r.label : r.id,
-    kind: r.kind === 'hosted' ? 'hosted' : 'local',
+    kind: parseKind(r.kind),
     available,
     reason: available ? null : (typeof r.reason === 'string' && r.reason ? r.reason : 'Not available'),
     models: available && Array.isArray(r.models)
@@ -134,4 +141,23 @@ export async function checkOpenRouterKey(): Promise<KeyCheckResult> {
     throw new Error(`HTTP ${res.status}`)
   }
   return verdict as KeyCheckResult
+}
+
+/** Loading the saved custom server's model list. It says nothing about whether the key is valid. */
+export interface CustomServerCheck {
+  /** The server answered. */
+  ok: boolean
+  /** How many models it listed; null without a usable list. */
+  models: number | null
+  message: string
+}
+
+export async function checkCustomServer(): Promise<CustomServerCheck> {
+  const res = await fetch(CHECK_SERVER_URL, { method: 'POST' })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const body = (await res.json()) as Partial<CustomServerCheck> | null
+  if (!body || typeof body.ok !== 'boolean' || typeof body.message !== 'string') {
+    throw new Error('BlockFlow returned an unexpected answer.')
+  }
+  return { ok: body.ok, models: typeof body.models === 'number' ? body.models : null, message: body.message }
 }

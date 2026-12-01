@@ -40,6 +40,10 @@ interface Props {
   status: CredentialStatus | null
   /** Row name, also used in labels and messages: "Kie" -> "Kie API key". */
   label: string
+  /** Shown as the row's name instead of `label`. */
+  title?: string
+  /** Shown under the key field instead of the line about paying the provider. */
+  keyHelp?: ReactNode
   /** Set for Kie and PiAPI: enables "Check" and the sign-up link. */
   provider?: KeyProvider
   /** A key check for a credential that is not a generation provider (OpenRouter). */
@@ -74,7 +78,7 @@ export function ProviderKeyRow({ status, ...props }: Props) {
   if (status) return <LoadedKeyRow status={status} {...props} />
   return (
     <SettingsRow
-      title={props.label}
+      title={props.title ?? props.label}
       details={(
         <>
           <Skeleton className="h-5 w-32" />
@@ -87,7 +91,7 @@ export function ProviderKeyRow({ status, ...props }: Props) {
 }
 
 function LoadedKeyRow({
-  status, label, provider, checkKey, onKeyChange, onStatusChange,
+  status, label, title = label, keyHelp, provider, checkKey, onKeyChange, onStatusChange,
 }: Props & { status: CredentialStatus }) {
   const runCheck = checkKey ?? (provider ? () => validateProviderKey(provider) : undefined)
   const inputId = useId()
@@ -184,7 +188,7 @@ function LoadedKeyRow({
 
   return (
     <SettingsRow
-      title={label}
+      title={title}
       help={status.configured ? (
         <>Key saved <span className="font-mono text-foreground">{maskedKey(status.last4)}</span></>
       ) : 'No key'}
@@ -264,8 +268,12 @@ function LoadedKeyRow({
               className="font-mono"
             />
             <FieldDescription id={helperId}>
-              You pay {label} directly. The key stays on the computer running BlockFlow and isn&apos;t shown again
-              after you save it.
+              {keyHelp ?? (
+                <>
+                  You pay {label} directly. The key stays on the computer running BlockFlow and isn&apos;t shown again
+                  after you save it.
+                </>
+              )}
             </FieldDescription>
             {saveError && <FieldError>{saveError}</FieldError>}
           </Field>
@@ -323,7 +331,7 @@ function CheckOutcome({ check, label }: { check: Check; label: string }) {
   }
 }
 
-function Verdict({ variant, name, children }: {
+export function Verdict({ variant, name, children }: {
   variant: 'success' | 'warning' | 'error'
   name: string
   children: ReactNode

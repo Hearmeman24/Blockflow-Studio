@@ -25,7 +25,7 @@ const PLURAL: Record<WriterMediaKind, string> = { image: 'images', video: 'video
 /** In a model option's short reason: "Does not accept video". */
 const SHORT: Record<WriterMediaKind, string> = { image: 'images', video: 'video', audio: 'audio' }
 
-/** What a local server (Ollama, LM Studio) can ever take besides text. */
+/** What a local or custom server can ever take besides text. */
 const LOCAL_KINDS: ReadonlySet<WriterMediaKind> = new Set(['image'])
 
 export function normalizeSendMedia(raw: unknown): SendMedia {
@@ -34,11 +34,11 @@ export function normalizeSendMedia(raw: unknown): SendMedia {
   return { image: r.image === true, video: r.video === true, audio: r.audio === true }
 }
 
-/** true / false for a listed model; null when unknown (a model ID typed by hand). Local servers never take video or audio. */
+/** true / false when known; null for a model ID typed by hand and for the custom server's models. Only hosted models take video or audio. */
 export function modelAccepts(provider: WriterProviderStatus, modelId: string, kind: WriterMediaKind): boolean | null {
-  if (provider.kind === 'local' && !LOCAL_KINDS.has(kind)) return false
+  if (provider.kind !== 'hosted' && !LOCAL_KINDS.has(kind)) return false
   const model = provider.models.find((m) => m.id === modelId)
-  return model ? model.accepts.includes(kind) : null
+  return model?.accepts ? model.accepts.includes(kind) : null
 }
 
 /** Why a model cannot be chosen while `kinds` are ticked, e.g. "Does not accept video". */
@@ -61,11 +61,11 @@ export function mediaBlocker(
   kinds: readonly WriterMediaKind[],
 ): string | null {
   for (const kind of kinds) {
-    const anyModel = provider.kind === 'local' && !LOCAL_KINDS.has(kind)
+    const anyModel = provider.kind !== 'hosted' && !LOCAL_KINDS.has(kind)
       ? false
-      : provider.models.length === 0 || provider.models.some((m) => m.accepts.includes(kind))
+      : provider.models.length === 0 || provider.models.some((m) => m.accepts === null || m.accepts.includes(kind))
     if (!anyModel) {
-      const elsewhere = provider.kind === 'local'
+      const elsewhere = provider.kind !== 'hosted'
         ? `, or choose OpenRouter and a model that accepts ${PLURAL[kind]}`
         : ''
       return `No ${provider.label} model accepts ${PLURAL[kind]}. Untick ${MEDIA_LABELS[kind]}${elsewhere}.`
