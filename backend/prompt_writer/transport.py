@@ -40,12 +40,23 @@ def _is_refused(exc: BaseException | None) -> bool:
     return isinstance(exc, OSError) and exc.errno in (errno.ECONNREFUSED, errno.EADDRNOTAVAIL)
 
 
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: object, **kwargs: object) -> None:
+        return None  # urllib then reports the 3xx as an HTTPError
+
+
 class UrllibTransport:
     """``use_env_proxies=False`` is for local servers: a system HTTP proxy
-    must not intercept requests meant for localhost or the LAN."""
+    must not intercept requests meant for localhost or the LAN.
+    ``follow_redirects=False`` returns a 3xx as the response: urllib would
+    send the ``Authorization`` header on to another host."""
 
-    def __init__(self, *, use_env_proxies: bool = True) -> None:
-        handlers = [] if use_env_proxies else [urllib.request.ProxyHandler({})]
+    def __init__(self, *, use_env_proxies: bool = True, follow_redirects: bool = True) -> None:
+        handlers: list[urllib.request.BaseHandler] = []
+        if not use_env_proxies:
+            handlers.append(urllib.request.ProxyHandler({}))
+        if not follow_redirects:
+            handlers.append(_NoRedirects())
         self._opener = urllib.request.build_opener(*handlers)
 
     def __call__(self, method: str, url: str, headers: Mapping[str, str], body: bytes | None,

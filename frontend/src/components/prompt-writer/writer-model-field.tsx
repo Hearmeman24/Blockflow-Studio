@@ -1,6 +1,7 @@
 'use client'
 
-import { useId } from 'react'
+import { useId, useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
   ListSelect,
@@ -22,15 +23,18 @@ interface WriterModelFieldProps {
 
 /**
  * The provider's model list, or a model ID input when the list is empty
- * (OpenRouter's list could not be loaded). A saved model that is not in the
+ * (it could not be loaded). The custom server's list can be incomplete, so
+ * there a model ID can be typed even with a list. A saved model that is not in the
  * list stays selectable so an older flow keeps its choice. The selected model
  * is never changed here when a kind is ticked; the block shows the error.
  */
 export function WriterModelField({ provider, value, onChange, requiredKinds = [] }: WriterModelFieldProps) {
   const inputId = useId()
+  const [typing, setTyping] = useState(false)
   const models: WriterModel[] = provider?.models ?? []
+  const canType = provider?.kind === 'custom' && provider.available && models.length > 0
 
-  if (provider?.available && models.length === 0) {
+  if (provider?.available && (models.length === 0 || (canType && typing))) {
     return (
       <div className="space-y-1">
         <Input
@@ -43,6 +47,7 @@ export function WriterModelField({ provider, value, onChange, requiredKinds = []
           autoComplete="off"
           className="h-7 text-xs"
         />
+        {canType && <ModeButton onClick={() => setTyping(false)}>Choose from the list</ModeButton>}
         {provider.models_error && <p className="text-muted-foreground text-3xs">{provider.models_error}</p>}
       </div>
     )
@@ -52,7 +57,7 @@ export function WriterModelField({ provider, value, onChange, requiredKinds = []
   const options: WriterModel[] = value && !listed ? [{ id: value, name: `${value} (not listed)`, accepts: [] }, ...models] : models
   const selected = options.find((m) => m.id === value)
   const reasons = new Map(options.map((m) => [m.id, provider ? unavailableReason(provider, m.id, requiredKinds) : null]))
-  return (
+  const select = (
     <ListSelect
       value={value || null}
       onValueChange={onChange}
@@ -76,5 +81,20 @@ export function WriterModelField({ provider, value, onChange, requiredKinds = []
         })}
       </ListSelectContent>
     </ListSelect>
+  )
+  if (!canType) return select
+  return (
+    <div className="space-y-1">
+      {select}
+      <ModeButton onClick={() => setTyping(true)}>Type a model ID</ModeButton>
+    </div>
+  )
+}
+
+function ModeButton({ onClick, children }: { onClick: () => void; children: string }) {
+  return (
+    <Button type="button" variant="ghost" size="xs" className="text-2xs" onClick={onClick}>
+      {children}
+    </Button>
   )
 }

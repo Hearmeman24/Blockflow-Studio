@@ -30,7 +30,7 @@ export type FakeBackend = {
 
 export const DEFAULT_FOLDER = '/Users/ana/Library/Application Support/BlockFlow Studio/output'
 
-const NAMES = ['kie_api_key', 'piapi_api_key', 'openrouter_api_key']
+const NAMES = ['kie_api_key', 'piapi_api_key', 'openrouter_api_key', 'custom_llm_api_key']
 
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -134,6 +134,13 @@ export function createFakeBackend(initial: Record<string, string> = {}): FakeBac
         if (name.endsWith('_base_url') && value && !/^https?:\/\/[^\s@?#]+$/.test(value)) {
           return json({ detail: 'The URL must start with http:// or https://.' }, 400)
         }
+        if (name === 'custom_llm_base_url') {
+          // Mirrors the backend: adds /v1 when there is no path, and a changed address deletes the key.
+          const next = /^https?:\/\/[^/]+\/?$/.test(value) ? `${value.replace(/\/+$/, '')}/v1` : value.replace(/\/+$/, '')
+          if (next !== (prefs.get(name) ?? '')) keys.delete('custom_llm_api_key')
+          prefs.set(name, next)
+          return json({ name, saved: true })
+        }
         prefs.set(name, value.replace(/\/+$/, ''))
         return json({ name, saved: true })
       }
@@ -143,6 +150,9 @@ export function createFakeBackend(initial: Record<string, string> = {}): FakeBac
         ? { ok: true, valid: true, message: 'OpenRouter accepted the key.' }
         : { ok: false, valid: null, message: 'No OpenRouter API key is saved.' })
       return json(verdict)
+    }
+    if (route === 'POST /api/blocks/prompt_writer/check-server') {
+      return json({ ok: true, models: 2, message: 'The server answered and listed 2 models.' })
     }
     const check = path.match(/^\/api\/providers\/([^/]+)\/validate-key$/)
     if (check && method === 'POST') {

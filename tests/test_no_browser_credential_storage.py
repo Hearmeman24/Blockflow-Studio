@@ -49,7 +49,7 @@ def _violations(text: str) -> list[int]:
 
 
 def test_guard_tracks_the_backend_allow_list() -> None:
-    assert CREDENTIAL_NAMES == {"kie_api_key", "piapi_api_key", "openrouter_api_key"}
+    assert CREDENTIAL_NAMES == {"kie_api_key", "piapi_api_key", "openrouter_api_key", "custom_llm_api_key"}
 
 
 def test_guard_detects_each_storage_form() -> None:

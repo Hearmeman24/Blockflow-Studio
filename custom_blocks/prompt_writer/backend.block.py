@@ -1,13 +1,15 @@
 """Prompt Writer block routes, mounted at ``/api/blocks/prompt_writer``.
 
-- ``GET  /providers[?refresh=1]``: OpenRouter, Ollama and LM Studio with
+- ``GET  /providers[?refresh=1]``: OpenRouter, Ollama, LM Studio and the custom server with
   ``available``, ``reason`` and ``models`` (see backend/prompt_writer/service.py).
 - ``POST /generate``: ``{provider, model, input, system_prompt?, temperature?,
   max_tokens?, media?}`` -> ``{ok: true, text}`` or ``{ok: false, kind, message}``.
   ``media`` is a list of upstream references (``{kind, local: "/outputs/..."}``)
   that the service resolves, checks and attaches to the user message.
-  The OpenRouter key is read from the settings store, never from the body.
+  Keys are read from the settings store, never from the body.
 - ``POST /check-key``: asks OpenRouter whether the saved key is accepted.
+- ``POST /check-server``: loads the saved custom server's model list ->
+  ``{ok, models, message}`` (no chat request).
 """
 from __future__ import annotations
 
@@ -46,3 +48,8 @@ async def generate(request: Request) -> JSONResponse:
 @router.post("/check-key")
 async def check_key() -> JSONResponse:
     return JSONResponse(await run_in_threadpool(service.check_openrouter_key, service.default_deps()))
+
+
+@router.post("/check-server")
+async def check_server() -> JSONResponse:
+    return JSONResponse(await run_in_threadpool(service.check_custom_server, service.default_deps()))

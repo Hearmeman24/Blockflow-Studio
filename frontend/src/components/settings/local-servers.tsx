@@ -1,17 +1,10 @@
 'use client'
 
-import { useId, useState, type FormEvent } from 'react'
-import { toast } from 'sonner'
-
-import { Button } from '@/components/ui/button'
-import { FieldError } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useMutation } from '@/lib/mutation'
-import { refreshWriterProviders } from '@/lib/prompt-writer/api'
 import { useResource } from '@/lib/resource'
-import { LOCAL_LLM_SERVERS, getAppPref, setAppPref, type LocalLlmServer } from '@/lib/settings/client'
+import { LOCAL_LLM_SERVERS, getAppPref } from '@/lib/settings/client'
 
+import { ServerAddressRow } from './server-address-row'
 import { SettingsGroup, SettingsLoadError, SettingsPanel, SettingsRow } from './settings-ui'
 
 /**
@@ -35,10 +28,17 @@ export function LocalServers() {
       ) : (
         <SettingsPanel loading={load.kind === 'loading' && 'Loading local server settings…'}>
           {LOCAL_LLM_SERVERS.map((server) => (load.kind === 'ready' ? (
-            <ServerRow
+            <ServerAddressRow
               key={server.id}
-              server={server}
+              label={server.label}
+              pref={server.pref}
               saved={load.data[server.pref] ?? ''}
+              placeholder={server.defaultUrl}
+              help={load.data[server.pref]
+                ? `Using ${load.data[server.pref]}.`
+                : `Using the default, ${server.defaultUrl}.`}
+              clearLabel="Use default"
+              clearedMessage={`${server.label} address reset to the default.`}
               onSaved={(value) => setData((prev) => ({ ...prev, [server.pref]: value }))}
             />
           ) : (
@@ -49,78 +49,5 @@ export function LocalServers() {
         </SettingsPanel>
       )}
     </SettingsGroup>
-  )
-}
-
-function ServerRow({ server, saved, onSaved }: {
-  server: LocalLlmServer
-  saved: string
-  onSaved: (value: string) => void
-}) {
-  const inputId = useId()
-  const helpId = useId()
-  // What the user typed; null follows the saved address.
-  const [draft, setDraft] = useState<string | null>(null)
-  const value = draft ?? saved
-  const save = useMutation(async (next: string) => {
-    await setAppPref(server.pref, next)
-    // The backend stores the address normalised, so show what it kept.
-    return next.trim() ? (await getAppPref(server.pref)) ?? '' : ''
-  })
-
-  const persist = async (next: string) => {
-    const submitted = draft
-    const result = await save.run(next)
-    if (result.status !== 'done') return
-    onSaved(result.value)
-    setDraft((current) => (current === submitted ? null : current))
-    refreshWriterProviders()
-    toast.success(next.trim()
-      ? `${server.label} address saved.`
-      : `${server.label} address reset to the default.`)
-  }
-
-  const canSave = !save.pending && value.trim() !== saved.trim()
-  const onSubmit = (event: FormEvent) => {
-    event.preventDefault()
-    if (canSave) void persist(value)
-  }
-
-  const failed = save.state.kind === 'error'
-  return (
-    <SettingsRow
-      title={<>{server.label}{' '}<span className="sr-only">address</span></>}
-      htmlFor={inputId}
-      help={saved ? `Using ${saved}.` : `Using the default, ${server.defaultUrl}.`}
-      helpId={helpId}
-    >
-      <form className="flex flex-col gap-2 sm:flex-row" onSubmit={onSubmit} noValidate>
-        <Input
-          id={inputId}
-          value={value}
-          onChange={(e) => { setDraft(e.target.value); save.reset() }}
-          placeholder={server.defaultUrl}
-          inputMode="url"
-          autoComplete="off"
-          spellCheck={false}
-          aria-describedby={helpId}
-          aria-invalid={failed ? true : undefined}
-          className="font-mono"
-        />
-        <div className="flex shrink-0 flex-wrap gap-2">
-          <Button type="submit" variant="outline" disabled={!canSave}>
-            {save.pending ? 'Saving…' : 'Save'}
-            {' '}<span className="sr-only">{server.label} address</span>
-          </Button>
-          {saved && (
-            <Button type="button" variant="ghost" disabled={save.pending} onClick={() => void persist('')}>
-              Use default
-              {' '}<span className="sr-only">{server.label} address</span>
-            </Button>
-          )}
-        </div>
-      </form>
-      {save.state.kind === 'error' && <FieldError>{save.state.message}</FieldError>}
-    </SettingsRow>
   )
 }

@@ -12,6 +12,7 @@ function toRecord(list: CredentialStatus[]): Record<CredentialName, CredentialSt
     kie_api_key: unconfigured('kie_api_key'),
     piapi_api_key: unconfigured('piapi_api_key'),
     openrouter_api_key: unconfigured('openrouter_api_key'),
+    custom_llm_api_key: unconfigured('custom_llm_api_key'),
   }
   for (const status of list) {
     if (status.name in record) record[status.name] = status
