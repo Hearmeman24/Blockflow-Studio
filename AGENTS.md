@@ -651,6 +651,7 @@ is allowed only when labelled as one, with follow-up work tracked.
   `SettingsHelp` and `SettingsLoadError`, built from `ui/field` and `ui/item`;
   every Settings section uses them and adds no headings, borders or spacing of
   its own),
+  `external-link` (`ExternalLink`, a text link that opens in a new tab),
   `pipeline/collapsible-section`, `pipeline/block-info-button` (rendered by the
   block card from `BlockDef.info`), `ChipTooltip`,
   `byok/media-thumb`, `byok/reference-badges` (input badges that add their
