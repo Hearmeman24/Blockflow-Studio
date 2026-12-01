@@ -19,7 +19,7 @@ export const blockDef: BlockDef = {
   size: 'lg',
   role: 'video',
   canStart: true,
-  suggestedUpstream: ['uploadImageToTmpfiles', 'textToImage', 'loadCharacter'],
+  suggestedUpstream: ['uploadImageToTmpfiles', 'loadCharacter', 'promptWriter', 'textToImage'],
   suggestedDownstream: ['videoViewer'],
   inputs: [
     { name: 'text', kind: PORT_TEXT, required: false },

@@ -17,7 +17,7 @@ export const blockDef: BlockDef = {
   size: 'lg',
   role: 'image',
   canStart: true,
-  suggestedUpstream: ['promptFromTxt'],
+  suggestedUpstream: ['promptWriter', 'promptFromTxt'],
   suggestedDownstream: ['imageViewer', 'imageToVideo', 'imageToImage'],
   inputs: [{ name: 'text', kind: PORT_TEXT, required: false }],
   outputs: [{ name: 'image', kind: PORT_IMAGE }],

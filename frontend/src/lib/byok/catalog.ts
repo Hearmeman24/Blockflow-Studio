@@ -24,8 +24,11 @@ export function providerIds(catalog: ProviderCatalog): ProviderId[] {
   return Object.keys(catalog.providers)
 }
 
+/** Names of job providers that are not in the catalog (they need no API key). */
+const OTHER_PROVIDER_NAMES: ReadonlyMap<string, string> = new Map([['remote_comfyui', 'Remote ComfyUI']])
+
 export function providerName(catalog: ProviderCatalog | undefined, provider: ProviderId): string {
-  return catalog?.providers[provider]?.name ?? provider
+  return catalog?.providers[provider]?.name ?? OTHER_PROVIDER_NAMES.get(provider) ?? provider
 }
 
 export function isProviderConfigured(catalog: ProviderCatalog, provider: ProviderId): boolean {

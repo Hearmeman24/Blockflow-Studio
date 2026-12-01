@@ -42,6 +42,7 @@ from backend.byok.errors import ProviderError, kinds_where, redact, with_hint
 from backend.byok.http import USER_AGENT, stop_retrying_when
 from backend.byok.providers import PollResult, SubmitResult, get_adapter
 from backend.byok.spec import PROVIDER_NAMES, Reference, canonical_reference, to_jsonable
+from backend.remote_comfyui import PROVIDER as REMOTE_COMFYUI
 from backend.statuses import ErrorKind, JobPhase, JobStatus, ProviderTaskStatus, StorageMode
 
 logger = logging.getLogger(__name__)
@@ -1063,11 +1064,14 @@ def _complete(store: job_store.JobStore, job_id: str, provider: str, result: Pol
 
 def resume_pending() -> dict[str, list[str]]:
     """After a restart: fail jobs that never reached a provider, and re-attach
-    polling (never resubmitting) to jobs that have a remote task id."""
+    polling (never resubmitting) to jobs that have a remote task id. Remote
+    ComfyUI jobs are settled by ``backend.remote_comfyui.service`` alone."""
     store = job_store.get_store()
-    summary = store.recover_after_restart()
+    summary = store.recover_after_restart(skip_providers=(REMOTE_COMFYUI,))
     resumed: list[str] = []
     for job in store.list_resumable():
+        if job["provider"] == REMOTE_COMFYUI:
+            continue
         job_id, provider, remote_job_id = job["job_id"], job["provider"], job["remote_job_id"]
         with _state_lock:
             if job_id in _attached:

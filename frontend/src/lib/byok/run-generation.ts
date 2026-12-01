@@ -58,6 +58,7 @@ function pollJob(
   pending: PendingJobRun | null,
   pollIntervalMs: number | undefined,
   onUpdate: ((u: RunUpdate) => void) | undefined,
+  onJob?: (job: JobSnapshot) => void,
 ): Promise<JobSnapshot> | null {
   const params = {
     blockId,
@@ -69,6 +70,7 @@ function pollJob(
     onProgress: (_stats: unknown, progress: Array<{ job: JobSnapshot | null }>) => {
       const snapshot = progress[0]?.job
       if (!snapshot) return
+      onJob?.(snapshot)
       onUpdate?.({
         status: GENERATION_RUN_STATUS_BY_JOB[snapshot.status] ?? 'running',
         jobId: snapshot.job_id,
@@ -118,12 +120,31 @@ export async function runGeneration({ blockId, request, signal, pollIntervalMs, 
       submitted.issues,
     )
   }
-  const jobId = submitted.job.job_id
+  return followSubmittedJob({ blockId, job: submitted.job, signal, pollIntervalMs, onUpdate })
+}
+
+export interface FollowJobOptions {
+  blockId: string
+  job: JobSnapshot
+  signal: AbortSignal
+  pollIntervalMs?: number
+  onUpdate?: (update: RunUpdate) => void
+  /** Every snapshot the poll reads. */
+  onJob?: (job: JobSnapshot) => void
+}
+
+/**
+ * Follow a job that was just submitted until it ends. Its id is stored first,
+ * so a reload can rejoin it (`resumeGeneration`). When the run is aborted, also
+ * if that was before the job existed, the job is cancelled.
+ */
+export async function followSubmittedJob({ blockId, job, signal, pollIntervalMs, onUpdate, onJob }: FollowJobOptions): Promise<JobSnapshot> {
+  const jobId = job.job_id
   if (signal.aborted) {
     await cancelJob(jobId)
     throw abortError()
   }
-  onUpdate?.({ status: 'queued', jobId, progress: submitted.job.progress, message: submitted.job.message })
+  onUpdate?.({ status: 'queued', jobId, progress: job.progress, message: job.message })
 
   const onAbort = () => {
     abortPoll(blockId)
@@ -138,7 +159,7 @@ export async function runGeneration({ blockId, request, signal, pollIntervalMs, 
       submitted: [{ idx: 0, jobId }],
       startedAt: Date.now(),
     }
-    const snapshot = await pollJob(blockId, pending, pollIntervalMs, onUpdate)!
+    const snapshot = await pollJob(blockId, pending, pollIntervalMs, onUpdate, onJob)!
     if (signal.aborted) throw abortError()
     return snapshot
   } catch (err) {
@@ -159,14 +180,16 @@ export function resumeGeneration({
   blockId,
   pollIntervalMs,
   onUpdate,
+  onJob,
 }: {
   blockId: string
   pollIntervalMs?: number
   onUpdate?: (update: RunUpdate) => void
+  onJob?: (job: JobSnapshot) => void
 }): ResumedGeneration | null {
   const pending = loadPendingJobRun(blockId)
   if (!pending || pending.kind !== PENDING_KIND) return null
-  const promise = pollJob(blockId, null, pollIntervalMs, onUpdate)
+  const promise = pollJob(blockId, null, pollIntervalMs, onUpdate, onJob)
   if (!promise) return null
   return { jobId: pending.submitted[0].jobId, promise }
 }

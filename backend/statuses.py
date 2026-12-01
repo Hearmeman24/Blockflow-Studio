@@ -84,7 +84,7 @@ class JobPhase(StrEnum):
 class ErrorKind(StrEnum):
     """``error.kind`` on a failed job. The first ten are what a provider error
     may carry (``backend.byok.errors.ERROR_KINDS``); ``interrupted`` is
-    written only by the job store's restart recovery."""
+    written only by restart recovery (the job store's and Remote ComfyUI's)."""
 
     AUTH = "auth"
     INSUFFICIENT_CREDITS = "insufficient_credits"
@@ -191,6 +191,27 @@ class ReferenceCheckStatus(StrEnum):
     UNCHECKED = "unchecked"
 
 
+class RemoteConnectionStatus(StrEnum):
+    """The Remote ComfyUI connection (``/api/remote-comfyui/connection``).
+    Transitions: ``backend/remote_comfyui/states.py``."""
+
+    NOT_CONFIGURED = "not_configured"
+    CONFIGURED = "configured"
+    INVALID = "invalid"  # the stored value failed the URL check; save or clear it
+
+
+class RemoteReadinessStatus(StrEnum):
+    """Whether a Remote ComfyUI workflow can run. A reply never says
+    ``checking``: the frontend shows it while it waits for one.
+    Transitions: ``backend/remote_comfyui/states.py``."""
+
+    CHECKING = "checking"
+    READY = "ready"
+    MISSING = "missing"
+    CANNOT_CONNECT = "cannot_connect"
+    UNAVAILABLE = "unavailable"  # the pod has no usable workflow with this id
+
+
 def _ordered(enum_cls: type[StrEnum], subset: frozenset[StrEnum] | None = None) -> list[str]:
     return [m.value for m in enum_cls if subset is None or m in subset]
 
@@ -214,4 +235,6 @@ def contract() -> dict[str, list[str]]:
         "balance_status": _ordered(BalanceStatus),
         "price_refresh_status": _ordered(PriceRefreshStatus),
         "reference_check_status": _ordered(ReferenceCheckStatus),
+        "remote_connection_status": _ordered(RemoteConnectionStatus),
+        "remote_readiness_status": _ordered(RemoteReadinessStatus),
     }

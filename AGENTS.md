@@ -2,7 +2,8 @@
 
 **What this is.** BlockFlow Studio is a local app for building left-to-right
 pipelines of blocks that generate images and videos with the user's own Kie and
-PiAPI API keys. A FastAPI backend and a Next.js frontend run on the user's
+PiAPI API keys, or with labelled workflows on their own ComfyUI pod on RunPod.
+A FastAPI backend and a Next.js frontend run on the user's
 computer, and an MCP server lets an AI agent generate through the same app.
 
 This file is the source of truth for coding agents. It is beta software: expect
@@ -21,6 +22,7 @@ bugs, and report them (see [Beta status](#beta-status)).
 | User data | settings database (keys), jobs, runs, flows. Default: macOS `~/Library/Application Support/BlockFlow Studio`, Windows `%LOCALAPPDATA%\BlockFlow Studio`, Linux `$XDG_DATA_HOME/blockflow-studio` or `~/.local/share/blockflow-studio`. `BLOCKFLOW_DATA_DIR` (or `BLOCKFLOW_HOME`) overrides it. |
 | Output folder | `<user data>/output` unless the user chose another in the Welcome dialog or in Settings, then Files & history |
 | Providers | Kie and PiAPI, described by the capability ledger in `backend/byok/` |
+| Remote ComfyUI | Labelled workflows on the user's own RunPod pod, through its proxy address (`backend/remote_comfyui/`). It is separate from the ledger: no API key, cost estimate, MCP tool or pod control. The pod bills until the user stops it on RunPod |
 | Repository | `Hearmeman24/Blockflow-Studio` (also in `package.json` and `backend/app_update/settings.py`; `tests/test_repo_identity.py` keeps them in step) |
 
 ## Set up BlockFlow Studio for a user
@@ -159,6 +161,9 @@ backend/
   settings_store.py, settings_routes.py  allow-listed credentials and app prefs
   characters.py, character_routes.py    Characters
   prompt_writer/            Prompt Writer LLM adapters (OpenRouter, Ollama, LM Studio)
+  remote_comfyui/           the user's own ComfyUI pod on RunPod: connection, workflow manifests and
+                            their limits, readiness, runs (live progress, cancel, resume, downloads);
+                            /api/remote-comfyui/*
 custom_blocks/<slug>/       blocks shipped with the project: frontend.block.tsx (+ optional backend.block.py)
 private_blocks/<slug>/      a user's own blocks; git-ignored, same layout
 frontend/src/
@@ -324,6 +329,18 @@ def apply(body: object = Body(default=None)) -> JSONResponse:
     return JSONResponse({"ok": True, "text": prompt.rstrip() + suffix})
 ```
 
+A block that must check something before the pipeline starts (such as a
+pod) uses `useRunPreflight` (`lib/pipeline/run-preflight.ts`): all checks run
+after Run is clicked and before any block starts, so a refusal costs
+nothing. Keep the check registered while it runs, give its request a time
+limit, return every problem as a message, and change no saved value in it.
+What is known without asking anything stays a run blocker
+(`run-blockers.ts`).
+
+`suggestedUpstream` is what the add-block menu suggests first when a block
+is inserted before this one; `SUGGESTED_NEXT_BY_TYPE`
+(`lib/pipeline/block-suggestions.ts`) is what it suggests after one.
+
 Block rules: "block" is the product term (not node, step or stage); one global
 **Run Pipeline** button, no per-block run action; `execute` reads the `inputs`
 it is given, not stale state; async work honours the `AbortSignal`; multiple
@@ -359,6 +376,37 @@ runs on a provider still comes from the catalog. Every generation prompt field
 is a `MentionTextarea` (`components/byok/mention-textarea.tsx`): the mentions
 of the attached references (`mentionSegments` in `lib/byok/mentions.ts`) are
 coloured with `kindAccent(kind).mention` by a layer over the textarea.
+
+**Remote ComfyUI** (`backend/remote_comfyui/`) has its own rules. A workflow
+is usable when the pod has its label, a JSON file in ComfyUI's
+`user/default/blockflow` (schema 1, parsed strictly by `manifest.py`). The
+template keeps its labels in a root `.blockflow/` folder, outside
+`workflows/`, and copies them there at every start. Workflows saved in
+ComfyUI are never read. A label holds the API graph that runs, the inputs (each with a
+`min`, a `max` and an optional prompt `mention`; kinds it doesn't list are
+ignored; only an input with `"as": "references"`, the list of a
+`MiniMaxH3ReferencePack` node, can have a `max` above 1, and `min_files` is
+how many files it needs in total), the settings (a select can send numbers
+with `values`, as Resolution does for megapixels)
+with their hard limits, the output, the stage names, the models it needs
+and, optionally, the one Power Lora Loader (rgthree) node users control.
+That node matches names loosely, so only exact names from the pod's live
+list may reach it, and nothing the author left in its slots runs.
+A new labelled workflow needs no Studio change unless it needs a new kind of
+input, setting or output; a workflow takes at most one input of each media
+kind. Choosing a workflow in the block turns an Omni Reference Loader that
+only it uses off when the workflow takes no list of files, and the one
+directly before it back on when it does (`lib/remote-comfyui/omni-loader.ts`).
+`validation.py` is the authority on limits and rejects a value, never
+clamps it; the block repeats its checks. Everything the pod sends is
+untrusted. The pod's address is a private pref
+(`settings_store.PRIVATE_APP_PREFS`): never put it in a reply, job record,
+flow, log or error. Follow no redirects and use no environment proxy. A job is
+sent to ComfyUI at most once: its id is stored first, and a lost reply is
+settled by looking that id up. Polling decides how a job ends; the WebSocket
+only updates what is shown, and progress is of the current step, never of the
+whole job. Anything that uses the pod (a run, an upload or a cancel) needs the
+user's yes first, like a paid generation.
 
 **Adding a model or provider:** add a `ModelEntry` to `backend/byok/catalog.py`
 (types in `spec.py`), map the request in the provider adapter, test the exact
@@ -463,7 +511,7 @@ changes without asking.
 
 | Machine | Where | States |
 |---|---|---|
-| Status vocabularies shared with the frontend, and the job lifecycle (`JOB_TRANSITIONS`, `can_transition`, enforced by the job store); the generated contract is `frontend/src/lib/status/__fixtures__/status-contract.json` | `backend/statuses.py` | `JobStatus` (`QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`, `TIMED_OUT`), `ErrorKind`, `RunStatus`, `BlockResultStatus`, `UpdateState`, `StepStatus`, `StorageMode`, `BalanceStatus`, `PriceRefreshStatus`, `ReferenceCheckStatus`, `JobPhase` |
+| Status vocabularies shared with the frontend, and the job lifecycle (`JOB_TRANSITIONS`, `can_transition`, enforced by the job store); the generated contract is `frontend/src/lib/status/__fixtures__/status-contract.json` | `backend/statuses.py` | `JobStatus` (`QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`, `TIMED_OUT`), `ErrorKind`, `RunStatus`, `BlockResultStatus`, `UpdateState`, `StepStatus`, `StorageMode`, `BalanceStatus`, `PriceRefreshStatus`, `ReferenceCheckStatus`, `RemoteConnectionStatus`, `RemoteReadinessStatus`, `JobPhase` |
 | Same vocabularies, frontend side | `frontend/src/lib/status/index.ts` | one `as const` list per backend enum, plus the generation run statuses |
 | Job store (applies `can_transition`) | `backend/job_store.py` | terminal job statuses are final |
 | Job phase of an active job (memory only) | `backend/byok/service.py` | `preparing`, `submitting`, `polling`, `downloading` |
@@ -473,13 +521,15 @@ changes without asking.
 | MCP run recording (`RUN_FOR_JOB_STATUS`) | `backend/mcp_runs.py` | the saved run for each job status, or none |
 | What a job counts towards the MCP budget (`ESTIMATE_COUNTS`) | `backend/mcp_budget.py` | for each job status, when a job without a known charge counts its estimate |
 | MCP `generate` and `generate_batch` stages (`GenerateStage`) | `blockflow_mcp/tools_generation.py` | `validate`, `estimate`, `submit`, `wait` |
+| Remote ComfyUI connection (`next_connection`), workflow readiness (`next_readiness`) and the worker of one job (`next_run`, memory only) | `backend/remote_comfyui/states.py` | connection: `not_configured`, `configured`, `invalid` (the stored address fails the URL check; never used); readiness: `checking`, `ready`, `missing`, `cannot_connect`, `unavailable`; run: `preparing`, `submitting` (entered at most once), `confirming` (the reply was lost), `following`, `downloading`, `expiring`, `cancelling`, then `completed`, `failed`, `timed_out` or `cancelled` |
 | Update engine (`UPDATE_TRANSITIONS`, `STEP_TRANSITIONS`) | `backend/app_update/engine.py` | update states and step statuses |
 | Launcher outcome (`LaunchOutcome`, `EXIT_CODES`) and web interface mode (`FrontendMode`) | `app.py` | `stopped`, `server_exited`, `setup_failed`, `setup_interrupted`, `bad_port`, `port_in_use`, `build_missing`, `build_failed`; `FrontendMode`: `build` (default), `dev` (`--dev`), `prebuilt` (`--packaged`); `StopSignals` (`STOP_SIGNALS`: SIGINT, SIGTERM, SIGHUP): running, then stopping after the first signal, when later ones are ignored |
 | Launcher control files, request order, launch mode | `backend/app_update/launcher_protocol.py` | `ControlFile`, `REQUEST_ORDER`, `LaunchMode` (`dev`, `packaged`, `unknown`; `packaged` is the built web interface, from `uv run app.py` or `--packaged`; reported as `launch_mode` by `/api/app/version`) |
 | Production build of the web interface | `backend/app_update/frontend_build.py` | `BuildState`: `missing`, `stale`, `current` (the stamp next to the standalone server against a hash of the build inputs and the backend port) |
 | Install plan | `scripts/install_steps.py` | `StepReason` (incl. `build_missing`, `build_stale`), `FastMCP` outcomes |
 | Doctor checks | `scripts/doctor.py` | `STATUSES` (`ok`, `warn`, `fail`, `skip`), `CHECK_IDS` |
-| Pipeline run per tab (`transitionRun`) | `frontend/src/lib/pipeline/run-phase.ts` | `idle`, `running`, `cancelling`, `resuming` |
+| How the Remote ComfyUI block is tied to the run it shows (`nextLink`) | `frontend/src/lib/remote-comfyui/run.ts` | `none`, `runner`, `recovering` (a reload came before the submit was answered; its job is looked up, never sent again), `reattached`; the last two block a new run |
+| Pipeline run per tab (`transitionRun`) | `frontend/src/lib/pipeline/run-phase.ts` | `idle`, `checking` (only when a block that will run has a preflight, `run-preflight.ts`; nothing has started, and a refusal or Stop returns to `idle` with the previous outcome), `running`, `cancelling`, `resuming` |
 | Loop mode (`transitionLoop`) | `frontend/src/lib/pipeline/loop-mode.ts` | `off`, `looping` (awaiting a run or a restart) |
 | Run outcome (`deriveRunStatus`) | `frontend/src/lib/pipeline/run-outcome.ts` | `completed`, `partial`, `failed` |
 | Block state | `frontend/src/lib/pipeline/block-state.ts` | `BlockStatus`: `idle`, `running`, `completed`, `error`, `skipped`, `cancelled` |
@@ -601,7 +651,9 @@ is allowed only when labelled as one, with follow-up work tracked.
   its own),
   `pipeline/collapsible-section`, `pipeline/block-info-button` (rendered by the
   block card from `BlockDef.info`), `ChipTooltip`,
-  `byok/media-thumb`, and the `lib/` helpers. Add to a shared module before
+  `byok/media-thumb`, `byok/reference-badges` (input badges that add their
+  mention to a prompt), the setting chips in `byok/generation-settings`
+  (`ChoiceChip`, `SecondsStepper`, `NumberChip`), and the `lib/` helpers. Add to a shared module before
   pasting a second copy. Async state uses `useResource` / `fromSWR`
   (`lib/resource.ts`) for reads and `useMutation` (`lib/mutation.ts`) for
   writes, not hand-rolled `loading` / `error` / `saving` flags.

@@ -1,8 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useRef } from 'react'
-import { ExternalLink, Film, Image as ImageIcon, Info, Music } from 'lucide-react'
+import { ExternalLink, Info } from 'lucide-react'
 import { AlertPanel } from '@/components/alert-panel'
 import { PromptLibraryButton } from '@/components/prompt-library/prompt-library-button'
 import { BlockField } from '@/components/pipeline/block-field'
@@ -12,8 +11,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { providerIds, providerName } from '@/lib/byok/catalog'
 import { article } from '@/lib/byok/generation-blocks'
-import { kindAccent } from '@/lib/byok/kind-accent'
-import { insertMention } from '@/lib/byok/mentions'
 import type { MediaKind, ProviderCatalog } from '@/lib/byok/types'
 import { unavailableReason } from '@/lib/byok/generation-readiness'
 import { RUN_END_PANEL, isActiveRun, runError } from '@/lib/byok/generation-run-state'
@@ -22,10 +19,10 @@ import { useOptionalPipeline } from '@/lib/pipeline/pipeline-context'
 import type { BlockComponentProps, BlockWarning } from '@/lib/pipeline/registry'
 import { useHeaderWarnings } from '@/lib/pipeline/use-header-warnings'
 import { PROVIDER_REFERRALS } from '@/lib/provider-referrals'
-import { cn } from '@/lib/utils'
 import { CostEstimateChip } from './cost-chip'
 import { GenerationSettings } from './generation-settings'
 import { MentionTextarea } from './mention-textarea'
+import { ReferenceBadges, useMentionInsert } from './reference-badges'
 import { ModelSelect } from './model-select'
 import { NsfwBadge } from './nsfw-badge'
 import { ProviderSelect } from './provider-select'
@@ -248,26 +245,7 @@ function PromptField({ blockId, state, optional, maxLength }: { blockId: string;
   const label = optional ? 'Generation Prompt (optional)' : 'Generation Prompt'
   const text = state.prompt
   const over = maxLength !== null && text.length > maxLength
-  const area = useRef<HTMLTextAreaElement>(null)
-  const focusedOnce = useRef(false)
-  const pendingCaret = useRef<number | null>(null)
-
-  // Put the caret after the inserted text once the new prompt has rendered.
-  useEffect(() => {
-    const caret = pendingCaret.current
-    if (caret === null || !area.current) return
-    pendingCaret.current = null
-    area.current.focus()
-    area.current.setSelectionRange(caret, caret)
-  }, [state.prompt])
-
-  const insert = (mention: string) => {
-    const el = area.current
-    const result = insertMention(state.prompt, el?.selectionStart ?? state.prompt.length, el?.selectionEnd ?? state.prompt.length, mention, focusedOnce.current)
-    pendingCaret.current = result.caret
-    focusedOnce.current = true
-    state.setPrompt(result.value)
-  }
+  const { area, insert, onFocus } = useMentionInsert(text, state.setPrompt)
 
   const upstreamSwitch = (
     <Switch size="sm" aria-label="Use the upstream prompt" checked={state.useUpstreamPrompt} onCheckedChange={state.setUseUpstreamPrompt} />
@@ -311,50 +289,20 @@ function PromptField({ blockId, state, optional, maxLength }: { blockId: string;
           {upstreamSwitch}
         </label>
       )}
-      {state.badges.length > 0 && (
-        <div role="group" aria-label="Insert a reference" className="flex min-w-0 flex-wrap gap-1" data-testid="reference-badges">
-          {state.badges.map((badge) => (
-            <Button
-              key={badge.key}
-              type="button"
-              variant="outline"
-              size="xs"
-              title={badge.text}
-              aria-label={`Insert reference to ${badge.label}`}
-              onClick={() => insert(badge.text)}
-              className="h-6 gap-1 rounded-full pr-2 pl-0.5 text-2xs font-normal"
-            >
-              {badge.thumbnail && badge.kind === 'image' ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={badge.thumbnail} alt="" className="size-5 rounded-full object-cover" />
-              ) : (
-                <span aria-hidden className={cn('flex size-5 items-center justify-center rounded-full', kindAccent(badge.kind).chip)}>
-                  <BadgeIcon kind={badge.kind} />
-                </span>
-              )}
-              {badge.label}
-            </Button>
-          ))}
-        </div>
-      )}
+      <ReferenceBadges badges={state.badges} onInsert={insert} />
       <MentionTextarea
         ref={area}
         id={id}
         value={text}
         mentions={state.badges}
         aria-invalid={over || undefined}
-        onFocus={() => { focusedOnce.current = true }}
+        onFocus={onFocus}
         onChange={(e) => state.setPrompt(e.target.value)}
         placeholder={optional ? 'Optional for this model' : 'Describe what to generate'}
         className="min-h-20 resize-y text-xs"
       />
     </BlockField>
   )
-}
-
-function BadgeIcon({ kind }: { kind: MediaKind }) {
-  const Icon = kind === 'video' ? Film : kind === 'audio' ? Music : ImageIcon
-  return <Icon className="size-3" />
 }
 
 /** Provider messages that repeat the header status and add nothing. */

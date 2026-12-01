@@ -24,7 +24,7 @@ export const blockDef: BlockDef = {
   size: 'huge',
   role: 'video',
   canStart: true,
-  suggestedUpstream: ['omniReferenceLoader', 'loadCharacter'],
+  suggestedUpstream: ['omniReferenceLoader', 'loadCharacter', 'promptWriter'],
   suggestedDownstream: ['videoViewer'],
   inputs: [
     { name: 'text', kind: PORT_TEXT, required: false },
