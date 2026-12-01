@@ -91,6 +91,9 @@ export function WorkflowSection({ block, podKey, link, reread, notice, setNotice
   useEffect(() => setPodState(podState), [setPodState, podState])
 
   const loaded = list.kind === 'ready'
+  // Only then is the template the problem: a pod that can't be read may have workflows.
+  const noWorkflows = loaded && !list.data.incomplete && list.data.workflows.length === 0
+    && !unreachable && readiness.kind !== 'error'
   const workflow = loaded ? list.data.workflows.find((w) => w.id === workflowId) ?? null : null
   const drafts = workflow ? workflowSettings(settings, workflow.id) : {}
   const loraProblems = workflow?.loras ? loraErrors(rows, workflow.loras, workflows.loras) : null
@@ -206,6 +209,7 @@ export function WorkflowSection({ block, podKey, link, reread, notice, setNotice
       <WorkflowPicker
         list={list}
         refreshState={refreshState}
+        noWorkflows={noWorkflows}
         value={workflowId}
         onChange={chooseWorkflow}
         onRefresh={refresh}
@@ -216,7 +220,8 @@ export function WorkflowSection({ block, podKey, link, reread, notice, setNotice
           <Button type="button" variant="outline" size="xs" onClick={refreshAfterChange}>Refresh</Button>
         </AlertPanel>
       )}
-      {workflows.showReadiness && <WorkflowReadiness readiness={readiness} onRecheck={recheck} />}
+      {/* The picker already says why nothing can run. */}
+      {workflows.showReadiness && !noWorkflows && <WorkflowReadiness readiness={readiness} onRecheck={recheck} />}
       {workflow && (
         <>
           <MediaNotes workflow={workflow} inputs={inputs} hasSource={hasSource} errorFor={issues.errorFor} />

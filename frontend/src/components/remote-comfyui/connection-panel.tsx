@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import type { RemoteConnection } from '@/lib/remote-comfyui/types'
 import type { RemoteConnectionHandle } from '@/lib/remote-comfyui/use-remote-connection'
 import { FieldError } from './field-error'
+import { TemplateLink } from './template-link'
 
 interface ConnectionPanelProps {
   connection: RemoteConnection
@@ -108,6 +109,10 @@ function ConnectForm({ save, onSaved, children }: {
           {children}
         </div>
         <FieldError id={errorId} message={error} />
+        <p className="text-2xs text-muted-foreground">
+          Use a pod from a compatible template, not just any ComfyUI pod.
+        </p>
+        <TemplateLink />
       </BlockField>
     </form>
   )
