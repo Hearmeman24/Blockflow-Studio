@@ -20,6 +20,7 @@ from blockflow_mcp import (
     tools_account,
     tools_catalog,
     tools_characters,
+    tools_comfyui,
     tools_generation,
     tools_jobs,
     tools_runs,
@@ -31,7 +32,8 @@ SERVER_NAME = "blockflow-studio"
 
 INSTRUCTIONS = """\
 BlockFlow Studio generates images and videos through the user's own Kie and
-PiAPI accounts, via the BlockFlow Studio app running on this computer.
+PiAPI accounts, and runs ComfyUI workflows on their own RunPod pod, via the
+BlockFlow Studio app running on this computer.
 
 Workflow: list_models -> get_model (prompt rules, references, durations,
 resolutions, settings) -> estimate_cost -> generate (wait=true, or
@@ -59,7 +61,14 @@ not be read). The app refuses a generation that does not fit every limit, or
 that has no cost estimate while a limit is set, before anything is sent. Only
 the user can change the limits, in the app's Settings.
 
-Only these modes exist: text_to_image, image_to_image, text_to_video,
+ComfyUI is separate from the models above: list_comfyui_workflows ->
+check_comfyui_workflow -> ask the user -> run_comfyui_workflow, then the same
+job tools. It USES THE USER'S RUNPOD POD, which bills by time while it is on.
+There is no estimate, and no cost cap or mcp_budget covers it. Ask before
+EVERY run, and set user_approved only after a yes to that run. Never run a
+workflow again after a result that carries a job_id.
+
+For generate and generate_batch, only these modes exist: text_to_image, image_to_image, text_to_video,
 image_to_video, omni_reference_to_video. References are image, video or audio
 files given as an absolute path, an /outputs/... app path, a public http(s)
 URL, or a saved character's file. Sound is one kind, audio (a voice is an
@@ -85,7 +94,7 @@ result to a character in any mode; it only links. In generate references use
 "<file label or media id>"} for a specific file."""
 
 TOOL_GROUPS: list[ModuleType] = [tools_catalog, tools_generation, tools_jobs, tools_account, tools_runs,
-                                 tools_characters]
+                                 tools_characters, tools_comfyui]
 
 
 def tool_functions() -> list[Any]:

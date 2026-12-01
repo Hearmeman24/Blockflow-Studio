@@ -22,7 +22,7 @@ bugs, and report them (see [Beta status](#beta-status)).
 | User data | settings database (keys), jobs, runs, flows. Default: macOS `~/Library/Application Support/BlockFlow Studio`, Windows `%LOCALAPPDATA%\BlockFlow Studio`, Linux `$XDG_DATA_HOME/blockflow-studio` or `~/.local/share/blockflow-studio`. `BLOCKFLOW_DATA_DIR` (or `BLOCKFLOW_HOME`) overrides it. |
 | Output folder | `<user data>/output` unless the user chose another in the Welcome dialog or in Settings, then Files & history |
 | Providers | Kie and PiAPI, described by the capability ledger in `backend/byok/` |
-| Remote ComfyUI | Labelled workflows on the user's own RunPod pod, through its proxy address (`backend/remote_comfyui/`). It is separate from the ledger: no API key, cost estimate, MCP tool or pod control. The pod bills until the user stops it on RunPod |
+| Remote ComfyUI | Labelled workflows on the user's own RunPod pod, through its proxy address (`backend/remote_comfyui/`). It is separate from the ledger: no API key, cost estimate, budget or pod control. MCP runs one only with the user's yes (`blockflow_mcp/tools_comfyui.py`). The pod bills until the user stops it on RunPod |
 | Repository | `Hearmeman24/Blockflow-Studio` (also in `package.json` and `backend/app_update/settings.py`; `tests/test_repo_identity.py` keeps them in step) |
 
 ## Set up BlockFlow Studio for a user
@@ -200,6 +200,7 @@ README.md, AGENTS.md        the only documentation shipped with the repository
 - Estimate the cost and tell the user before anything that spends credits.
 
 **Ask first**
+- Every MCP `run_comfyui_workflow`: the pod bills by time, and no budget covers it.
 - Anything that spends provider credits, including MCP `generate` and
   `generate_batch`, the generation submit routes and a pipeline run with a
   generation block.

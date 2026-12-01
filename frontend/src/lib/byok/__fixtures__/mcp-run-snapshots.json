@@ -204,5 +204,60 @@
         "type": "videoViewer"
       }
     ]
+  },
+  "workflow": {
+    "name": "MCP Run",
+    "version": 1,
+    "schema_version": 6,
+    "created_at": "2026-11-15T13:22:51.000Z",
+    "blocks": [
+      {
+        "type": "omniReferenceLoader",
+        "config": {
+          "video_items": [],
+          "image_items": [
+            {
+              "id": "mcp-fx-comfy-image-0",
+              "label": "face.png",
+              "status": "ready",
+              "local": "/outputs/face.png"
+            }
+          ],
+          "audio_items": [
+            {
+              "id": "mcp-fx-comfy-audio-0",
+              "label": "beat.mp3",
+              "status": "ready",
+              "local": "/outputs/beat.mp3"
+            }
+          ]
+        }
+      },
+      {
+        "type": "remoteComfyui",
+        "config": {
+          "workflow_id": "minimax-h3-r2v",
+          "prompt": "a fox",
+          "use_upstream_prompt": false,
+          "settings": {
+            "minimax-h3-r2v": {
+              "duration": 5,
+              "seed": null
+            }
+          },
+          "loras": {
+            "minimax-h3-r2v": [
+              {
+                "name": "a.safetensors",
+                "strength": 0.5
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "videoViewer"
+      }
+    ]
   }
 }

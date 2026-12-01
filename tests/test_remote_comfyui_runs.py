@@ -36,7 +36,7 @@ from remote_comfyui_fakes import (
     unkeyed_names,
 )
 
-from backend import db, job_routes, job_store, output_folder, settings_store
+from backend import db, job_routes, job_store, mcp_budget, output_folder, settings_store
 from backend.byok import service as byok_service
 from backend.remote_comfyui import PROVIDER, connection, routes, service
 from backend.remote_comfyui.client import HttpResponse, PodError
@@ -225,6 +225,30 @@ def test_the_job_record_has_what_artifacts_needs_and_no_graph(env):
     assert request["output"] == {"node": "119", "kind": "video"}
     assert request["stages"] == manifest()["stages"]
     assert "class_type" not in json.dumps(request)
+
+
+def test_an_mcp_run_records_what_its_artifacts_run_needs(env):
+    finish_after(env)
+    character = "char_" + "0" * 32
+    settings = {"aspect_ratio": RATIOS[6], "duration": 7, "seed": None}
+    job = env.run(source="mcp", label=" Night ", character_id=character, settings=settings)
+    request = job["request"]
+    assert job["source"] == "mcp"
+    assert (request["label"], request["character_id"], request["prompt"]) == ("Night", character, "A café at night")
+    assert request["references"] == [{"kind": "image", "local": env.payload()["inputs"]["image"]}]
+    # The drawn seed is in what ran, and a restored flow draws a new one.
+    assert request["chosen_settings"] == settings and isinstance(request["settings"]["seed"], int)
+    assert mcp_budget.counted_usd(job) == 0  # the budget does not cover pod time
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"source": "other"}, "source"), ({"source": "mcp", "label": " "}, "label"),
+    ({"source": "mcp", "label": "x" * 201}, "label"), ({"source": "mcp", "character_id": "Mia"}, "character_id"),
+])
+def test_a_bad_source_label_or_character_makes_no_job(env, changes, field):
+    r = env.post(**changes)
+    assert (r.status_code, [i["field"] for i in r.json()["issues"]]) == (422, [field])
+    assert env.pod.prompts == []
 
 
 def test_an_option_with_a_number_sends_it_and_the_record_keeps_the_option(env):

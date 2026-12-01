@@ -9,7 +9,9 @@
                              pod, digest, loras: [name] or null, loras_truncated}}
   POST   /api/remote-comfyui/runs
          {"workflow_id", "inputs": {name: text, or one /outputs/ path}, "settings": {name: value},
-          "loras"?: [{"name", "strength"}], "client_request_id"?, "pod"?, "digest"?} -> {ok, job}
+          "loras"?: [{"name", "strength"}], "client_request_id"?, "pod"?, "digest"?,
+          "source"?: "pipeline" (the default) or "mcp", "label"?, "character_id"?} -> {ok, job}
+         The label and character are for the run that backend/mcp_runs.py saves for an MCP job.
          422 validation, with `issues` whose field is "inputs.<name>", "settings.<name>",
          "loras", "loras.<index>.name" or "loras.<index>.strength";
          409 not_ready, with `readiness`; 409 conflict; 409 changed, when `pod` or

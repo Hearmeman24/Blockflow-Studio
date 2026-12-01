@@ -78,6 +78,8 @@ RECONNECT_FIRST_S = 1.0
 RECONNECT_MAX_S = 30.0
 MAX_WORKERS = 8
 MAX_CLIENT_REQUEST_ID = 200
+MAX_RUN_LABEL = 200           # as in byok.service
+MCP_SOURCE = "mcp"
 MODE = "workflow"
 OUTPUT_SUBDIR = "remote_comfyui"
 
@@ -119,6 +121,7 @@ _INPUT_EXTENSIONS: Mapping[str, frozenset[str]] = {
 }
 _WORKFLOW_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _CLIENT_ID = re.compile(r"[0-9a-f]{32}")
+_CHARACTER_ID = re.compile(r"char_[0-9a-f]{32}")
 
 
 # ------------------------------------------------------------------ submit
@@ -157,9 +160,11 @@ class Plan:
     settings: Mapping[str, Any]
     loras: Sequence[Mapping[str, Any]]
     client_request_id: str | None
+    mcp: Mapping[str, Any] | None = None  # what backend/mcp_runs.py needs: an MCP job has no saved flow
 
     def record(self) -> dict[str, Any]:
         return {
+            **(self.mcp or {}),
             "workflow_id": self.manifest.id,
             "workflow_version": self.manifest.version,
             "workflow_title": self.manifest.title,
@@ -227,6 +232,34 @@ def _parse(payload: Any) -> tuple[str, str | None]:
     if issues:
         raise _invalid(issues)
     return workflow_id, request_id.strip() if request_id else None
+
+
+def _origin(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """(the job's source, the label and character of its run), or raises
+    ``RunRefused``. The rules are those of ``byok.service``."""
+    source, label, character = payload.get("source"), payload.get("label"), payload.get("character_id")
+    source = "pipeline" if source is None else source
+    issues = []
+    if source not in job_store.JOB_SOURCES:
+        issues.append(_issue("source", "invalid", f"'source' must be one of {', '.join(job_store.JOB_SOURCES)}."))
+    if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > MAX_RUN_LABEL):
+        issues.append(_issue("label", "invalid",
+                             f"'label' must be a non-empty string of at most {MAX_RUN_LABEL} characters."))
+    if character is not None and not (isinstance(character, str) and _CHARACTER_ID.fullmatch(character)):
+        issues.append(_issue("character_id", "invalid", "'character_id' must be a character id (char_...)."))
+    if issues:
+        raise _invalid(issues)
+    run = {"label": label.strip() if label else None, "character_id": character}
+    return source, {k: v for k, v in run.items() if v is not None}
+
+
+def _mcp_record(checked: "Checked", run: Mapping[str, Any]) -> dict[str, Any]:
+    """``chosen_settings`` has no drawn seed, so a restored flow draws a new one."""
+    specs = checked.manifest.inputs
+    prompt = next((checked.inputs.get(s.name) for s in specs if s.kind == "text"), None)
+    return {**run, "prompt": prompt or "", "chosen_settings": dict(checked.settings),
+            "references": [{"kind": s.kind, "local": file} for s in specs if s.kind != "text"
+                           for file in files_of(checked.inputs.get(s.name))]}
 
 
 def _existing(workflow_id: str, request_id: str | None) -> dict[str, Any] | None:
@@ -335,6 +368,7 @@ def validate(payload: Any) -> dict[str, Any]:
 def submit(payload: Any) -> dict[str, Any]:
     """Waits on the pod for its readiness check: call it in a worker thread."""
     workflow_id, request_id = _parse(payload)
+    source, run = _origin(payload)
     if "pending_inputs" in payload:
         raise _invalid([_issue("pending_inputs", "unknown", "A run needs all its inputs: 'pending_inputs' is only "
                                                             "for the check before it.")])
@@ -350,12 +384,13 @@ def submit(payload: Any) -> dict[str, Any]:
             settings[control.name] = choose_seed(control.min, control.max)
 
     plan = Plan(Target(checked.pod, str(uuid.uuid4()), uuid.uuid4().hex, manifest.output.node, manifest.output.kind,
-                       manifest.stages), manifest, checked.inputs, settings, checked.loras, request_id)
+                       manifest.stages), manifest, checked.inputs, settings, checked.loras, request_id,
+                _mcp_record(checked, run) if source == MCP_SOURCE else None)
     with _submit_lock:
         existing = _existing(workflow_id, request_id)  # the same click, checked meanwhile
         if existing is not None:
             return existing
-        job = job_store.get_store().create_job(source="pipeline", provider=PROVIDER, model=manifest.id, mode=MODE,
+        job = job_store.get_store().create_job(source=source, provider=PROVIDER, model=manifest.id, mode=MODE,
                                                request=plan.record(), message="Queued")
         _start(job["job_id"], plan)
     return job

@@ -13,6 +13,7 @@ TERMINAL = ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT")
 STATUSES = ("QUEUED", "RUNNING", *TERMINAL)
 # Statuses the backend saves an Artifacts run for (backend/mcp_runs.py).
 # tests/test_mcp_status_contract.py keeps these equal to backend/statuses.py.
+COMFYUI = "remote_comfyui"  # backend/remote_comfyui PROVIDER
 RUN_RECORDED = ("COMPLETED", "FAILED", "TIMED_OUT")
 SOURCES = ("mcp", "pipeline")
 POLL_INTERVAL_S = 3.0
@@ -85,6 +86,8 @@ def summarize(job: dict[str, Any], *, roots: list[Path] | None = None) -> dict[s
         summary["batch_id"] = request["batch_id"]
     if isinstance(request.get("params"), dict) and isinstance(request["params"].get("prompt"), str):
         summary["prompt"] = request["params"]["prompt"]
+    elif isinstance(request.get("prompt"), str):  # a ComfyUI job
+        summary["prompt"] = request["prompt"]
     if job.get("source") == "mcp" and job.get("status") in RUN_RECORDED:
         summary["artifacts_run_id"] = f"run-mcp-{job.get('job_id')}"
     return summary
@@ -158,7 +161,8 @@ def wait_for_jobs(job_ids: list[str], timeout_s: float = DEFAULT_TIMEOUT_S) -> d
 def cancel_job(job_id: str) -> dict[str, Any]:
     """Cancel a queued or running job. BlockFlow stops following it and will not
     download the result. If the provider already accepted the task it may still
-    finish it and bill your account: most providers offer no cancel. A job that
+    finish it and bill your account: most providers offer no cancel. For a
+    ComfyUI job, BlockFlow also asks the pod to stop it, but the pod stays on. A job that
     has already finished is returned unchanged."""
     if not isinstance(job_id, str) or not job_id.strip():
         raise ToolFailure("invalid_job_id", "'job_id' is required.")
@@ -166,6 +170,10 @@ def cancel_job(job_id: str) -> dict[str, Any]:
     if status == 404:
         raise ToolFailure("not_found", f"No job with id {job_id!r}. Use list_jobs to see the ids.")
     job = checked(status, body, "Cancelling the job")["job"]
+    if job.get("provider") == COMFYUI:
+        return {"ok": True, "job": summarize(job),
+                "note": "If the job was still active, BlockFlow is asking the pod to stop it: job_status says whether "
+                        "the pod confirmed. The pod stays on, and RunPod bills it until the user stops it there."}
     note = ("The provider may still finish and bill this task; BlockFlow will not download it."
             if job.get("remote_job_id") else "The request had not reached the provider, so nothing was billed.")
     return {"ok": True, "job": summarize(job), "note": note}

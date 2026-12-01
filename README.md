@@ -96,8 +96,9 @@ a ComfyUI pod you start on RunPod:
 
 - **RunPod charges while the pod is on**, also between runs. BlockFlow can't
   stop the pod, so stop it on RunPod when you're done. Storage can still cost
-  money after that. The block gives no cost estimate, and Remote ComfyUI isn't
-  available through the MCP server.
+  money after that. There is no cost estimate. Agents can run workflows
+  through the MCP server and are told to ask you before each run, but MCP
+  budgets don't cover pod time.
 - **RunPod's address has no sign-in:** anyone who has it can use your pod. Keep
   it private. BlockFlow stores it on your computer, not in flows, and shows only
   part of the pod's ID. Anyone who can open your BlockFlow can also use the pod

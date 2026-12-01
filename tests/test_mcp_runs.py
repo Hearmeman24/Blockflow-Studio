@@ -57,6 +57,19 @@ def _job(mode="text_to_image", *, status="COMPLETED", provider="kie", model="see
     }
 
 
+def _comfyui_job(refs, inputs, **extra):
+    job = _job("workflow", job_id="fx-comfy", provider="remote_comfyui", model="minimax-h3-r2v",
+               refs=refs, outputs=[{"kind": "video", "url": "/outputs/remote_comfyui/fx_1.mp4",
+                                    "local_url": "/outputs/remote_comfyui/fx_1.mp4"}], **extra)
+    job["request"] = {
+        "workflow_id": "minimax-h3-r2v", "workflow_title": "MiniMax H3 Reference to Video", "workflow_version": 1,
+        "inputs": inputs, "references": list(refs), "prompt": "a fox",
+        "settings": {"duration": 5, "seed": 42}, "chosen_settings": {"duration": 5, "seed": None},
+        "loras": [{"name": "a.safetensors", "strength": 0.5}], "output": {"node": "119", "kind": "video"},
+    }
+    return job
+
+
 # Fixture jobs: one per mode, covering every loader list and both frame roles.
 FIXTURE_JOBS = {
     "text_to_image": _job("text_to_image", job_id="fx-t2i",
@@ -81,6 +94,9 @@ FIXTURE_JOBS = {
               {"kind": "voice", "local": "/outputs/anna.wav", "role": "reference", "name": "Anna"}],
         params={"prompt": "@image1 dances like @video1 while Anna sings", "duration": 5, "settings": {}},
         label="Omni test"),
+    "workflow": _comfyui_job([{"kind": "image", "local": "/outputs/face.png"},
+                              {"kind": "audio", "local": "/outputs/beat.mp3"}],
+                             {"prompt": "a fox", "images": ["/outputs/face.png"], "audio": ["/outputs/beat.mp3"]}),
 }
 
 
@@ -100,6 +116,33 @@ def temp_db(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------------------ snapshot
+
+
+@pytest.mark.parametrize("refs,inputs,blocks", [
+    ([], {"prompt": "a fox"}, ["remoteComfyui", "videoViewer"]),
+    ([{"kind": "image", "local": "/outputs/a.png"}], {"image": "/outputs/a.png"},
+     ["uploadImageToTmpfiles", "remoteComfyui", "videoViewer"]),
+    ([{"kind": "image", "local": "/outputs/a.png"}], {"images": ["/outputs/a.png"]},
+     ["omniReferenceLoader", "remoteComfyui", "videoViewer"]),
+])
+def test_a_comfyui_job_gets_a_run_with_its_record(temp_db, refs, inputs, blocks):
+    job = _comfyui_job(refs, inputs)
+    run = mcp_runs.build_run(job)
+    assert run["status"] == "completed" and run["name"].startswith("MCP — MiniMax H3 Reference to Video — ")
+    assert [b["type"] for b in run["flow_snapshot"]["blocks"]] == blocks
+    made, viewer = run["block_results"][-2:]
+    assert made["outputs"]["video"]["value"]["local"] == "/outputs/remote_comfyui/fx_1.mp4"
+    assert made["outputs"]["metadata"]["value"]["settings"] == {"duration": 5, "seed": 42}
+    assert list(viewer["outputs"]) == ["video"]
+    assert mcp_runs.save_run_for_job(job) is True and mcp_runs.save_run_for_job(job) is False
+
+
+def test_a_comfyui_job_that_failed_or_has_no_output_kind(temp_db):
+    failed = _comfyui_job([], {}, status="FAILED", error={"message": "The pod ran out of GPU memory."})
+    run = mcp_runs.build_run({**failed, "outputs": []})
+    assert run["status"] == "failed" and run["block_results"][0]["error"] == "The pod ran out of GPU memory."
+    del failed["request"]["output"]
+    assert mcp_runs.build_run(failed) is None
 
 
 def test_snapshot_fixture_matches_builder():

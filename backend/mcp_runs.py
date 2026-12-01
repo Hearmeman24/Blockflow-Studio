@@ -15,7 +15,8 @@ fails at import until it is given a row.
 
 Each run has the id ``run-mcp-<job_id>`` (the prefix the Artifacts MCP filter
 matches), the same ``block_results`` shape the pipeline produces, and a
-``flow_snapshot`` that Restore opens as a working pipeline: the loader that
+``flow_snapshot`` that Restore opens as a working pipeline (a ComfyUI job gets
+the Remote ComfyUI block, see ``_layout``): the loader that
 holds the references, the matching generation block with provider, model,
 prompt and settings, and the matching viewer.
 
@@ -47,6 +48,7 @@ from urllib.parse import unquote, urlsplit
 
 from backend import db, job_store
 from backend.byok.spec import canonical_kind
+from backend.remote_comfyui import PROVIDER as REMOTE_COMFYUI
 from backend.statuses import BlockResultStatus, JobStatus, RunStatus
 
 logger = logging.getLogger(__name__)
@@ -89,6 +91,7 @@ GENERATION_BLOCKS: dict[str, tuple[str, str, str, tuple[str, str] | None]] = {
     "omni_reference_to_video": ("omniReferenceToVideo", "Omni Reference to Video", "video", OMNI_LOADER),
 }
 OMNI_KEYS = {"video": "video_items", "image": "image_items", "audio": "audio_items"}
+COMFYUI_BLOCK = ("remoteComfyui", "Remote ComfyUI")
 REF_KINDS = {"image": "image-ref", "video": "video-ref", "audio": "audio-ref"}
 _FRAME_ORDER = {"first_frame": 0, "last_frame": 1}
 _ITEM_NUMBERS = ("size_bytes", "width", "height", "duration_s")
@@ -171,6 +174,52 @@ def _loader_config(job: Mapping[str, Any], loader: tuple[str, str]) -> dict[str,
     return {"items": _items(job_id, refs, "image")}
 
 
+def _is_comfyui(job: Mapping[str, Any]) -> bool:
+    return job.get("provider") == REMOTE_COMFYUI
+
+
+def _layout(job: Mapping[str, Any]) -> tuple[str, str, str, tuple[str, str] | None] | None:
+    """The job's row of ``GENERATION_BLOCKS``, or one made from a ComfyUI
+    job's own record. None when the job cannot be shown as a pipeline."""
+    if not _is_comfyui(job):
+        return GENERATION_BLOCKS.get(str(job.get("mode")))
+    request = job.get("request") or {}
+    output = request.get("output")
+    kind = output.get("kind") if isinstance(output, Mapping) else None
+    if kind not in VIEWERS:
+        return None
+    inputs = request.get("inputs")
+    several = isinstance(inputs, Mapping) and any(isinstance(v, list) for v in inputs.values())
+    refs = _references(job)
+    if not refs:
+        loader = None
+    else:
+        loader = OMNI_LOADER if several or any(r.get("kind") != "image" for r in refs) else IMAGE_LOADER
+    return (*COMFYUI_BLOCK, kind, loader)
+
+
+def _comfyui_config(job: Mapping[str, Any]) -> dict[str, Any]:
+    """The Remote ComfyUI block's saved config: settings and LoRAs are kept by workflow."""
+    request = job.get("request") or {}
+    workflow_id = str(job.get("model"))
+    return {
+        "workflow_id": workflow_id,
+        "prompt": request.get("prompt") or "",
+        "use_upstream_prompt": False,
+        "settings": {workflow_id: dict(request.get("chosen_settings") or {})},
+        "loras": {workflow_id: [dict(lora) for lora in request.get("loras") or []]},
+    }
+
+
+def _comfyui_metadata(job: Mapping[str, Any]) -> dict[str, Any]:
+    """Mirror of frontend lib/remote-comfyui/run.ts recordOfJob."""
+    request = job.get("request") or {}
+    return {"job_id": job.get("job_id"), "workflow_id": job.get("model"),
+            "workflow_title": request.get("workflow_title") or job.get("model"),
+            "workflow_version": request.get("workflow_version"), "prompt": request.get("prompt") or "",
+            "settings": request.get("settings") or {}, "loras": request.get("loras") or []}
+
+
 def _loader_has_items(config: Mapping[str, list[Any]]) -> bool:
     return any(config.values())
 
@@ -207,13 +256,17 @@ def _iso(epoch: Any) -> str:
 def build_flow_snapshot(job: Mapping[str, Any]) -> dict[str, Any]:
     """A saved flow (frontend SavedFlow, current schema) that rebuilds the job
     as a pipeline: [loader] -> generation block -> viewer."""
-    gen_type, _gen_label, output_kind, loader = GENERATION_BLOCKS[str(job.get("mode"))]
+    layout = _layout(job)
+    if layout is None:
+        raise ValueError("this job cannot be shown as a pipeline")
+    gen_type, _gen_label, output_kind, loader = layout
     blocks: list[dict[str, Any]] = []
     if loader is not None:
         config = _loader_config(job, loader)
         if _loader_has_items(config):
             blocks.append({"type": loader[0], "config": config})
-    blocks.append({"type": gen_type, "config": _generation_config(job)})
+    blocks.append({"type": gen_type, "config": _comfyui_config(job) if _is_comfyui(job)
+                   else _generation_config(job)})
     blocks.append({"type": VIEWERS[output_kind][0]})
     return {
         "name": "MCP Run",
@@ -286,7 +339,8 @@ def _run_name(job: Mapping[str, Any]) -> str:
         when = datetime.fromtimestamp(float(job.get("created_at")), tz=timezone.utc).astimezone()
     except (TypeError, ValueError, OverflowError, OSError):
         when = datetime.now().astimezone()
-    return f"MCP — {_model_name(job.get('model'))} — {when.strftime('%b %d %I:%M %p')}"
+    name = (_comfyui_metadata(job)["workflow_title"] if _is_comfyui(job) else _model_name(job.get("model")))
+    return f"MCP — {name} — {when.strftime('%b %d %I:%M %p')}"
 
 
 def build_run(job: Any) -> dict[str, Any] | None:
@@ -299,10 +353,11 @@ def build_run(job: Any) -> dict[str, Any] | None:
     except ValueError:
         return None
     planned = RUN_FOR_JOB_STATUS[status]
-    if planned is None or job.get("mode") not in GENERATION_BLOCKS:
+    layout = _layout(job)
+    if planned is None or layout is None:
         return None
     snapshot = build_flow_snapshot(job)
-    gen_type, gen_label, output_kind, loader = GENERATION_BLOCKS[job["mode"]]
+    gen_type, gen_label, output_kind, loader = layout
     refs = _output_refs(job, output_kind) if planned == RunStatus.COMPLETED else []
     ok = bool(refs)
 
@@ -324,10 +379,13 @@ def build_run(job: Any) -> dict[str, Any] | None:
             gen["error"] = f"The job finished but returned no {output_kind} output."
         else:
             gen["error"] = str(error.get("message") or job.get("message") or "The job finished without an output.")
+    viewed = dict(gen["outputs"])
+    if ok and _is_comfyui(job):
+        gen["outputs"]["metadata"] = {"kind": "metadata", "value": _comfyui_metadata(job)}
     results.append(gen)
     viewer_type, viewer_label = VIEWERS[output_kind]
     results.append({"block_index": len(results), "block_type": viewer_type, "block_label": viewer_label,
-                    "status": BlockResultStatus.COMPLETED if ok else BlockResultStatus.SKIPPED, "outputs": dict(gen["outputs"])})
+                    "status": BlockResultStatus.COMPLETED if ok else BlockResultStatus.SKIPPED, "outputs": viewed})
 
     duration_ms = None
     try:

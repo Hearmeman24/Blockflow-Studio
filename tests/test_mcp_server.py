@@ -21,7 +21,7 @@ EXPECTED = {
     "list_models", "get_model", "estimate_cost", "validate_generation", "generate", "generate_batch",
     "job_status", "wait_for_jobs", "cancel_job", "list_jobs", "get_balances",
     "list_runs", "get_run", "search_prompts", "list_characters", "get_character",
-    "create_character",
+    "create_character", "list_comfyui_workflows", "check_comfyui_workflow", "run_comfyui_workflow",
 }
 REMOVED = {"create_set", "list_sets", "add_to_set", "submit_jobs", "submit_batch", "cancel_jobs",
            "inspect_workflow", "list_loras", "submit_seedream"}
@@ -67,9 +67,10 @@ def test_reference_kinds_are_image_video_audio():
 
 def test_only_the_generate_tools_spend_and_read_only_flags():
     by_name = {fn.__name__: fn.mcp_annotations for fn in server.tool_functions()}
-    assert [n for n, a in by_name.items() if a["openWorldHint"]] == ["generate", "generate_batch"]
+    assert [n for n, a in by_name.items() if a["openWorldHint"]] == [
+        "generate", "generate_batch", "run_comfyui_workflow"]
     assert {n for n, a in by_name.items() if not a["readOnlyHint"]} == {
-        "generate", "generate_batch", "cancel_job", "create_character"}
+        "generate", "generate_batch", "cancel_job", "create_character", "run_comfyui_workflow"}
     assert by_name["list_characters"]["readOnlyHint"] and by_name["get_character"]["readOnlyHint"]
 
 
