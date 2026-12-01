@@ -18,6 +18,7 @@ import {
   type SourceMode,
 } from './types'
 import {
+  type PortDef,
   type PortKind,
   type BlockExecuteResult,
   type NodeTypeDef,
@@ -282,6 +283,49 @@ function getAdvertisedOutputKinds(
   }
 
   return new Set(def.outputs.map((port) => canonicalizePortKind(port.kind)))
+}
+
+/**
+ * Per block, the kinds it lists as outputs but cannot give: it only passes them
+ * on (`forwards`, e.g. Image Loader's text), and no block before it provides
+ * them. The add-block menu does not use this: a new block before it can.
+ */
+function getUnfedKinds(blocks: PipelineBlock[], hints?: Record<string, string>): Array<Set<PortKind>> {
+  const unfed: Array<Set<PortKind>> = []
+  const provided = new Set<PortKind>()
+  blocks.forEach((block, index) => {
+    const own = new Set<PortKind>()
+    const def = getBlockDef(block.type)
+    if (block.type === 'hitl') {
+      // It gives what the block before it gives (see getAdvertisedOutputKinds).
+      for (const kind of unfed[findLastEnabledIndex(blocks, index)] ?? []) own.add(kind)
+    } else if (def) {
+      const isUnfed = (port: PortDef) => (def.forwards ?? []).some((forward) => {
+        if (forward.toOutput !== port.name || forward.when === 'always') return false
+        const input = def.inputs.find((candidate) => candidate.name === forward.fromInput)
+        return input !== undefined && !provided.has(canonicalizePortKind(input.kind))
+      })
+      const working = new Set(def.outputs.filter((port) => !isUnfed(port)).map((port) => canonicalizePortKind(port.kind)))
+      for (const port of def.outputs) {
+        const kind = canonicalizePortKind(port.kind)
+        if (!working.has(kind)) own.add(kind)
+      }
+    }
+    unfed.push(own)
+    if (block.disabled) return
+    for (const kind of getAdvertisedOutputKinds(blocks, index, hints)) {
+      if (!own.has(kind)) provided.add(kind)
+    }
+  })
+  return unfed
+}
+
+/** The kinds each block can really give, by index. */
+function getProvidedOutputKinds(blocks: PipelineBlock[], hints?: Record<string, string>): Array<PortKind[]> {
+  const unfed = getUnfedKinds(blocks, hints)
+  return blocks.map((_, index) => (
+    [...getAdvertisedOutputKinds(blocks, index, hints)].filter((kind) => !unfed[index].has(kind))
+  ))
 }
 
 function getRequiredInputNames(type: string): Set<string> {
@@ -581,15 +625,17 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
   const buildAccumulatorFromAncestors = useCallback(
     (ancestors: PipelineBlock[], states: Map<string, BlockState>): Accumulator => {
       const acc: Accumulator = new Map()
-      for (const block of ancestors) {
+      const unfed = getUnfedKinds(ancestors, outputHints)
+      for (const [index, block] of ancestors.entries()) {
         if (block.disabled) continue
         const state = states.get(block.id)
         if (!state) continue
         const def = getNodeType(block.type)
         if (!def) continue
         for (const port of def.outputs) {
-          if (state.outputs[port.name] !== undefined) {
-            const kind = canonicalizePortKind(port.kind)
+          const kind = canonicalizePortKind(port.kind)
+          // A value passed on in an earlier run, whose source is gone, is not used.
+          if (state.outputs[port.name] !== undefined && !unfed[index].has(kind)) {
             const entries = acc.get(kind) ?? []
             entries.push({ blockId: block.id, value: state.outputs[port.name] })
             acc.set(kind, entries)
@@ -598,7 +644,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       }
       return acc
     },
-    [],
+    [outputHints],
   )
 
   // Build a lightweight producer map from a block's ancestors (tree-aware)
@@ -606,17 +652,13 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
   const buildProducerMapFromAncestors = useCallback(
     (ancestors: PipelineBlock[]): Map<string, UpstreamProducer[]> => {
       const map = new Map<string, UpstreamProducer[]>()
+      const providedKinds = getProvidedOutputKinds(ancestors, outputHints)
       for (let i = 0; i < ancestors.length; i++) {
         const block = ancestors[i]
         if (block.disabled) continue
         const def = getNodeType(block.type)
         if (!def) continue
-        const outputKinds = getAdvertisedOutputKinds(
-          ancestors,
-          i,
-          outputHints,
-        )
-        for (const kind of outputKinds) {
+        for (const kind of providedKinds[i]) {
           const entries = map.get(kind) ?? []
           entries.push({ blockId: block.id, blockIndex: i, blockLabel: block.label || def.label })
           map.set(kind, entries)
@@ -1780,15 +1822,10 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     const location = findBlockInTree(pipeline.blocks, block.id)
     if (!location) return false
     const upstreamKinds = new Set<string>()
-    for (const anc of location.ancestors) {
+    const providedKinds = getProvidedOutputKinds(location.ancestors, outputHints)
+    for (const [ancIndex, anc] of location.ancestors.entries()) {
       if (anc.disabled) continue
-      const ancIndex = location.ancestors.findIndex((candidate) => candidate.id === anc.id)
-      const outputKinds = getAdvertisedOutputKinds(
-        location.ancestors,
-        ancIndex,
-        outputHints,
-      )
-      for (const kind of outputKinds) upstreamKinds.add(kind)
+      for (const kind of providedKinds[ancIndex]) upstreamKinds.add(kind)
     }
     return requiredInputs.some((port) => !upstreamKinds.has(canonicalizePortKind(port.kind)))
   })
