@@ -1,6 +1,6 @@
 {
   "name": "blockflow-studio",
-  "version": "0.1.0-beta.3",
+  "version": "0.1.0-beta.4",
   "private": true,
   "description": "BlockFlow Studio: local visual pipelines for AI image and video generation with your own Kie and PiAPI keys",
   "keywords": [
