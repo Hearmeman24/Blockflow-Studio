@@ -106,8 +106,10 @@ class BackendClient:
 
 
 def unreachable_message(base_url: str, exc: BaseException) -> str:
-    return (f"BlockFlow Studio is not reachable at {base_url} ({type(exc).__name__}). Start the app with "
-            f"`uv run app.py` in the repository folder, or set {URL_ENV} to where it runs.")
+    # No "try again": this can follow a submit, and a second one could be a second paid job.
+    return (f"BlockFlow Studio is not reachable at {base_url} ({type(exc).__name__}). It may be restarting, which "
+            "usually takes less than a minute. If it stays unreachable, start the app with `uv run app.py` in the "
+            f"repository folder, or set {URL_ENV} to where it runs.")
 
 
 _client: BackendClient | None = None

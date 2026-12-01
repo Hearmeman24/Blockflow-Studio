@@ -3,6 +3,7 @@
 from typing import Any
 
 from blockflow_mcp.client import ToolFailure, get_client, tool
+from blockflow_mcp.references import FRAME_HELP
 
 # Mode-spec fields that are provider-internal and not useful to a caller.
 _INTERNAL_SPEC_FIELDS = ("ids", "supported", "mode")
@@ -97,14 +98,19 @@ def get_model(model: str, provider: str, mode: str) -> dict[str, Any]:
         raise ToolFailure("unknown_model", f"Unknown model {model!r}. Use list_models to see the ids.",
                           available=[m["id"] for m in catalog["models"]])
     offered = entry.get("providers") or {}
-    if provider not in offered:
-        raise ToolFailure("unknown_provider", f"{entry.get('name', model)} is not offered by {provider!r}.",
-                          available=list(offered))
-    spec = (offered[provider].get("modes") or {}).get(mode)
-    if not spec or not spec.get("supported"):
-        supported = [k for k, s in (offered[provider].get("modes") or {}).items() if s.get("supported")]
-        raise ToolFailure("unsupported_mode", f"{entry.get('name', model)} on {provider} does not support {mode!r}.",
-                          available=supported)
+    # The catalog also lists a provider that has the model in no mode.
+    supported = {p: [k for k, s in (o.get("modes") or {}).items() if s.get("supported")] for p, o in offered.items()}
+    name = entry.get("name", model)
+    if not supported.get(provider):
+        offering = [p for p, modes in supported.items() if modes]
+        raise ToolFailure("unknown_provider", f"{name} is not offered by {provider!r}. "
+                                              f"Offered by: {', '.join(offering) or 'no provider'}.",
+                          available=offering)
+    if mode not in supported[provider]:
+        raise ToolFailure("unsupported_mode", f"{name} on {provider} does not support {mode!r}. "
+                                              f"It supports: {', '.join(supported[provider])}.",
+                          available=supported[provider])
+    spec = offered[provider]["modes"][mode]
     available = bool(offered[provider].get("available")) and bool(spec.get("available", True))
     details = {k: v for k, v in spec.items() if k not in _INTERNAL_SPEC_FIELDS and k not in ("media", "available")}
     return {
@@ -119,9 +125,10 @@ def get_model(model: str, provider: str, mode: str) -> dict[str, Any]:
                                                       or spec.get("unavailable_reason")),
         "references": spec.get("media") or [],
         **details,
-        "reference_input": ("Pass references to estimate_cost / generate as {kind, path | url, role?, name?}: "
-                            "an absolute file path on this computer, an /outputs/... app path, or a public "
-                            "http(s) URL."),
+        "reference_input": ("Pass references to estimate_cost / generate as {kind, path | url | character, media?, "
+                            "role?}: an absolute file path on this computer or an /outputs/... app path, a public "
+                            "http(s) URL, or a saved character."
+                            + (f" {FRAME_HELP}" if mode == "image_to_video" else "")),
     }
 
 
