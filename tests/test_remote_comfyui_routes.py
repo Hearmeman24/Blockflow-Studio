@@ -28,7 +28,6 @@ from remote_comfyui_fakes import (
     ok,
     redirect_server,
     unkeyed_names,
-    workflow,
 )
 
 from backend import origin_guard, settings_store
@@ -36,7 +35,7 @@ from backend.remote_comfyui import connection, discovery, routes, service
 from backend.remote_comfyui.client import HttpResponse, PodClient, PodError
 from backend.remote_comfyui.manifest import parse_manifest
 
-LISTING = "/userdata?dir=workflows&recurse=true"
+LISTING = "/userdata?dir=blockflow&recurse=true"
 BASE = "/api/remote-comfyui"
 PREF = settings_store.REMOTE_COMFYUI_CONNECTION_PREF
 POD_KEY = a_pod().key
@@ -149,26 +148,24 @@ def test_lists_metadata_only(connected):
     assert "class_type" not in json.dumps(body) and HOST not in json.dumps(body)
 
 
-def test_ignores_unlabelled_files_and_skips_bad_ones_with_a_reason(connected, pod):
+def test_skips_files_that_are_not_labels_with_a_reason(connected, pod):
     pod.files = {
-        "good.json": workflow(manifest()),
-        "folder/café #1?.json": workflow(manifest(id="nested")),
-        "plain.json": {"nodes": [], "extra": {}},
-        "no-extra.json": {"nodes": []},
-        "extra-null.json": {"extra": None},
+        "good.json": manifest(),
+        "folder/café #1?.json": manifest(id="nested"),
+        "saved.json": {"nodes": [], "links": [], "extra": {"blockflow": manifest(id="inside")}},
         "list.json": [],
         "notes.txt": ok(b"hello"),
-        "bad.json": workflow(manifest(schema=2)),
-        "null.json": workflow(None),
+        "bad.json": manifest(schema=2),
+        "null.json": None,
         "text.json": ok(b"not json"),
         "deep.json": ok(b"[" * 200_000),
     }
     body = workflows(connected)
     assert sorted(w["id"] for w in body["workflows"]) == ["nested", "test-i2v"]
     reasons = {s["path"]: s["reason"] for s in body["skipped"]}
-    assert set(reasons) == {"bad.json", "null.json", "text.json", "deep.json"}
+    assert set(reasons) == {"saved.json", "list.json", "bad.json", "null.json", "text.json", "deep.json"}
     assert reasons["bad.json"] == "schema must be 1."
-    assert "/userdata/workflows%2Ffolder%2Fcaf%C3%A9%20%231%3F.json" in pod.paths
+    assert "/userdata/blockflow%2Ffolder%2Fcaf%C3%A9%20%231%3F.json" in pod.paths
     assert not any("notes" in p for p in pod.paths)
 
 
@@ -179,8 +176,8 @@ def test_ignores_unlabelled_files_and_skips_bad_ones_with_a_reason(connected, po
     (HttpResponse(502, b""), True), (HttpResponse(503, b""), True), (HttpResponse(504, b""), True),
 ])
 def test_one_unreadable_file_does_not_break_discovery(connected, pod, error, incomplete):
-    pod.files["other.json"] = workflow(manifest(id="other"))
-    pod.overrides["/userdata/workflows%2Fi2v.json"] = error
+    pod.files["other.json"] = manifest(id="other")
+    pod.overrides["/userdata/blockflow%2Fi2v.json"] = error
     body = workflows(connected)
     assert [w["id"] for w in body["workflows"]] == ["other"]
     assert [s["path"] for s in body["skipped"]] == ["i2v.json"] and body["skipped"][0]["reason"]
@@ -230,7 +227,7 @@ def test_running_out_of_time_is_incomplete(pod):
         return real(path)
 
     real, pod._answer = pod._answer, answer
-    pod.files |= {f"{i}.json": workflow(manifest(id=f"w{i}")) for i in range(30)}
+    pod.files |= {f"{i}.json": manifest(id=f"w{i}") for i in range(30)}
     client = PodClient(a_pod(), pod, clock=lambda: now[0])
     found = discovery.discover(client)
     assert found.incomplete and len(found.workflows) < 31
@@ -246,15 +243,15 @@ def test_odd_paths_are_skipped_and_never_requested(connected, pod):
     pod.listing = [*ODD_PATHS, 5, None, ["x.json"], {"path": "x.json"}, "i2v.json", "i2v.json"]
     body = workflows(connected)
     assert [w["id"] for w in body["workflows"]] == ["test-i2v"]
-    assert [p for p in pod.paths if p.startswith("/userdata/")] == ["/userdata/workflows%2Fi2v.json"]
+    assert [p for p in pod.paths if p.startswith("/userdata/")] == ["/userdata/blockflow%2Fi2v.json"]
     assert len(body["skipped"]) == len(ODD_PATHS)
     for item in body["skipped"]:
         assert item["path"].isprintable() and len(item["path"]) <= 200
 
 
 def test_two_files_with_one_id_are_both_skipped(connected, pod):
-    pod.files = {"a.json": workflow(manifest()), "b.json": workflow(manifest(title="Other")),
-                 "c.json": workflow(manifest(id="fine"))}
+    pod.files = {"a.json": manifest(), "b.json": manifest(title="Other"),
+                 "c.json": manifest(id="fine")}
     body = workflows(connected)
     assert [w["id"] for w in body["workflows"]] == ["fine"]
     assert [s["path"] for s in body["skipped"]] == ["a.json", "b.json"]
@@ -263,7 +260,7 @@ def test_two_files_with_one_id_are_both_skipped(connected, pod):
 
 
 def test_the_number_of_files_read_is_bounded(connected, pod):
-    pod.files = {f"{i:04}.json": {"nodes": []} for i in range(450)}
+    pod.files = {f"{i:04}.json": manifest(id=f"w{i}") for i in range(450)}
     body = workflows(connected)
     assert sum(p.startswith("/userdata/") for p in pod.paths) == 200
     assert len(body["skipped"]) == 1 and "250 more" in body["skipped"][0]["reason"]
@@ -271,16 +268,16 @@ def test_the_number_of_files_read_is_bounded(connected, pod):
     result = readiness(connected, "nope")  # it may be in a file that was not read
     assert (result["status"], result["digest"]) == ("cannot_connect", None)
     for text in (body["skipped"][0]["reason"], result["message"]):
-        assert "200" in text and "out of ComfyUI's workflows folder" in text
+        assert "200" in text and "user/default/blockflow" in text
 
-    pod.files["0000.json"] = workflow(manifest())
+    pod.files["0000.json"] = manifest()
     result = readiness(connected)  # found, and still not ready
     assert (result["status"], result["digest"]) == ("cannot_connect", DIGEST)
-    assert "out of ComfyUI's workflows folder" in result["message"]
+    assert "user/default/blockflow" in result["message"]
 
 
 def test_exactly_as_many_files_as_are_read_is_complete(connected, pod):
-    pod.files = {f"{i:04}.json": {"nodes": []} for i in range(199)} | {"i2v.json": workflow(manifest())}
+    pod.files = {f"{i:04}.json": manifest(id=f"w{i}") for i in range(199)} | {"i2v.json": manifest()}
     body = workflows(connected)
     assert (body["incomplete"], body["skipped"]) == (False, [])
     assert readiness(connected)["status"] == "ready"
@@ -288,11 +285,11 @@ def test_exactly_as_many_files_as_are_read_is_complete(connected, pod):
 
 def test_which_files_are_read_does_not_depend_on_the_order_of_the_listing(connected, pod):
     names = [f"{i:04}.json" for i in range(450)]
-    pod.files = dict.fromkeys(names, {"nodes": []}) | {"0007.json": workflow(manifest())}
+    pod.files = {name: manifest(id=f"w{name[:4]}") for name in names} | {"0007.json": manifest()}
     read = []
     for listing in (names, names[::-1], names[300:] + ["../x.json"] + names[:300]):
         pod.listing, pod.paths = listing, []
-        assert [w["id"] for w in workflows(connected)["workflows"]] == ["test-i2v"]
+        assert "test-i2v" in [w["id"] for w in workflows(connected)["workflows"]]
         read.append(sorted(p for p in pod.paths if p.startswith("/userdata/")))
     assert read[0] == read[1] == read[2] and read[0][-1].endswith("0199.json")
 
@@ -315,27 +312,28 @@ def test_listing_entries_past_the_limit_are_incomplete(connected, pod, monkeypat
     result = readiness(connected)
     assert result["status"] == "cannot_connect"
     for text in (body["skipped"][0]["reason"], result["message"]):
-        assert "out of ComfyUI's workflows folder" in text
+        assert "user/default/blockflow" in text
 
 
 def test_the_size_of_one_file_is_bounded(connected, pod):
     limit = 2 * 1024 * 1024
-    content = json.dumps(workflow(manifest())).encode()
+    content = json.dumps(manifest()).encode()
     pod.files = {"i2v.json": ok(content + b" " * (limit - len(content)))}
     assert readiness(connected)["status"] == "ready"
     pod.files["big.json"] = ok(b" " * (limit + 1))
     body = workflows(connected)
     assert [w["id"] for w in body["workflows"]] == ["test-i2v"] and body["incomplete"] is False
     assert "2 MB" in body["skipped"][0]["reason"]
-    assert pod.limits["/userdata/workflows%2Fi2v.json"] == limit
+    assert pod.limits["/userdata/blockflow%2Fi2v.json"] == limit
     assert pod.limits[LISTING] == pod.limits["/models/vae"] == limit
     assert pod.limits["/object_info/VAELoader"] == 8 * 1024 * 1024
 
 
 def test_the_size_of_all_files_together_is_bounded(connected, pod, monkeypatch):
     size = 10_000
-    content = json.dumps(workflow(manifest())).encode()
-    pod.files = {f"{i:02}.json": ok(b"{}".ljust(size)) for i in range(50)} | {"00.json": ok(content.ljust(size))}
+    content = json.dumps(manifest()).encode()
+    pod.files = {f"{i:02}.json": ok(json.dumps(manifest(id=f"w{i}")).encode().ljust(size)) for i in range(50)}
+    pod.files["00.json"] = ok(content.ljust(size))
     monkeypatch.setattr(discovery, "MAX_TOTAL_BYTES", 50 * size)
     assert workflows(connected)["incomplete"] is False  # exactly the limit
     assert readiness(connected)["status"] == "ready"
@@ -348,7 +346,7 @@ def test_the_size_of_all_files_together_is_bounded(connected, pod, monkeypatch):
     # After the limit nothing more is asked, except what other threads had started.
     assert sum(p.startswith("/userdata/") for p in pod.paths) <= 5 + discovery.PARALLEL_REQUESTS
     result = readiness(connected)
-    assert result["status"] == "cannot_connect" and "out of ComfyUI's workflows folder" in result["message"]
+    assert result["status"] == "cannot_connect" and "user/default/blockflow" in result["message"]
 
 
 def test_the_byte_budget_is_exact_across_threads():
@@ -367,8 +365,8 @@ def test_the_byte_budget_is_exact_across_threads():
 
 
 def test_only_the_wanted_graph_is_kept(pod):
-    pod.files = {f"{i}.json": workflow(manifest(id=f"w{i}")) for i in range(5)}
-    pod.files |= {"a.json": workflow(manifest(id="twice")), "b.json": workflow(manifest(id="twice"))}
+    pod.files = {f"{i}.json": manifest(id=f"w{i}") for i in range(5)}
+    pod.files |= {"a.json": manifest(id="twice"), "b.json": manifest(id="twice")}
 
     def discover(*wanted):
         return discovery.discover(PodClient(a_pod(), pod), *wanted)
@@ -379,7 +377,7 @@ def test_only_the_wanted_graph_is_kept(pod):
 
 
 def test_no_workflows_folder_means_no_workflows_while_comfyui_answers(connected, pod):
-    pod.overrides["/userdata?dir=workflows&recurse=true"] = HttpResponse(404, b"")
+    pod.overrides["/userdata?dir=blockflow&recurse=true"] = HttpResponse(404, b"")
     assert workflows(connected) == {"ok": True, "pod": POD_KEY, "incomplete": False, "workflows": [],
                                     "skipped": []}
     assert readiness(connected)["status"] == "unavailable"
@@ -412,7 +410,7 @@ def test_a_pod_that_stops_after_the_first_answer_is_not_an_empty_pod(connected, 
     (ok({"files": []}), 502, "malformed"),
 ])
 def test_a_bad_listing_is_a_readable_error(connected, pod, reply, status, kind):
-    pod.overrides["/userdata?dir=workflows&recurse=true"] = reply
+    pod.overrides["/userdata?dir=blockflow&recurse=true"] = reply
     r = connected.get(f"{BASE}/workflows")
     assert (r.status_code, r.json()["ok"], r.json()["kind"]) == (status, False, kind)
     assert readiness(connected)["status"] == "cannot_connect"
@@ -489,13 +487,13 @@ def test_an_unknown_workflow_is_unavailable_and_never_another_one(connected, wor
 
 
 def test_a_workflow_whose_file_could_not_be_reached_is_a_connection_problem(connected, pod):
-    pod.overrides["/userdata/workflows%2Fi2v.json"] = PodError("timeout")
+    pod.overrides["/userdata/blockflow%2Fi2v.json"] = PodError("timeout")
     assert readiness(connected)["status"] == "cannot_connect"
 
 
 @pytest.fixture
 def with_loras(connected, pod):
-    pod.files = {"i2v.json": workflow(lora_manifest())}
+    pod.files = {"i2v.json": lora_manifest()}
     return connected
 
 
@@ -519,7 +517,7 @@ def test_readiness_has_the_exact_live_lora_names_from_one_request(with_loras, po
 
 def test_a_locked_model_with_the_same_name_in_another_folder_hides_nothing(connected, pod):
     models = [{"folder": "vae", "name": "other.safetensors"}]
-    pod.files = {"i2v.json": workflow(lora_manifest(models=models))}
+    pod.files = {"i2v.json": lora_manifest(models=models)}
     pod.models["vae"] = ["other.safetensors"]
     result = readiness(connected)  # nothing is listed in the loras folder, and it is still read
     assert (result["status"], result["loras"]) == ("ready", ["other.safetensors", "turbo.safetensors"])
@@ -541,7 +539,7 @@ def test_at_most_2000_loras_are_shown(with_loras, pod, count, truncated):
 
 
 def test_no_loras_folder_is_an_empty_list_while_comfyui_answers(connected, pod):
-    pod.files = {"i2v.json": workflow(lora_manifest(models=[]))}
+    pod.files = {"i2v.json": lora_manifest(models=[])}
     del pod.models["loras"]
     result = readiness(connected)
     assert (result["status"], result["loras"]) == ("ready", [])
@@ -550,7 +548,7 @@ def test_no_loras_folder_is_an_empty_list_while_comfyui_answers(connected, pod):
 @pytest.mark.parametrize("reply", [HttpResponse(500, b""), HttpResponse(403, b""), PodError("timeout"),
                                    PodError("too_large"), ok({}), ok([1]), ok(b"x"), HttpResponse(302, b"")])
 def test_loras_that_cannot_be_read_are_a_failed_check_and_never_an_empty_list(connected, pod, reply):
-    pod.files = {"i2v.json": workflow(lora_manifest(models=[]))}
+    pod.files = {"i2v.json": lora_manifest(models=[])}
     pod.overrides["/models/loras"] = reply
     result = readiness(connected)
     assert (result["status"], result["loras"], result["loras_truncated"]) == ("cannot_connect", None, False)
@@ -558,7 +556,7 @@ def test_loras_that_cannot_be_read_are_a_failed_check_and_never_an_empty_list(co
 
 def test_a_workflow_without_lora_controls_shows_no_loras(connected, pod):
     assert readiness(connected)["loras"] is None
-    pod.files = {"i2v.json": workflow(manifest(models=[]))}
+    pod.files = {"i2v.json": manifest(models=[])}
     pod.paths = []
     assert readiness(connected)["loras"] is None and "/models/loras" not in pod.paths
 
@@ -576,7 +574,7 @@ def test_readiness_names_the_pod_and_the_manifest_whenever_it_was_found(connecte
 def test_the_list_and_readiness_give_the_same_digest_after_a_change(connected, pod):
     api = manifest()["api"]
     api["115"]["inputs"]["megapixels"] = 0.8
-    pod.files = {"i2v.json": workflow(manifest(api=api))}
+    pod.files = {"i2v.json": manifest(api=api)}
     [listed] = workflows(connected)["workflows"]
     assert listed["digest"] == readiness(connected)["digest"] != DIGEST
 
@@ -604,11 +602,11 @@ def test_the_url_is_in_no_reply_error_or_log(client, pod, caplog, capfd):
     api = manifest()["api"]
     api["1"] = {"class_type": f"Node {HOST.upper()}", "inputs": {}}
     pod.files = {
-        "i2v.json": workflow(manifest(api=api, models=[{"folder": "vae", "name": ORIGIN}])),
+        "i2v.json": manifest(api=api, models=[{"folder": "vae", "name": ORIGIN}]),
         f"{HOST}.json": ok(b"not json"),
-        f"{POD_ID}.json": workflow(manifest(id="bad", schema=2)),
-        "title.json": workflow(manifest(id="title", title=f"See {ORIGIN}")),
-        "id.json": workflow(manifest(id=POD_ID)),
+        f"{POD_ID}.json": manifest(id="bad", schema=2),
+        "title.json": manifest(id="title", title=f"See {ORIGIN}"),
+        "id.json": manifest(id=POD_ID),
     }
     check()
     for error in ("timeout", "unreachable", "redirect", "too_large", "malformed"):
@@ -644,7 +642,7 @@ def test_a_malformed_redirect_is_a_readable_error_without_an_address(connected, 
 
 
 def test_a_workflow_that_names_the_pod_is_skipped_rather_than_changed(connected, pod):
-    pod.files["title.json"] = workflow(manifest(id="title", title=f"See {HOST}"))
+    pod.files["title.json"] = manifest(id="title", title=f"See {HOST}")
     body = workflows(connected)
     assert [w["id"] for w in body["workflows"]] == ["test-i2v"]
     assert [s["path"] for s in body["skipped"]] == ["title.json"]

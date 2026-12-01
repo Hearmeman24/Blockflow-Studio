@@ -69,7 +69,7 @@ function Choices({ list, value, busy, onChange, onRefresh }: {
       <EmptyState
         className="py-4"
         title="No labelled workflows on this pod"
-        description="Save a workflow made for BlockFlow in ComfyUI, then check again."
+        description="Start a pod from a template that includes BlockFlow workflows, then check again."
         action={<Button type="button" variant="outline" size="xs" disabled={busy} onClick={onRefresh}>Check again</Button>}
       />
     )

@@ -103,11 +103,6 @@ def resolution_manifest(**changes: Any) -> dict[str, Any]:
     return doc
 
 
-def workflow(blockflow: Any) -> dict[str, Any]:
-    """The file ComfyUI saves: its own graph plus our section."""
-    return {"nodes": [], "links": [], "extra": {"ds": {}, "blockflow": blockflow}}
-
-
 def a_pod(origin: str = ORIGIN) -> Pod:
     return parse_origin(origin, SECRET)
 
@@ -173,7 +168,7 @@ class FakePod:
     limits apply as in the real transport; ``limits`` has each path's."""
 
     def __init__(self, files: dict[str, Any] | None = None) -> None:
-        self.files: dict[str, Any] = {"i2v.json": workflow(manifest())} if files is None else files
+        self.files: dict[str, Any] = {"i2v.json": manifest()} if files is None else files
         self.listing: Any = None
         self.node_classes = {n["class_type"] for n in _API.values()}
         self.combo: Any = ["COMBO", {"options": list(RATIOS)}]
@@ -211,11 +206,11 @@ class FakePod:
     def _answer(self, path: str) -> HttpResponse:
         if path == "/system_stats":
             return ok(STATS)
-        if path == "/userdata?dir=workflows&recurse=true":
+        if path == "/userdata?dir=blockflow&recurse=true":
             return ok(list(self.files) if self.listing is None else self.listing)
         if path.startswith("/userdata/"):
             for name, content in self.files.items():
-                if path == "/userdata/" + quote(f"workflows/{name}", safe=""):
+                if path == "/userdata/" + quote(f"blockflow/{name}", safe=""):
                     return content if isinstance(content, HttpResponse) else ok(content)
         if path.startswith("/object_info/"):
             for cls in self.node_classes:

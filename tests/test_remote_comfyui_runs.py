@@ -34,7 +34,6 @@ from remote_comfyui_fakes import (
     references_manifest,
     resolution_manifest,
     unkeyed_names,
-    workflow,
 )
 
 from backend import db, job_routes, job_store, output_folder, settings_store
@@ -230,7 +229,7 @@ def test_the_job_record_has_what_artifacts_needs_and_no_graph(env):
 
 def test_an_option_with_a_number_sends_it_and_the_record_keeps_the_option(env):
     # The live node has no list of megapixels to compare: the run is still ready.
-    env.pod.files = {"i2v.json": workflow(resolution_manifest())}
+    env.pod.files = {"i2v.json": resolution_manifest()}
     finish_after(env)
     settings = {**env.payload()["settings"], "resolution": "1 MP"}
     assert env.run(settings=settings)["request"]["settings"] == settings
@@ -393,7 +392,7 @@ def test_the_same_click_gives_the_same_job(env):
         assert entered.wait(WAIT)
         again = env.post(client_request_id="click-1")
         assert again.status_code == 200 and again.json()["job"]["job_id"] == first["job_id"]
-        env.pod.files["b.json"] = workflow(manifest(id="other"))
+        env.pod.files["b.json"] = manifest(id="other")
         other = env.post(client_request_id="click-1", workflow_id="other")
         assert (other.status_code, other.json()["kind"]) == (409, "conflict")
     finally:
@@ -436,7 +435,7 @@ def change_limit(doc):
 def test_a_changed_manifest_makes_no_job(env, change, ready):
     doc = manifest()
     change(doc)
-    env.pod.files = {"i2v.json": workflow(doc)}
+    env.pod.files = {"i2v.json": doc}
     if not ready:
         env.pod.models["vae"] = []  # the missing model is of the new manifest
     body = refused(env, 409, "changed", env.post(pod=POD_KEY, digest=DIGEST))
@@ -452,7 +451,7 @@ def test_a_manifest_that_is_gone_is_changed_only_when_a_digest_was_sent(env):
 
 @pytest.mark.parametrize("trouble", [
     lambda pod: setattr(pod, "stopped", True),
-    lambda pod: pod.overrides.update({"/userdata/workflows%2Fi2v.json": PodError("timeout")}),
+    lambda pod: pod.overrides.update({"/userdata/blockflow%2Fi2v.json": PodError("timeout")}),
 ])
 def test_a_pod_that_cannot_be_read_is_not_a_change(env, trouble):
     trouble(env.pod)
@@ -519,7 +518,7 @@ LORA_NAMES = ["turbo.safetensors", "other.safetensors", "sub/Style.safetensors",
 
 @pytest.fixture
 def loras(env):
-    env.pod.files = {"i2v.json": workflow(lora_manifest())}
+    env.pod.files = {"i2v.json": lora_manifest()}
     env.pod.models["loras"] = list(LORA_NAMES)
     return env
 
@@ -567,7 +566,7 @@ def test_without_loras_nothing_the_author_left_runs(loras, sent):
 def test_a_workflow_without_lora_controls_keeps_its_node_and_refuses_loras(env):
     doc = lora_manifest()
     del doc["loras"]
-    env.pod.files = {"i2v.json": workflow(doc)}
+    env.pod.files = {"i2v.json": doc}
     body = refused(env, 422, "validation", env.post(loras=[lora()]))
     assert [i["field"] for i in body["issues"]] == ["loras"]
     finish_after(env)
@@ -661,7 +660,7 @@ CLIP, SOUNDS = "/outputs/in/clip.mp4", ["/outputs/in/a.mp3", "/outputs/in/b.wav"
 
 @pytest.fixture
 def files(env):
-    env.pod.files = {"r2v.json": workflow(references_manifest())}
+    env.pod.files = {"r2v.json": references_manifest()}
     env.pod.node_classes.add(PACK)
     for path in (*IMAGES, CLIP, *SOUNDS):
         (output_folder.current() / path.removeprefix("/outputs/")).write_bytes(path.encode())
@@ -692,7 +691,7 @@ def test_every_file_is_uploaded_and_listed_by_kind_in_order(files):
 
 
 def test_without_files_the_list_is_empty(files):
-    files.pod.files = {"r2v.json": workflow(references_manifest(min_files=0))}
+    files.pod.files = {"r2v.json": references_manifest(min_files=0)}
     finish_after(files)
     files.run(inputs={"prompt": "x"})
     assert files.pod.prompts[0]["prompt"]["200"]["inputs"]["references_json"] == '{"references": []}'
@@ -735,7 +734,7 @@ def test_the_check_and_the_submit_refuse_the_same_files(files, inputs, fields):
 def test_min_counts_each_input_and_min_files_all_of_them(files):
     doc = references_manifest(min_files=3)
     doc["inputs"][3]["min"] = 2
-    files.pod.files = {"r2v.json": workflow(doc)}
+    files.pod.files = {"r2v.json": doc}
 
     def fields(inputs, pending=()):
         r = validate(files, inputs={"prompt": "x", **inputs}, pending_inputs=list(pending))
@@ -803,7 +802,7 @@ def after(change, **changes):
 def edit_manifest(env):
     doc = lora_manifest()
     change_api(doc)
-    env.pod.files = {"i2v.json": workflow(doc)}
+    env.pod.files = {"i2v.json": doc}
 
 
 REFUSALS = {
@@ -1680,15 +1679,15 @@ def test_the_url_is_in_no_row_event_reply_or_log(env, tmp_path, caplog, capfd):
     env.pod.overrides = {}
 
     # Labels of the manifest that readiness does not show.
-    env.pod.files = {"i2v.json": workflow(manifest(stages={"153": f"Sampling on {HOST}"}))}
+    env.pod.files = {"i2v.json": manifest(stages={"153": f"Sampling on {HOST}"})}
     run()
     api = manifest()["api"]
     api[HOST] = api.pop("119")
-    env.pod.files = {"i2v.json": workflow(manifest(api=api, output={"kind": "video", "node": HOST}, stages={}))}
+    env.pod.files = {"i2v.json": manifest(api=api, output={"kind": "video", "node": HOST}, stages={})}
     run()
     api = manifest()["api"]
     api["153"]["class_type"] = f"Sampler {HOST}"
-    env.pod.files = {"i2v.json": workflow(manifest(api=api))}
+    env.pod.files = {"i2v.json": manifest(api=api)}
     env.pod.node_classes.add(f"Sampler {HOST}")
     env.pod.overrides["POST /prompt"] = HttpResponse(400, json.dumps(
         {"error": {}, "node_errors": {"153": {}}}).encode())

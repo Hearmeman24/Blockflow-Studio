@@ -1,4 +1,4 @@
-"""The strict parser for ``extra.blockflow`` (schema 1).
+"""The strict parser for a workflow's label file (schema 1).
 
 A manifest says what BlockFlow may set in the API graph it embeds, and the
 hard limits for each value. It comes from the pod, so it is untrusted: an

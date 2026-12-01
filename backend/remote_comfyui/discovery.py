@@ -1,10 +1,11 @@
-"""Find the labelled workflows saved on the pod.
+"""Find the labelled workflows on the pod.
 
-ComfyUI lists the files under ``workflows/``; each ``.json`` file whose
-``extra`` has a ``blockflow`` section is parsed. A file that cannot be used is
-skipped with a reason and never stops the others. The pod's own address is
-never shown: it is masked in display text, and a workflow whose metadata
-contains it is skipped (changing an id or an option would be wrong).
+The pod's template copies them to ``user/default/blockflow``, apart from the
+workflows people open in ComfyUI. Each ``.json`` file there is one label. A
+file that cannot be used is skipped with a reason and never stops the others.
+The pod's own address is never shown: it is masked in display text, and a
+workflow whose metadata contains it is skipped (changing an id or an option
+would be wrong).
 
 The pod is untrusted, so the listing, the files read, their sizes and the
 parsing are all limited. A file that may hold a workflow and was not read
@@ -26,7 +27,8 @@ from backend.remote_comfyui.client import CONNECTION_KINDS, PodClient, PodError,
 from backend.remote_comfyui.connection import Pod
 from backend.remote_comfyui.manifest import Manifest, ManifestError, parse_manifest
 
-LISTING_PATH = "/userdata?dir=workflows&recurse=true"
+FOLDER = "blockflow"  # in ComfyUI's user folder, user/default
+LISTING_PATH = f"/userdata?dir={FOLDER}&recurse=true"
 MAX_LISTED = 10_000  # entries of the listing that are looked at
 MAX_FILES = 200
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -41,7 +43,7 @@ _MIN_POD_ID = 8
 # The proxy's own errors: it could not get an answer from the pod.
 _GATEWAY_ERRORS = frozenset({502, 503, 504})
 
-_MOVE = "Move the workflows you don't use out of ComfyUI's workflows folder, then try again."
+_MOVE = f"Remove the files you don't need from ComfyUI's user/default/{FOLDER} folder, then try again."
 _READS = f"BlockFlow reads at most {MAX_FILES} files and {MAX_TOTAL_BYTES // 1024 ** 2} MB"
 NOT_REACHED = "Can't connect well enough to read every workflow on the pod, so this one can't be used yet. Try again."
 TOO_MUCH = f"BlockFlow could not read every workflow on the pod: {_READS}. {_MOVE}"
@@ -148,7 +150,7 @@ class _Reader:
     def read(self, path: str) -> _File:
         try:
             self.budget.spend(0)
-            return self.client.get_json("/userdata/" + quote(f"workflows/{path}", safe=""), use=self._use,
+            return self.client.get_json("/userdata/" + quote(f"{FOLDER}/{path}", safe=""), use=self._use,
                                         max_bytes=MAX_FILE_BYTES, on_bytes=self.budget.spend)
         except BudgetSpent:
             return _File(reason=f"Not read: {_READS}. {_MOVE}", unread=TOO_MUCH)
@@ -161,11 +163,8 @@ class _Reader:
 
     def _use(self, doc: Any) -> _File:
         """Runs for one file at a time (``PodClient.get_json``)."""
-        extra = doc.get("extra") if isinstance(doc, dict) else None
-        if not isinstance(extra, dict) or "blockflow" not in extra:
-            return _File()  # an ordinary workflow
         try:
-            manifest = parse_manifest(extra["blockflow"])
+            manifest = parse_manifest(doc)
         except ManifestError as err:
             return _File(reason=str(err))
         public = manifest.public()
@@ -224,10 +223,10 @@ def discover(client: PodClient, wanted: str | None = None) -> Discovery:
     over = [f"{len(paths) - MAX_FILES} more files were not read. {_READS}. {_MOVE}"] if len(paths) > MAX_FILES else []
     if unlisted:
         over.append(f"{unlisted} more entries were not looked at (BlockFlow looks at {MAX_LISTED}). {_MOVE}")
-    skipped = [*(Skipped("workflows", reason) for reason in over), *skipped]
+    skipped = [*(Skipped(FOLDER, reason) for reason in over), *skipped]
     if len(skipped) > MAX_SKIPPED:
         rest = len(skipped) - MAX_SKIPPED + 1
-        skipped = [*skipped[:MAX_SKIPPED - 1], Skipped("workflows", f"{rest} more files were skipped.")]
+        skipped = [*skipped[:MAX_SKIPPED - 1], Skipped(FOLDER, f"{rest} more files were skipped.")]
 
     unread = {f.unread for f in files if f.unread} | ({TOO_MUCH} if over else set())
     return Discovery(

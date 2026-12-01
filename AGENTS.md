@@ -378,8 +378,11 @@ of the attached references (`mentionSegments` in `lib/byok/mentions.ts`) are
 coloured with `kindAccent(kind).mention` by a layer over the textarea.
 
 **Remote ComfyUI** (`backend/remote_comfyui/`) has its own rules. A workflow
-is usable when its file on the pod has `extra.blockflow` (schema 1, parsed
-strictly by `manifest.py`): the API graph that runs, the inputs (each with a
+is usable when the pod has its label, a JSON file in ComfyUI's
+`user/default/blockflow` (schema 1, parsed strictly by `manifest.py`). The
+template keeps its labels in a root `.blockflow/` folder, outside
+`workflows/`, and copies them there at every start. Workflows saved in
+ComfyUI are never read. A label holds the API graph that runs, the inputs (each with a
 `min`, a `max` and an optional prompt `mention`; kinds it doesn't list are
 ignored; only an input with `"as": "references"`, the list of a
 `MiniMaxH3ReferencePack` node, can have a `max` above 1, and `min_files` is
