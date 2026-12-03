@@ -5,6 +5,9 @@ import {
   type BlockDef,
   type BlockComponentProps,
 } from '@/lib/pipeline/registry'
+import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/empty-state'
+import { fileLabel } from '@/lib/byok/references'
 import { audioUrls } from '@/lib/media-ref'
 import { useViewerHistory } from '@/lib/use-viewer-history'
 import { BlockFooter } from '@/components/pipeline/block-footer'
@@ -12,15 +15,6 @@ import { DownloadButton } from '@/components/pipeline/download-button'
 import { ShowOlderButton } from '@/components/pipeline/viewer-strip'
 
 const PORT_AUDIO = 'audio'
-
-function filenameOf(url: string): string {
-  try {
-    const u = url.split('?')[0]
-    return u.substring(u.lastIndexOf('/') + 1) || url
-  } catch {
-    return url
-  }
-}
 
 function AudioViewerBlock({ blockId, inputs }: BlockComponentProps) {
   const currentUrls = audioUrls.toDisplayUrls(inputs.audio)
@@ -35,11 +29,10 @@ function AudioViewerBlock({ blockId, inputs }: BlockComponentProps) {
   return (
     <div>
       {displayUrls.length === 0 ? (
-        <div className="rounded border border-dashed border-border/60 p-4 text-center">
-          <p className="text-[10px] text-muted-foreground italic">
-            Connect a block that outputs audio upstream to play it here.
-          </p>
-        </div>
+        <EmptyState
+          className="rounded border border-dashed border-border/60 p-4 py-4"
+          title="Connect a block that outputs audio upstream to play it here."
+        />
       ) : (
         <>
           <div className="rounded border border-border/60 p-2">
@@ -52,36 +45,40 @@ function AudioViewerBlock({ blockId, inputs }: BlockComponentProps) {
             />
           </div>
           {displayUrls.length > 1 && (
-            <div className="space-y-0.5 max-h-[180px] overflow-y-auto rounded border border-border/60 p-1">
+            <div className="flex flex-col gap-0.5 max-h-[180px] overflow-y-auto rounded border border-border/60 p-1">
               <ShowOlderButton hidden={hiddenOlder} onClick={showOlder} />
               {displayUrls.slice(stripStart).map((u, j) => {
                 const i = stripStart + j
                 return (
-                  <button
+                  <Button
                     key={u}
                     type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => setSelectedIndex(i)}
-                    className={`w-full text-left px-1.5 py-1 rounded text-[10px] font-mono truncate transition-colors ${
+                    className={`h-auto w-full justify-start px-1.5 py-1 text-3xs font-mono ${
                       i === selectedIndex
                         ? 'bg-primary/15 text-foreground'
-                        : 'text-muted-foreground hover:bg-muted/30 hover:text-foreground'
+                        : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >
                     <span className="mr-1.5 text-muted-foreground">#{i + 1}</span>
-                    {filenameOf(u)}
-                  </button>
+                    <span className="truncate">{fileLabel(u) ?? u}</span>
+                  </Button>
                 )
               })}
             </div>
           )}
           {accumulated.length > 0 && (
-            <button
+            <Button
               type="button"
+              variant="link"
+              size="xs"
               onClick={clear}
-              className="text-[10px] text-muted-foreground hover:text-foreground underline"
+              className="h-auto justify-start px-0 py-0 text-3xs text-muted-foreground hover:text-foreground"
             >
               clear history
-            </button>
+            </Button>
           )}
           <BlockFooter testId="viewer-footer">
             <span className="min-w-0 flex-1 truncate" title={selected}>{selected}</span>

@@ -1,7 +1,10 @@
 'use client'
 
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/empty-state'
+import { DropTarget } from '@/components/pipeline/pieces/drop-target'
+import { plural } from '@/lib/utils'
 import { useSessionState } from '@/lib/use-session-state'
 import { pickFiles } from '@/lib/file-picker'
 import {
@@ -15,8 +18,6 @@ function PromptFromTxtBlock({ blockId, setOutput, registerExecute, setStatusMess
   const [prompts, setPrompts] = useSessionState<string[]>(`${prefix}prompts`, [])
   const [fileNames, setFileNames] = useSessionState<string[]>(`${prefix}file_names`, [])
   const [expanded, setExpanded] = useState(false)
-  const [isDragging, setIsDragging] = useState(false)
-  const dragCounterRef = useRef(0)
 
   const parseFiles = useCallback(async (files: File[]) => {
     const txtFiles = files.filter((f) => f.name.endsWith('.txt') || f.type === 'text/plain')
@@ -48,92 +49,56 @@ function PromptFromTxtBlock({ blockId, setOutput, registerExecute, setStatusMess
   useEffect(() => {
     registerExecute(async () => {
       if (prompts.length === 0) throw new Error('No prompts loaded — add a .txt file first')
-      setStatusMessage(`Emitting ${prompts.length} prompt${prompts.length === 1 ? '' : 's'}`)
+      setStatusMessage(`Emitting ${plural(prompts.length, 'prompt')}`)
       setOutput('prompt', prompts.length === 1 ? prompts[0] : prompts)
     })
   })
 
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault(); e.stopPropagation()
-    dragCounterRef.current++
-    if (dragCounterRef.current === 1) setIsDragging(true)
-  }, [])
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault(); e.stopPropagation()
-    dragCounterRef.current--
-    if (dragCounterRef.current === 0) setIsDragging(false)
-  }, [])
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault(); e.stopPropagation()
-  }, [])
-
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault(); e.stopPropagation()
-    dragCounterRef.current = 0
-    setIsDragging(false)
-    parseFiles(Array.from(e.dataTransfer.files))
-  }, [parseFiles])
-
   const PREVIEW_COUNT = 5
 
   return (
-    <div>
-      {prompts.length === 0 ? (
-        <div
-          className={`flex min-h-[140px] items-center justify-center rounded-md border border-dashed bg-muted/10 transition-colors ${
+    <DropTarget onFiles={(files) => void parseFiles(files)}>
+      {(isDragging) => prompts.length === 0 ? (
+        <EmptyState
+          className={`min-h-[140px] rounded-md border border-dashed bg-muted/10 py-0 transition-colors ${
             isDragging ? 'border-primary bg-primary/5' : 'border-border/60'
           }`}
-          onDragEnter={handleDragEnter}
-          onDragLeave={handleDragLeave}
-          onDragOver={handleDragOver}
-          onDrop={handleDrop}
-        >
-          <div className="flex flex-col items-center gap-2 text-center px-4">
-            <Button type="button" size="sm" className="h-8 px-4 text-xs" onClick={() => openFilePicker()}>
-              Load .txt Files
-            </Button>
-            <p className="text-[10px] text-muted-foreground">
-              or drag &amp; drop - one prompt per line
-            </p>
-          </div>
-        </div>
+          title="Drag & drop .txt files - one prompt per line"
+          action={<Button type="button" size="sm" className="h-8 px-4 text-xs" onClick={() => openFilePicker()}>Load .txt Files</Button>}
+        />
       ) : (
         <div
-          className={`space-y-2 rounded-md border p-2 transition-colors ${
+          className={`flex flex-col gap-2 rounded-md border p-2 transition-colors ${
             isDragging ? 'border-primary bg-primary/5' : 'border-border/60'
           }`}
-          onDragEnter={handleDragEnter}
-          onDragLeave={handleDragLeave}
-          onDragOver={handleDragOver}
-          onDrop={handleDrop}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium">
-              {prompts.length} prompt{prompts.length === 1 ? '' : 's'}
+            <span className="text-2xs font-medium">
+              {plural(prompts.length, 'prompt')}
             </span>
-            <span className="text-[10px] text-muted-foreground truncate max-w-[180px]">
+            <span className="text-3xs text-muted-foreground truncate max-w-[180px]">
               {fileNames.join(', ')}
             </span>
           </div>
 
-          <div className="space-y-0.5">
+          <div className="flex flex-col gap-0.5">
             {prompts.slice(0, expanded ? undefined : PREVIEW_COUNT).map((p, i) => (
               // eslint-disable-next-line react/no-array-index-key -- prompts are positional lines, no stable id
-              <p key={i} className="text-[10px] text-muted-foreground truncate" title={p}>
-                <span className="text-[9px] text-muted-foreground/50 mr-1">{i + 1}.</span>
+              <p key={i} className="text-3xs text-muted-foreground truncate" title={p}>
+                <span className="text-4xs text-muted-foreground/50 mr-1">{i + 1}.</span>
                 {p}
               </p>
             ))}
             {prompts.length > PREVIEW_COUNT && (
-              <button
+              <Button
                 type="button"
+                variant="link"
+                size="xs"
                 onClick={() => setExpanded(!expanded)}
-                className="text-[10px] text-primary hover:text-primary/80 transition-colors"
+                className="h-auto justify-start px-0 py-0 text-3xs"
               >
                 {expanded ? 'Show less' : `Show all ${prompts.length}`}
-              </button>
+              </Button>
             )}
           </div>
 
@@ -147,7 +112,7 @@ function PromptFromTxtBlock({ blockId, setOutput, registerExecute, setStatusMess
           </div>
         </div>
       )}
-    </div>
+    </DropTarget>
   )
 }
 

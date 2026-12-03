@@ -5,6 +5,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/empty-state'
+import { DropTarget } from '@/components/pipeline/pieces/drop-target'
+import { plural } from '@/lib/utils'
 import { copyText } from '@/lib/clipboard'
 import { useSessionState } from '@/lib/use-session-state'
 import { pickFiles } from '@/lib/file-picker'
@@ -70,8 +73,6 @@ function ImageInspectorBlock({ blockId, setOutput, registerExecute, setStatusMes
   const prefix = `block_${blockId}_`
   const [entries, setEntries] = useState<ImageEntry[]>([])
   const [currentIdx, setCurrentIdx] = useSessionState<number>(`${prefix}current_idx`, 0)
-  const [isDragging, setIsDragging] = useState(false)
-  const dragCounterRef = useRef(0)
   const containerRef = useRef<HTMLDivElement | null>(null)
 
   const current = entries[currentIdx] || null
@@ -151,59 +152,26 @@ function ImageInspectorBlock({ blockId, setOutput, registerExecute, setStatusMes
     registerExecute(async () => {
       const urls = entries.filter((e) => e.outputUrl).map((e) => e.outputUrl!)
       if (urls.length === 0) throw new Error('No images loaded')
-      setStatusMessage(`${urls.length} image${urls.length === 1 ? '' : 's'} ready`)
+      setStatusMessage(`${plural(urls.length, 'image')} ready`)
       setOutput('image', urls.length === 1 ? urls[0] : urls)
     })
   })
 
-  // Drag handlers
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault(); e.stopPropagation()
-    dragCounterRef.current++
-    if (dragCounterRef.current === 1) setIsDragging(true)
-  }, [])
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault(); e.stopPropagation()
-    dragCounterRef.current--
-    if (dragCounterRef.current === 0) setIsDragging(false)
-  }, [])
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault(); e.stopPropagation()
-  }, [])
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault(); e.stopPropagation()
-    dragCounterRef.current = 0
-    setIsDragging(false)
-    addFiles(Array.from(e.dataTransfer.files))
-  }, [addFiles])
-
-  // With images loaded the whole block is the drop target; its items are
-  // top-level so the block body sets the gap between them.
-  const dropTarget = total > 0
-    ? { onDragEnter: handleDragEnter, onDragLeave: handleDragLeave, onDragOver: handleDragOver, onDrop: handleDrop }
-    : {}
-
   return (
-    <div ref={containerRef} tabIndex={0} className="outline-none" {...dropTarget}>
-      {total === 0 ? (
-        <div
-          className={`flex min-h-[200px] items-center justify-center rounded-md border border-dashed bg-muted/10 transition-colors ${
+    <DropTarget
+      onFiles={(files) => void addFiles(files)}
+      className="outline-none"
+      rootRef={containerRef}
+      rootProps={{ tabIndex: 0 }}
+    >
+      {(isDragging) => total === 0 ? (
+        <EmptyState
+          className={`min-h-[200px] rounded-md border border-dashed bg-muted/10 py-0 transition-colors ${
             isDragging ? 'border-primary bg-primary/5' : 'border-border/60'
           }`}
-          onDragEnter={handleDragEnter}
-          onDragLeave={handleDragLeave}
-          onDragOver={handleDragOver}
-          onDrop={handleDrop}
-        >
-          <div className="flex flex-col items-center gap-2 text-center px-4">
-            <Button type="button" size="sm" className="h-8 px-4 text-xs" onClick={() => openFilePicker()}>
-              Load Images
-            </Button>
-            <p className="text-[10px] text-muted-foreground">
-              or drag &amp; drop - metadata will be read automatically
-            </p>
-          </div>
-        </div>
+          title="Drag & drop images - metadata will be read automatically"
+          action={<Button type="button" size="sm" className="h-8 px-4 text-xs" onClick={() => openFilePicker()}>Load Images</Button>}
+        />
       ) : (
         <>
           {/* Image + navigation */}
@@ -217,30 +185,36 @@ function ImageInspectorBlock({ blockId, setOutput, registerExecute, setStatusMes
             )}
             {total > 1 && (
               <>
-                <button
+                <Button
                   type="button"
-                  className="absolute left-1 top-1/2 -translate-y-1/2 size-7 flex items-center justify-center rounded-full bg-black/60 text-white text-sm hover:bg-black/80 transition-colors"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Previous image"
+                  className="absolute left-1 top-1/2 -translate-y-1/2 size-7 rounded-full bg-black/60 text-sm text-white hover:bg-black/80 hover:text-white"
                   onClick={() => goTo(currentIdx - 1)}
                 >
                   ‹
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 size-7 flex items-center justify-center rounded-full bg-black/60 text-white text-sm hover:bg-black/80 transition-colors"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Next image"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 size-7 rounded-full bg-black/60 text-sm text-white hover:bg-black/80 hover:text-white"
                   onClick={() => goTo(currentIdx + 1)}
                 >
                   ›
-                </button>
+                </Button>
               </>
             )}
-            <span className="absolute bottom-1 right-1 bg-black/60 text-white text-[9px] px-1.5 py-0.5 rounded">
+            <span className="absolute bottom-1 right-1 bg-black/60 text-white text-4xs px-1.5 py-0.5 rounded">
               {currentIdx + 1} / {total}
             </span>
           </div>
 
           {/* Metadata */}
           {current && (
-            <div className="space-y-1 text-[10px]">
+            <div className="flex flex-col gap-1 text-3xs">
               {current.metaLoading && (
                 <p className="text-muted-foreground">Loading metadata…</p>
               )}
@@ -253,13 +227,15 @@ function ImageInspectorBlock({ blockId, setOutput, registerExecute, setStatusMes
                     <div>
                       <div className="flex items-center justify-between">
                         <span className="text-muted-foreground">Prompt</span>
-                        <button
+                        <Button
                           type="button"
-                          className="text-[9px] text-muted-foreground hover:text-foreground transition-colors"
+                          variant="ghost"
+                          size="xs"
+                          className="h-auto px-1 py-0 text-4xs text-muted-foreground"
                           onClick={() => void copyPrompt(current.meta!.prompt!)}
                         >
                           Copy
-                        </button>
+                        </Button>
                       </div>
                       <span className="text-foreground break-words">{current.meta.prompt}</span>
                     </div>
@@ -310,7 +286,7 @@ function ImageInspectorBlock({ blockId, setOutput, registerExecute, setStatusMes
           </div>
         </>
       )}
-    </div>
+    </DropTarget>
   )
 }
 

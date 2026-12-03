@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { AlertPanel } from '@/components/alert-panel'
 import { Button } from '@/components/ui/button'
+import { DropTarget } from '@/components/pipeline/pieces/drop-target'
 import { BlockFooter } from '@/components/pipeline/block-footer'
 import { ChipTooltip } from '@/components/chip-tooltip'
 import { limitSource, type DownstreamLimit } from '@/lib/byok/downstream-limits'
@@ -79,30 +80,6 @@ function mbShort(bytes: number): string {
 async function pick(list: LoaderListState, slug: string, multiple: boolean): Promise<File[]> {
   const files = await pickFiles({ slug, accept: ACCEPT[list.kind], multiple, description: list.plural })
   return files ?? []
-}
-
-/** Drag-and-drop target that highlights while files are over it. */
-export function DropTarget({ onFiles, children, className }: { onFiles: (files: File[]) => void; children: (dragging: boolean) => ReactNode; className?: string }) {
-  const [dragging, setDragging] = useState(false)
-  const depth = useRef(0)
-  return (
-    <div
-      data-testid="loader-drop-zone"
-      className={className}
-      onDragEnter={(e) => { e.preventDefault(); depth.current += 1; setDragging(true) }}
-      onDragOver={(e) => e.preventDefault()}
-      onDragLeave={() => { depth.current = Math.max(0, depth.current - 1); if (depth.current === 0) setDragging(false) }}
-      onDrop={(e: DragEvent) => {
-        e.preventDefault()
-        e.stopPropagation()
-        depth.current = 0
-        setDragging(false)
-        onFiles(Array.from(e.dataTransfer?.files ?? []))
-      }}
-    >
-      {children(dragging)}
-    </div>
-  )
 }
 
 // ---- Notice and footer ----
