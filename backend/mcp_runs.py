@@ -1,5 +1,6 @@
 """Save a run in the Artifacts history for every generation job the MCP server
-submitted (``source: "mcp"``).
+submitted (``source: "mcp"``) and for every character sheet (``source:
+"character_sheet"``, started from the Characters page).
 
 The Artifacts page lists runs, which the frontend pipeline runner saves for
 its own runs. MCP jobs never pass through the frontend, so the backend saves
@@ -9,6 +10,10 @@ their run here when the job ends:
   the job holds no output of the mode's kind).
 - FAILED / TIMED_OUT -> a ``failed`` run (the pipeline records failed runs too).
 - CANCELLED -> no run (a cancelled pipeline run records no failure either).
+
+The run of an MCP job starts ``run-mcp-`` and of a sheet job ``run-sheet-``;
+``RUN_SOURCES`` maps each job source to its prefix, and ``backend/db.py`` reads
+those prefixes back to answer the Artifacts Source filter.
 
 ``RUN_FOR_JOB_STATUS`` declares this for every job status; a new job status
 fails at import until it is given a row.
@@ -55,6 +60,15 @@ logger = logging.getLogger(__name__)
 
 SOURCE = "mcp"
 RUN_PREFIX = db._MCP_RUN_PREFIX
+# A character-sheet job comes from the Characters page rather than a pipeline tab,
+# and needs a run for the same reason: its browser tab may be gone when it ends.
+SHEET_SOURCE = "character_sheet"
+SHEET_RUN_PREFIX = db._SHEET_RUN_PREFIX
+# Job source -> the prefix of the runs it saves. A job of any other source
+# (pipeline) records no run here: the pipeline runner saves its own.
+RUN_SOURCES: dict[str, str] = {SOURCE: RUN_PREFIX, SHEET_SOURCE: SHEET_RUN_PREFIX}
+# What an unlabeled job's run is called by.
+RUN_SOURCE_NAMES: dict[str, str] = {SOURCE: "MCP", SHEET_SOURCE: "Sheet"}
 # The run a job gets when it reaches each status; None means no run (still
 # active, or cancelled). COMPLETED is downgraded to FAILED in build_run when
 # the job holds no output of its mode's kind.
@@ -335,18 +349,20 @@ def _run_name(job: Mapping[str, Any]) -> str:
     label = (job.get("request") or {}).get("label")
     if isinstance(label, str) and label.strip():
         return label.strip()
+    source_name = RUN_SOURCE_NAMES.get(str(job.get("source")), "MCP")
     try:
         when = datetime.fromtimestamp(float(job.get("created_at")), tz=timezone.utc).astimezone()
     except (TypeError, ValueError, OverflowError, OSError):
         when = datetime.now().astimezone()
     name = (_comfyui_metadata(job)["workflow_title"] if _is_comfyui(job) else _model_name(job.get("model")))
-    return f"MCP — {name} — {when.strftime('%b %d %I:%M %p')}"
+    return f"{source_name} — {name} — {when.strftime('%b %d %I:%M %p')}"
 
 
 def build_run(job: Any) -> dict[str, Any] | None:
-    """The run for a finished MCP job (POST /api/runs shape), or None when the
-    job gets no run: not MCP, not finished, cancelled, or an unknown mode."""
-    if not isinstance(job, Mapping) or job.get("source") != SOURCE or not job.get("job_id"):
+    """The run for a finished MCP or character-sheet job (POST /api/runs shape), or
+    None when the job gets no run: another source, not finished, cancelled, or an
+    unknown mode."""
+    if not isinstance(job, Mapping) or job.get("source") not in RUN_SOURCES or not job.get("job_id"):
         return None
     try:
         status = JobStatus(job.get("status"))
@@ -393,7 +409,7 @@ def build_run(job: Any) -> dict[str, Any] | None:
     except (KeyError, TypeError, ValueError):
         pass
     return {
-        "id": f"{RUN_PREFIX}{job['job_id']}",
+        "id": f"{RUN_SOURCES[str(job['source'])]}{job['job_id']}",
         "name": _run_name(job),
         "status": RunStatus.COMPLETED if ok else RunStatus.FAILED,
         "duration_ms": duration_ms,
@@ -451,14 +467,14 @@ def on_job_event(event: Any) -> None:
     """Job store callback. Never raises."""
     try:
         job = event.get("job") if isinstance(event, Mapping) else None
-        if isinstance(job, Mapping) and job.get("source") == SOURCE and job.get("status") in job_store.TERMINAL_STATUSES:
+        if isinstance(job, Mapping) and job.get("source") in RUN_SOURCES and job.get("status") in job_store.TERMINAL_STATUSES:
             save_run_for_job(job)
     except Exception as exc:  # noqa: BLE001 - a failed save must not break the job worker
         logger.warning("could not save the run for an MCP job: %s: %s", type(exc).__name__, exc)
 
 
 def install(store: job_store.JobStore | None = None) -> Callable[[], None]:
-    """Listen for MCP job changes on ``store``. Returns the unsubscribe function."""
+    """Listen for MCP and sheet job changes on ``store``. Returns the unsubscribe function."""
     return (store or job_store.get_store()).subscribe_callback(on_job_event)
 
 
@@ -478,12 +494,14 @@ def sweep(store: job_store.JobStore | None = None) -> list[str]:
     store = store or job_store.get_store()
     saved: list[str] = []
     done = _marked_job_ids()
-    for job in store.iter_jobs(source=SOURCE, statuses=RUN_RECORDED_STATUSES, page_size=SWEEP_PAGE_SIZE):
-        if job.get("job_id") in done:
-            continue
-        try:
-            if save_run_for_job(job):
-                saved.append(job["job_id"])
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("could not save the run for MCP job %s: %s", job.get("job_id"), exc)
+    for source in RUN_SOURCES:
+        for job in store.iter_jobs(source=source, statuses=RUN_RECORDED_STATUSES, page_size=SWEEP_PAGE_SIZE):
+            if job.get("job_id") in done:
+                continue
+            try:
+                if save_run_for_job(job):
+                    saved.append(job["job_id"])
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("could not save the run for a %s job %s: %s",
+                               source, job.get("job_id"), exc)
     return saved

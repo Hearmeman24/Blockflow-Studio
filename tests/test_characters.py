@@ -455,3 +455,97 @@ def test_create_character_without_a_face_is_still_a_store_operation(env):
     assert c["media"] == [] and c["default_face_id"] is None
     _, char = _add(c["id"], name="first.png")
     assert char["default_face_id"] == char["media"][0]["id"]
+
+
+# ---------------------------------------------------------------------- sheet
+
+
+def test_new_character_has_no_sheet(env):
+    c = characters.create_character_with_face("Ana", filename="a.png", data=b"1")
+    assert c["sheet_id"] is None
+    assert characters.get_character(c["id"])["sheet_id"] is None
+    assert characters.list_characters()[0]["sheet_id"] is None
+
+
+def test_sheet_is_one_of_this_characters_images(env):
+    c = characters.create_character_with_face("Ana", filename="a.png", data=b"1")
+    other = characters.create_character_with_face("Bo", filename="b.png", data=b"2")
+    sheet = _add(c["id"], name="sheet.png")[0]
+    sound = _add(c["id"], kind="audio", name="a.mp3")[0]
+
+    assert characters.update_character(c["id"], sheet_id=sheet["id"])["sheet_id"] == sheet["id"]
+    assert characters.get_character(c["id"])["sheet_id"] == sheet["id"]
+    assert characters.update_character(c["id"], sheet_id=None)["sheet_id"] is None
+
+    for bad in (sound["id"], other["media"][0]["id"], "media_" + "0" * 32, 7, ""):
+        with pytest.raises(characters.ValidationError):
+            characters.update_character(c["id"], sheet_id=bad)
+        assert characters.get_character(c["id"])["sheet_id"] is None
+
+
+def test_setting_the_sheet_changes_nothing_else(env):
+    c = characters.create_character_with_face("Ana", filename="a.png", data=b"1")
+    other = characters.create_character_with_face("Bo", filename="b.png", data=b"2")
+    face = c["media"][0]["id"]
+    sound = _add(c["id"], kind="audio", name="a.mp3")[0]
+    characters.update_character(c["id"], sheet_id=face)
+
+    got = characters.get_character(c["id"])
+    # The sheet is an ordinary image: the same row, still the default face, same order.
+    assert got["sheet_id"] == face == got["default_face_id"]
+    assert [m["id"] for m in got["media"]] == [face, sound["id"]]
+    assert characters.get_character(other["id"])["sheet_id"] is None
+
+
+def test_deleting_the_sheet_image_clears_the_pointer(env):
+    c = characters.create_character_with_face("Ana", filename="a.png", data=b"1")
+    face = c["media"][0]["id"]
+    sheet = _add(c["id"], name="sheet.png")[0]
+    characters.update_character(c["id"], sheet_id=sheet["id"])
+
+    after = characters.delete_media(c["id"], sheet["id"])
+    assert after["sheet_id"] is None
+    assert [m["id"] for m in after["media"]] == [face]
+    # Removing another image leaves the sheet alone.
+    characters.update_character(c["id"], sheet_id=face)
+    second = _add(c["id"], name="b.png")[0]
+    assert characters.delete_media(c["id"], second["id"])["sheet_id"] == face
+
+
+def test_update_with_no_fields_leaves_the_sheet(env):
+    c = characters.create_character_with_face("Ana", filename="a.png", data=b"1")
+    face = c["media"][0]["id"]
+    characters.update_character(c["id"], sheet_id=face)
+    assert characters.update_character(c["id"], name="Ana B")["sheet_id"] == face
+
+
+def test_a_database_from_before_the_sheet_column_gains_it(env):
+    conn = sqlite3.connect(str(db.DB_PATH))
+    conn.execute("ALTER TABLE characters RENAME TO characters_old")
+    conn.execute(
+        """
+        CREATE TABLE characters (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+            default_face_id TEXT, default_audio_id TEXT, created_at TEXT, updated_at TEXT
+        )
+        """
+    )
+    conn.execute("INSERT INTO characters (id, name, default_face_id) VALUES (?, ?, ?)",
+                 ("char_" + "1" * 32, "Old", None))
+    conn.commit()
+    conn.close()
+    assert "sheet_id" not in _columns()
+
+    characters.init_db()
+    assert "sheet_id" in _columns()
+    assert characters.get_character("char_" + "1" * 32)["sheet_id"] is None
+    c = characters.create_character_with_face("New", filename="a.png", data=b"1")
+    assert characters.update_character(c["id"], sheet_id=c["media"][0]["id"])["sheet_id"] == c["media"][0]["id"]
+
+
+def _columns() -> set[str]:
+    conn = sqlite3.connect(str(db.DB_PATH))
+    try:
+        return {r[1] for r in conn.execute("PRAGMA table_info(characters)")}
+    finally:
+        conn.close()

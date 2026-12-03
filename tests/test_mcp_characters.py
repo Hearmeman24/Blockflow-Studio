@@ -47,10 +47,10 @@ def media(mid: str, kind: str, label: str, character_id: str = MIA, **extra):
     return {**base, **extra}
 
 
-def character(cid: str, name: str, files=(), face=None, audio=None, description=""):
+def character(cid: str, name: str, files=(), face=None, audio=None, description="", sheet=None):
     return {"id": cid, "name": name, "description": description,
             "created_at": "2026-11-15T12:00:00Z", "updated_at": "2026-11-15T12:05:00Z",
-            "default_face_id": face, "default_audio_id": audio, "media": list(files)}
+            "default_face_id": face, "default_audio_id": audio, "sheet_id": sheet, "media": list(files)}
 
 
 FACE1 = "media_" + "1" * 32
@@ -149,12 +149,25 @@ def test_get_character_by_id_has_every_file_in_order(backend):
     assert [f["id"] for f in refs["image"]] == [FACE1, FACE2]
     assert refs["image"][0] == {"id": FACE1, "kind": "image", "label": "face.png",
                                 "path": f"/outputs/characters/{MIA}/{FACE1}_face.png", "file_path": None, "size_bytes": 482113,
-                                "width": 1024, "height": 1024, "duration_s": None, "is_default": True}
+                                "width": 1024, "height": 1024, "duration_s": None, "is_default": True, "is_sheet": False}
     assert [f["is_default"] for f in refs["image"]] == [True, False]
+    assert c["sheet_id"] is None and [f["is_sheet"] for f in refs["image"]] == [False, False]
     assert [f["id"] for f in refs["audio"]] == [HELLO, ANGRY, SONG]
     assert [f["is_default"] for f in refs["audio"]] == [True, False, False]
     assert refs["video"][0]["is_default"] is False and refs["video"][0]["duration_s"] == 4.5
     assert "media" not in c
+
+
+def test_get_character_marks_which_image_is_the_sheet(backend):
+    """The sheet is one of the character's images, so it is listed with them and
+    only marked (an agent can pass its label like any other reference)."""
+    backend.on("GET", "/api/characters", {"ok": True, "characters": [
+        character(MIA, "Mia Rose", mia_files(), face=FACE1, audio=HELLO, sheet=FACE2)]})
+    c = get_character(MIA)["character"]
+    assert c["sheet_id"] == FACE2
+    assert [f["is_sheet"] for f in c["references"]["image"]] == [False, True]
+    assert [f["is_sheet"] for f in c["references"]["video"]] == [False]
+    assert [f["is_sheet"] for f in c["references"]["audio"]] == [False, False, False]
 
 
 def test_get_character_without_files_has_empty_lists(backend):

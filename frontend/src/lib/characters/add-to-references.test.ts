@@ -7,7 +7,7 @@ const image = (id: string, position: number): CharacterMedia => ({
   duration_s: null, position, created_at: '',
 })
 const character = (ids: string[], face: string | null = ids[0] ?? null): Character => ({
-  id: 'c', name: 'Ana', description: '', created_at: '', updated_at: '', default_face_id: face, default_audio_id: null,
+  id: 'c', name: 'Ana', description: '', created_at: '', updated_at: '', default_face_id: face, default_audio_id: null, sheet_id: null,
   media: ids.map((id, i) => image(id, i)),
 })
 

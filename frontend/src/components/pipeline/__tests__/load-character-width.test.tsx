@@ -22,7 +22,7 @@ function media(cid: string, id: string, kind: CharacterMediaKind, position: numb
   return { id, kind, label: `${id}.bin`, local: `/outputs/characters/${cid}/${id}.bin`, size_bytes: 10, width: null, height: null, duration_s: null, position, created_at: '' }
 }
 function character(id: string, name: string, files: CharacterMedia[]): Character {
-  return { id, name, description: '', created_at: '', updated_at: '', default_face_id: files[0]?.id ?? null, default_audio_id: null, media: files }
+  return { id, name, description: '', created_at: '', updated_at: '', default_face_id: files[0]?.id ?? null, default_audio_id: null, sheet_id: null, media: files }
 }
 const ONE_IMAGE = character('c1', 'One Image', [media('c1', 'i1', 'image', 0)])
 const THREE_AUDIO = character('c2', 'Three Audio', [

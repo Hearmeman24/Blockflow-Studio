@@ -94,6 +94,14 @@ def test_create_with_explicit_id_and_duplicate_is_rejected(store):
         _create(store, job_id="job-1")
 
 
+def test_a_character_sheet_job_is_persisted_and_filterable(store: JobStore):
+    job = _create(store, source="character_sheet")
+    assert job["source"] == "character_sheet"
+    assert store.get_job(job["job_id"])["source"] == "character_sheet"
+    assert [j["job_id"] for j in store.list_jobs(source="character_sheet")] == [job["job_id"]]
+    assert store.list_jobs(source="pipeline") == []
+
+
 @pytest.mark.parametrize("bad_source", ["", "runpod", None, "MCP"])
 def test_create_rejects_unknown_source(store, bad_source):
     with pytest.raises(ValueError):

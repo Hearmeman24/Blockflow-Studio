@@ -159,7 +159,8 @@ backend/
                             (providers/), generation service, pricing, balances, /api/providers/*, /api/generation/*
   job_store.py, job_routes.py         persisted jobs, /api/jobs*
   settings_store.py, settings_routes.py  allow-listed credentials and app prefs
-  characters.py, character_routes.py    Characters
+  characters.py, character_routes.py    Characters (one of a character's images can be its sheet)
+  character_sheet.py            the sheet's default prompt and limits
   prompt_writer/            Prompt Writer LLM adapters (OpenRouter, Ollama, LM Studio, and one custom
                             OpenAI-compatible server: its key is deleted when its URL changes, and its
                             requests never follow redirects)
@@ -549,7 +550,7 @@ changes without asking.
 | Retry policy per error kind (`RETRY_POLICY`) | `backend/byok/errors.py` | one entry per `ErrorKind` |
 | Provider task status (`task_status`) | `backend/byok/providers/kie.py` | `ProviderTaskStatus`: `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED` |
 | Provider task status (`task_status`) | `backend/byok/providers/piapi.py` | same four |
-| MCP run recording (`RUN_FOR_JOB_STATUS`) | `backend/mcp_runs.py` | the saved run for each job status, or none |
+| Run recording for jobs no frontend watches (`RUN_FOR_JOB_STATUS`, `RUN_SOURCES`) | `backend/mcp_runs.py` | the saved run for each job status, or none; MCP jobs (`run-mcp-`) and character sheets (`run-sheet-`) get one, other sources none |
 | What a job counts towards the MCP budget (`ESTIMATE_COUNTS`) | `backend/mcp_budget.py` | for each job status, when a job without a known charge counts its estimate |
 | MCP `generate` and `generate_batch` stages (`GenerateStage`) | `blockflow_mcp/tools_generation.py` | `validate`, `estimate`, `submit`, `wait` |
 | Remote ComfyUI connection (`next_connection`), workflow readiness (`next_readiness`) and the worker of one job (`next_run`, memory only) | `backend/remote_comfyui/states.py` | connection: `not_configured`, `configured`, `invalid` (the stored address fails the URL check; never used); readiness: `checking`, `ready`, `missing`, `cannot_connect`, `unavailable`; run: `preparing`, `submitting` (entered at most once), `confirming` (the reply was lost), `following`, `downloading`, `expiring`, `cancelling`, then `completed`, `failed`, `timed_out` or `cancelled` |
@@ -578,6 +579,7 @@ changes without asking.
 | Async write (`useMutation`) | `frontend/src/lib/mutation.ts` | `idle`, `pending`, `error` |
 | Updater dialog | `frontend/src/components/app-update/update-view.ts` | `closed`, `confirm`, `progress` |
 | Character wizard | `frontend/src/components/characters/wizard-phase.ts` | `editing`, `creating`, `uploading`, `partial`, `retrying`, `done` |
+| Character sheet run (`nextSheetRun`) | `frontend/src/lib/characters/sheet-state.ts`; one record per character lives in `frontend/src/lib/characters/sheet-runs.ts`, outside any component, so switching characters or leaving the page drops neither the job nor its store-once | `idle`, `running`, `saving`, `failed`; a failure says whether Retry sends again or re-stores the finished image |
 | Character mutation queue | `frontend/src/lib/characters/mutation-queue.ts` | serial queue |
 
 Adding or changing a lifecycle:
@@ -629,6 +631,15 @@ is allowed only when labelled as one, with follow-up work tracked.
   `backend/settings_store.py`, file mode 0600). The API returns only
   "configured" and the last four characters; job records strip secret-named
   fields and errors redact the key.
+- A character sheet is one of the character's own images marked as its sheet
+  (`characters.sheet_id`): no fourth media kind, and the References tab gives it
+  its own section, and the Images grid badges it. Its default prompt lives in `backend/character_sheet.py`
+  (served by `GET /api/characters/sheet/prompt`); a user's edit is the
+  `character_sheet_prompt` preference. A sheet generation is a job with source
+  `character_sheet`, sent with a `label` and `character_id`; it records an
+  Artifacts run like an MCP job (`run-sheet-…`, Source **Character sheet** in
+  `lib/artifacts/filters.ts`), so a sheet whose tab died before it was stored is
+  still listed and downloadable.
 - Saved flows carry `schema_version`; removed or unknown block types load as
   unsupported blocks and are never dropped silently.
 - Filters and sort state belong in URL search params.

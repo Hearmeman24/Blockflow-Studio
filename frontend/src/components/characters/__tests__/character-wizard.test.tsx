@@ -50,6 +50,8 @@ vi.mock('@/lib/characters/api', async (orig) => {
     uploadCharacterMedia: vi.fn(),
     deleteCharacterMedia: vi.fn(),
     reorderCharacterMedia: vi.fn(),
+    getSheetPrompt: vi.fn(),
+    saveSheetPrompt: vi.fn(async () => undefined),
   }
 })
 

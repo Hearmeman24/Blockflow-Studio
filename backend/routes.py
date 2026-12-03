@@ -178,7 +178,7 @@ def api_flows_rename(flow_name: str, payload: dict[str, Any] = {}) -> JSONRespon
 
 
 RUN_MEDIA_KINDS = ("video", "image", "other")
-RUN_SOURCES = ("pipeline", "mcp")
+RUN_SOURCES = ("pipeline", "mcp", "character_sheet")
 
 
 def _multi_filter(value: str | None, allowed: tuple[str, ...]) -> frozenset[str] | None:

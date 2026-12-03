@@ -63,6 +63,8 @@ vi.mock('@/lib/characters/api', async (orig) => {
     uploadCharacterMedia: vi.fn(),
     deleteCharacterMedia: vi.fn(),
     reorderCharacterMedia: vi.fn(),
+    getSheetPrompt: vi.fn(),
+    saveSheetPrompt: vi.fn(async () => undefined),
   }
 })
 
@@ -401,10 +403,15 @@ describe('References tab', () => {
     await screen.findByRole('heading', { level: 2 })
   }
 
-  it('lists the three sections in order with their media and Add tiles; one Audio section holds every sound', async () => {
+  it('lists the sheet and the three sections in order with their media and Add tiles; one Audio section holds every sound', async () => {
     await open()
     const regions = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))
-    expect(regions).toEqual(['Images', 'Videos', 'Audio'])
+    expect(regions).toEqual(['Character sheet', 'Images', 'Videos', 'Audio'])
+    // The sheet lives in this tab, above the references it is built from, as one box with one action.
+    const sheet = section('Character sheet')
+    expect(within(sheet).getByRole('heading', { name: 'Sheet' })).toBeTruthy()
+    expect(within(sheet).getByRole('button', { name: 'Generate sheet' })).toBeTruthy()
+    expect(within(sheet).queryByAltText('Mia reference sheet')).toBeNull() // none made yet
     expect(within(section('Images')).getAllByRole('img').map((i) => i.getAttribute('alt'))).toEqual(['i1.png', 'i2.png'])
     expect(within(section('Videos')).getByLabelText('vid1.mp4').tagName).toBe('VIDEO')
     expect(within(section('Audio')).getByLabelText('vo1.wav').tagName).toBe('AUDIO')
@@ -415,6 +422,21 @@ describe('References tab', () => {
       const cells = within(within(section(name)).getByRole('list', { name })).getAllByRole('listitem')
       expect(within(cells.at(-1)!).getByRole('button', { name: label })).toHaveTextContent('Add')
     }
+  })
+
+  it('marks the image the character uses as its sheet', async () => {
+    const withSheet = { ...mia(), sheet_id: 'i2' }
+    installServer([withSheet])
+    await open()
+    const badges = within(section('Images')).getAllByTestId('sheet-badge')
+    expect(badges).toHaveLength(1)
+    expect(badges[0]).toHaveTextContent('Sheet')
+    // ...and only on that tile, next to its Face badge.
+    const tile = badges[0].closest('li')!
+    expect(within(tile as HTMLElement).getByAltText('i2.png')).toBeTruthy()
+    expect(within(tile as HTMLElement).getByTestId('default-badge')).toHaveTextContent('Face')
+    // The sheet box above shows the same image.
+    expect(within(section('Character sheet')).getByAltText('Mia reference sheet')).toHaveAttribute('src', '/outputs/characters/c1/i2.png')
   })
 
   it('adds picked files with probed metadata and refuses the wrong type', async () => {

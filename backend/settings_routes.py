@@ -22,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
-from backend import folder_picker, mcp_budget, output_folder, settings_store
+from backend import character_sheet, folder_picker, mcp_budget, output_folder, settings_store
 from backend.prompt_writer import base_urls
 
 router = APIRouter()
@@ -142,12 +142,24 @@ def _validate_app_pref(name: str, value: str) -> str:
     - The custom LLM server's URL (custom_llm_base_url) is checked the same way
       and stored as its API base. Empty string means 'none'.
     - mcp_budget is the JSON PUT /api/mcp/budget stores, checked the same way.
+    - character_sheet_prompt is the generate-sheet modal's text; empty means
+      "use backend.character_sheet.DEFAULT_SHEET_PROMPT".
     """
     if name == mcp_budget.PREF:
         try:
             return json.dumps(mcp_budget.parse_pref(value))
         except mcp_budget.InvalidLimits as exc:
             raise HTTPException(status_code=400, detail=f"{name}: {exc}") from None
+    if name == character_sheet.PROMPT_PREF:
+        # The modal's editable prompt. Empty means "use the default", and a
+        # longer text than this would not fit every image-to-image model.
+        text = value.strip()
+        if len(text) > character_sheet.MAX_PROMPT_LENGTH:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{name} must be at most {character_sheet.MAX_PROMPT_LENGTH} characters",
+            )
+        return text
     if name in _BASE_URL_PREFS:
         if value.strip() == "":
             return ""

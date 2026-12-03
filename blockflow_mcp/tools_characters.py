@@ -43,24 +43,26 @@ def _summary(character: dict[str, Any], roots: list[Path]) -> dict[str, Any]:
     }
 
 
-def _file(file: dict[str, Any], default_id: Any, roots: list[Path]) -> dict[str, Any]:
+def _file(file: dict[str, Any], default_id: Any, sheet_id: Any, roots: list[Path]) -> dict[str, Any]:
     return {"id": file.get("id"), "kind": file.get("kind"), "label": file.get("label"),
             "path": lookup.app_path(file), "file_path": _file_path(file, roots), "size_bytes": file.get("size_bytes"), "width": file.get("width"),
             "height": file.get("height"), "duration_s": file.get("duration_s"),
-            "is_default": bool(default_id) and file.get("id") == default_id}
+            "is_default": bool(default_id) and file.get("id") == default_id,
+            "is_sheet": bool(sheet_id) and file.get("id") == sheet_id}
 
 
 def _details(found: dict[str, Any], roots: list[Path]) -> dict[str, Any]:
     references: dict[str, list[dict[str, Any]]] = {}
+    sheet_id = found.get("sheet_id")
     for kind in lookup.KINDS:
         field = lookup.DEFAULT_FIELDS.get(kind)
         default_id = found.get(field) if field else None
-        references[kind] = [_file(f, default_id, roots) for f in lookup.media_of(found, kind)]
+        references[kind] = [_file(f, default_id, sheet_id, roots) for f in lookup.media_of(found, kind)]
     return {
         "id": found.get("id"), "name": found.get("name"), "description": found.get("description") or "",
         "created_at": found.get("created_at"), "updated_at": found.get("updated_at"),
         "default_face_id": found.get("default_face_id"), "default_audio_id": found.get("default_audio_id"),
-        "references": references}
+        "sheet_id": sheet_id, "references": references}
 
 
 @tool(read_only=True)
@@ -98,12 +100,14 @@ def get_character(character: str) -> dict[str, Any]:
     surrounding space ignored).
 
     Returns `character`: `id`, `name`, `description`, `created_at`,
-    `updated_at`, `default_face_id`, `default_audio_id` and `references`, the
+    `updated_at`, `default_face_id`, `default_audio_id`, `sheet_id` and
+    `references`, the
     files per kind (`image`, `video`, `audio`) in the character's order. Each
     file has `id` (media_...), `kind`, `label`, `path` (its /outputs/... app
     path), `file_path` (its absolute path on this computer, null when the
     file cannot be found), `size_bytes`, `width`, `height`, `duration_s`
-    (null when unknown) and `is_default` (the default face or default audio).
+    (null when unknown), `is_default` (the default face or default audio) and
+    `is_sheet` (the image the user marked as this character's reference sheet).
 
     To see what a reference shows (a face, an outfit, a pose), open its
     `file_path` with your file or image viewing tool before writing a prompt

@@ -11,7 +11,7 @@ import type { VideoRef } from '@/lib/video-ref'
 import { loadPendingJobRun, type PendingJobRun } from '@/lib/pipeline/job-pending'
 import { JOB_SNAPSHOT_POLLING, abortPoll, resumePendingPoll, startNewPendingPoll } from '@/lib/pipeline/job-poller'
 import { GENERATION_RUN_STATUS_BY_JOB, type GenerationRunStatus } from '@/lib/status'
-import type { JobSnapshot } from '@/lib/types'
+import type { JobSnapshot, JobSource } from '@/lib/types'
 import { cancelJob, newClientRequestId, submitGeneration, validateGeneration } from './api'
 import type { GenerationIssue, GenerationRequest } from './types'
 
@@ -93,6 +93,12 @@ export interface RunGenerationOptions {
   signal: AbortSignal
   pollIntervalMs?: number
   onUpdate?: (update: RunUpdate) => void
+  /** Who started it; a pipeline block is the default. */
+  source?: JobSource
+  /** The name for the Artifacts run the backend records for this job, if it records one. */
+  label?: string
+  /** The character this run belongs to (a character sheet). */
+  characterId?: string
 }
 
 /**
@@ -100,7 +106,9 @@ export interface RunGenerationOptions {
  * Rejects with an AbortError when cancelled, and with a `GenerationRunError`
  * when validation, submit or the poll fails.
  */
-export async function runGeneration({ blockId, request, signal, pollIntervalMs, onUpdate }: RunGenerationOptions): Promise<JobSnapshot> {
+export async function runGeneration({
+  blockId, request, signal, pollIntervalMs, onUpdate, source = 'pipeline', label, characterId,
+}: RunGenerationOptions): Promise<JobSnapshot> {
   if (signal.aborted) throw abortError()
   onUpdate?.({ status: 'validating' })
   const validation = await validateGeneration(request, signal)
@@ -110,7 +118,13 @@ export async function runGeneration({ blockId, request, signal, pollIntervalMs, 
   onUpdate?.({ status: 'submitting', issues: validation.issues })
   // Not passed the signal: once the request is sent the job may exist, so the
   // response is always read and the job cancelled if the run was aborted.
-  const submitted = await submitGeneration({ ...request, source: 'pipeline', client_request_id: newClientRequestId() })
+  const submitted = await submitGeneration({
+    ...request,
+    source,
+    client_request_id: newClientRequestId(),
+    ...(label ? { label } : {}),
+    ...(characterId ? { character_id: characterId } : {}),
+  })
   if (!submitted.ok) {
     if (signal.aborted) throw abortError()
     throw new GenerationRunError(

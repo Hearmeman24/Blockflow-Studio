@@ -22,7 +22,7 @@ vi.mock('./api', async (orig) => {
 })
 
 const character = (id: string, over: Partial<Character> = {}): Character => ({
-  id, name: id, description: '', created_at: '', updated_at: '', default_face_id: null, default_audio_id: null, media: [], ...over,
+  id, name: id, description: '', created_at: '', updated_at: '', default_face_id: null, default_audio_id: null, sheet_id: null, media: [], ...over,
 })
 const wrapper = ({ children }: { children: ReactNode }) => (
   <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{children}</SWRConfig>

@@ -335,6 +335,19 @@ def list_runs_page(
 
 # MCP-generated runs use this id prefix.
 _MCP_RUN_PREFIX = "run-mcp-"
+_SHEET_RUN_PREFIX = "run-sheet-"
+# A run's Source is written in its id: the run a job saves carries that job's
+# prefix (backend/mcp_runs.py). Anything else is a run the pipeline runner saved.
+_RUN_SOURCE_BY_PREFIX = {_MCP_RUN_PREFIX: "mcp", _SHEET_RUN_PREFIX: "character_sheet"}
+
+
+def run_source(run_id: Any) -> str:
+    """The Artifacts Source of a run: 'mcp', 'character_sheet' or 'pipeline'."""
+    text = str(run_id or "")
+    for prefix, source in _RUN_SOURCE_BY_PREFIX.items():
+        if text.startswith(prefix):
+            return source
+    return "pipeline"
 
 # Statuses of runs where a block failed; `hide_partial` looks at these only.
 _UNFINISHED_STATUSES = frozenset({RunStatus.PARTIAL, RunStatus.FAILED})
@@ -400,8 +413,7 @@ def _filtered_runs(
     out: list[dict[str, Any]] = []
     for r in rows:
         d = _row_to_dict(r)
-        is_mcp = str(d.get("id", "")).startswith(_MCP_RUN_PREFIX)
-        if source and ("mcp" if is_mcp else "pipeline") not in source:
+        if source and run_source(d.get("id")) not in source:
             continue
         if hide_partial and _hidden_as_partial(d):
             continue

@@ -20,6 +20,8 @@ export interface SourceItem {
   src: string
   sizeBytes: number | null
   durationS: number | null
+  /** The image the character marks as its reference sheet (see `lib/characters/sheet.ts`). */
+  sheet?: boolean
 }
 
 export interface MediaSource {
@@ -50,6 +52,7 @@ export function liveMediaSource(character: Character, actions: CharacterMediaAct
   return {
     items: (kind) => mediaOfKind(character, kind).map((m) => ({
       id: m.id, kind: m.kind, label: m.label, src: m.local, sizeBytes: m.size_bytes, durationS: m.duration_s,
+      sheet: m.id === character.sheet_id,
     })),
     defaultId: (kind) => (kind === 'image' ? character.default_face_id : kind === 'audio' ? character.default_audio_id : null),
     add: (kind, file, meta) => actions.uploadMedia(id, file, kind, meta),

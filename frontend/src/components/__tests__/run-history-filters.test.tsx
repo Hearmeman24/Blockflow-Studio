@@ -109,7 +109,7 @@ describe('RunHistory filters', () => {
     const { unmount } = render(<RunHistory />)
     expect(useRunsArgs.at(-1)![MEDIA_KIND_ARG]).toBe('image,video')
     unmount()
-    searchParams = new URLSearchParams('kind=image,video,other&source=pipeline,mcp')
+    searchParams = new URLSearchParams('kind=image,video,other&source=pipeline,mcp,character_sheet')
     render(<RunHistory />)
     expect(useRunsArgs.at(-1)![MEDIA_KIND_ARG]).toBeNull()
     expect(useRunsArgs.at(-1)![SOURCE_ARG]).toBeNull()

@@ -474,3 +474,71 @@ def test_a_linked_character_and_a_reference_character_both_count(temp_db):
 if __name__ == "__main__":
     FIXTURE.write_text(render_fixture(), encoding="utf-8")
     print(f"wrote {FIXTURE}")
+
+
+# ------------------------------------------------------- character-sheet jobs
+# A sheet job is made by the Characters page, not by a pipeline tab. When its tab
+# dies nobody is left to store the finished image, so it gets an Artifacts run the
+# same way an MCP job does (its own run id, its own Source value).
+
+SHEET_CHARACTER = "char_" + "a1" * 16
+SHEET_REF = {"kind": "image", "local": f"/outputs/characters/{SHEET_CHARACTER}/media_1.png", "role": "reference"}
+
+
+def _sheet_job(**kw):
+    job = _job("image_to_image", source="character_sheet", refs=[SHEET_REF],
+               label=kw.pop("label", "Sheet · Mia"), job_id=kw.pop("job_id", "sheet0001"), **kw)
+    job["request"]["character_id"] = SHEET_CHARACTER
+    return job
+
+
+def test_a_sheet_job_gets_a_run_of_its_own_source(temp_db):
+    assert mcp_runs.save_run_for_job(_sheet_job()) is True
+    run = db.get_run("run-sheet-sheet0001")
+    assert run["name"] == "Sheet · Mia"
+    assert run["status"] == "completed"
+    # Its own source: neither MCP nor pipeline.
+    assert [r["id"] for r in db.list_runs(source="character_sheet")] == ["run-sheet-sheet0001"]
+    assert [r["id"] for r in db.list_runs(source="mcp")] == []
+    assert [r["id"] for r in db.list_runs(source="pipeline")] == []
+    # And it belongs to the character it was made for, which the character filter reads.
+    assert [r["id"] for r in db.list_runs(character=SHEET_CHARACTER)] == ["run-sheet-sheet0001"]
+
+
+def test_a_sheet_job_without_a_label_is_still_named_as_a_sheet(temp_db):
+    job = _sheet_job(label=None)
+    mcp_runs.save_run_for_job(job)
+    assert db.get_run(f"run-sheet-{job['job_id']}")["name"].startswith("Sheet — ")
+
+
+def test_a_failed_sheet_job_records_a_failed_run(temp_db):
+    job = _sheet_job(job_id="sheet0002", status="FAILED", outputs=[],
+                     error={"kind": "provider", "message": "The provider refused the image."})
+    mcp_runs.save_run_for_job(job)
+    run = db.get_run("run-sheet-sheet0002")
+    assert run["status"] == "failed"
+    assert "refused" in run["block_results"][-2]["error"]
+
+
+def test_the_hook_and_sweep_cover_sheet_jobs(temp_db):
+    store = job_store.get_store()
+    out = [{"kind": "image", "url": "https://cdn.test/s.png", "local_url": "/outputs/byok/s.png"}]
+    request = {"params": {"prompt": "make the sheet"}, "references": [SHEET_REF],
+               "label": "Sheet · Mia", "character_id": SHEET_CHARACTER}
+
+    unsubscribe = mcp_runs.install(store)
+    try:
+        seen = store.create_job(source="character_sheet", provider="kie", model="seedream-5-pro",
+                                mode="image_to_image", request=request)
+        store.update_job(seen["job_id"], status="COMPLETED", outputs=out)
+    finally:
+        unsubscribe()
+    assert [r["id"] for r in db.list_runs()] == [f"run-sheet-{seen['job_id']}"]
+
+    # A job that ended while no hook was listening is still recorded, exactly once.
+    missed = store.create_job(source="character_sheet", provider="kie", model="seedream-5-pro",
+                              mode="image_to_image", request=request)
+    store.update_job(missed["job_id"], status="COMPLETED", outputs=out)
+    assert mcp_runs.sweep(store) == [missed["job_id"]]
+    assert mcp_runs.sweep(store) == []
+    assert len(db.list_runs()) == 2
