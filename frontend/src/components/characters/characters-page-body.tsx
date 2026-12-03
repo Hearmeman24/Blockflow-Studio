@@ -224,7 +224,7 @@ function CharacterView({ character, actions, runs, tab, onTab, onEdit, onDelete 
           </TabsTrigger>
         </TabsList>
         <TabsContent value="generated">
-          <CharacterGenerated character={character} runs={runs} />
+          <CharacterGenerated character={character} runs={runs} actions={actions} />
         </TabsContent>
         <TabsContent value="references" className="grid gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <div className="flex min-w-0 flex-col gap-6">

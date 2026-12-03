@@ -14,7 +14,7 @@
  * turned off under "Favorites only", say) it stays shown until closed, and
  * the arrows go to the runs that were beside it.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, ChevronLeft, ChevronRight, FileText, Music } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -38,6 +38,8 @@ export interface ArtifactViewerProps {
   openId: string | null
   onOpenChange: (id: string | null) => void
   onFavoriteToggled?: () => void
+  /** More icon actions for the open run, after Favorite. */
+  extraActions?: (run: RunEntry) => ReactNode
 }
 
 /** Keys that media controls and text fields use themselves. */
@@ -45,7 +47,7 @@ function ownsArrowKeys(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.matches('input, textarea, video, audio, [role="slider"]') || target.isContentEditable)
 }
 
-export function ArtifactViewer({ runs, openId, onOpenChange, onFavoriteToggled }: ArtifactViewerProps) {
+export function ArtifactViewer({ runs, openId, onOpenChange, onFavoriteToggled, extraActions }: ArtifactViewerProps) {
   // The open run as last seen in the list, and where it was.
   const [last, setLast] = useState<{ run: RunEntry; index: number } | null>(null)
   const found = openId === null ? -1 : runs.findIndex((r) => r.id === openId)
@@ -133,6 +135,7 @@ export function ArtifactViewer({ runs, openId, onOpenChange, onFavoriteToggled }
               key={run.id}
               run={run}
               onFavoriteToggled={onFavoriteToggled}
+              extraActions={extraActions}
               onClose={() => onOpenChange(null)}
             />
           </aside>
@@ -220,7 +223,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   )
 }
 
-function DetailsPane({ run, onFavoriteToggled, onClose }: { run: RunEntry; onFavoriteToggled?: () => void; onClose: () => void }) {
+function DetailsPane({ run, onFavoriteToggled, extraActions, onClose }: { run: RunEntry; onFavoriteToggled?: () => void; extraActions?: (run: RunEntry) => ReactNode; onClose: () => void }) {
   const { catalog } = useProviderCatalog()
   const restoreRun = useRestoreRun()
   const { fav, toggle } = useRunFavorite(run, onFavoriteToggled)
@@ -246,6 +249,7 @@ function DetailsPane({ run, onFavoriteToggled, onClose }: { run: RunEntry; onFav
       <div className="-ml-2 flex items-center gap-0.5">
         <RestoreButton name={name} onRestore={() => { onClose(); restoreRun(run) }} className="size-8" />
         <FavoriteRunButton name={name} fav={fav} onToggle={toggle} />
+        {extraActions?.(run)}
       </div>
 
       <dl className="space-y-1.5">

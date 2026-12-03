@@ -226,6 +226,12 @@ describe('ArtifactViewer', () => {
     expect(onOpenChange).toHaveBeenLastCalledWith('a')
   })
 
+  it('shows the extra actions it is given for the open run beside Restore and Favorite', async () => {
+    const extra = vi.fn((run: RunEntry) => <button type="button">Extra for {run.id}</button>)
+    render(wrap(<ArtifactViewer runs={RUNS} openId="b" onOpenChange={vi.fn()} extraActions={extra} />))
+    expect(await screen.findByRole('button', { name: 'Extra for b' })).toBeInTheDocument()
+  })
+
   it('an id that is not in the list and was never shown opens nothing', () => {
     render(wrap(<ArtifactViewer runs={RUNS} openId="zzz" onOpenChange={vi.fn()} />))
     expect(screen.queryByRole('dialog')).toBeNull()

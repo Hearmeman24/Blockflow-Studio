@@ -10,7 +10,7 @@
  * opens the viewer; on touch the first tap opens the panel, the next tap on
  * the media opens the viewer.
  */
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { AlertTriangle, ChevronUp, FileText, Music, Video } from 'lucide-react'
 import { isKeyboardFocus } from '@/components/chip-tooltip'
 import { Button } from '@/components/ui/button'
@@ -45,9 +45,11 @@ export interface ArtifactTileProps {
   onAspect?: (aspect: number) => void
   /** Open this run in the viewer. */
   onOpen?: () => void
+  /** More icon actions for this run, after Favorite (the Characters page's Add to references). */
+  extraActions?: (run: RunEntry) => ReactNode
 }
 
-export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen }: ArtifactTileProps) {
+export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen, extraActions }: ArtifactTileProps) {
   const restoreRun = useRestoreRun()
   const { fav, toggle: toggleFavorite } = useRunFavorite(run, onFavoriteToggled)
   const { catalog } = useProviderCatalog()
@@ -285,6 +287,7 @@ export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen }: Artif
         <div className="flex items-center gap-0.5">
           <RestoreButton name={name} onRestore={() => restoreRun(run)} className="text-foreground/90 size-7" />
           <FavoriteRunButton name={name} fav={fav} onToggle={toggleFavorite} />
+          {extraActions?.(run)}
           {prompt && (
             <Button
               ref={toggleRef}
