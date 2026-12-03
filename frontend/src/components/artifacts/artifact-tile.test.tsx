@@ -4,7 +4,7 @@
  * (Restore, Favorite, Prompt with Copy). Fixtures copy the shape of real runs.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SWRConfig } from 'swr'
 import type { ReactNode } from 'react'
@@ -330,6 +330,18 @@ describe('ArtifactTile panel', () => {
       fireEvent.click(media)
     })
     expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ArtifactTile extra actions', () => {
+  it('shows the extra actions it is given in the panel, and their clicks do not open the viewer', async () => {
+    const onOpen = vi.fn()
+    const onExtra = vi.fn()
+    render(wrap(<ArtifactTile run={makeRun()} onOpen={onOpen} extraActions={(run) => <button type="button" onClick={onExtra}>Extra for {run.id}</button>} />))
+    fireEvent.pointerEnter(tile())
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Extra for run-1' }))
+    expect(onExtra).toHaveBeenCalled()
+    expect(onOpen).not.toHaveBeenCalled()
   })
 })
 

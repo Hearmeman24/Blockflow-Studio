@@ -41,7 +41,7 @@ export interface MediaSource {
 
 export const NEEDS_FACE_TIP = 'A character needs a face'
 
-export type CharacterMediaActions = Pick<CharactersState, 'update' | 'uploadMedia' | 'removeMedia' | 'moveMedia'>
+export type CharacterMediaActions = Pick<CharactersState, 'update' | 'uploadMedia' | 'removeMedia' | 'moveMedia' | 'reorderMedia'>
 
 // ---- Live: a saved character ----
 

@@ -3,9 +3,11 @@
 /**
  * Everything made with one character, newest first: the Artifacts page's own
  * masonry grid, tiles and viewer over `useCharacterRuns`, so opening,
- * favouriting and restoring a run behave as they do there.
+ * favouriting and restoring a run behave as they do there. Here a generated
+ * image also has Add to references, which adds it to this character's images
+ * or puts it in place of one.
  */
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ArrowUpRight, Sparkles } from 'lucide-react'
 import { AlertPanel } from '@/components/alert-panel'
@@ -17,7 +19,10 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { runAspect } from '@/lib/artifacts/run-media'
 import type { CharacterRunsState } from '@/lib/characters/use-character-runs'
+import type { ReferenceActions } from '@/lib/characters/add-to-references'
 import type { Character } from '@/lib/characters/types'
+import type { RunEntry } from '@/lib/types'
+import { AddToReferencesButton } from './add-to-references-button'
 
 /** Mixed shapes, so the skeleton reads as a masonry grid. */
 const SKELETON_ASPECTS = [0.8, 1.25, 1, 0.75, 1.5, 1, 0.8, 1.33]
@@ -31,18 +36,24 @@ export function artifactsHref(characterId: string): string {
   return `/artifacts?${new URLSearchParams({ character: characterId })}`
 }
 
-export function CharacterGenerated({ character, runs: state }: { character: Character; runs: CharacterRunsState }) {
+export function CharacterGenerated({ character, runs: state, actions }: { character: Character; runs: CharacterRunsState; actions: ReferenceActions }) {
   const { runs, isLoading, isLoadingMore, error, retry, loadMore, hasMore, refresh } = state
   // The open run by id, so loading more or a refresh does not switch it.
   const [openRunId, setOpenRunId] = useState<string | null>(null)
+  const tileActions = useCallback((run: RunEntry) => (
+    <AddToReferencesButton run={run} character={character} actions={actions} className="text-foreground/90 size-7" />
+  ), [character, actions])
+  const viewerActions = useCallback((run: RunEntry) => (
+    <AddToReferencesButton run={run} character={character} actions={actions} className="size-8" />
+  ), [character, actions])
 
   const tiles: MasonryItem[] = useMemo(() => runs.map((run): MasonryItem => ({
     key: `run-${run.id}`,
     aspect: runAspect(run),
     render: ({ reportAspect }) => (
-      <ArtifactTile run={run} onAspect={reportAspect} onFavoriteToggled={refresh} onOpen={() => setOpenRunId(run.id)} />
+      <ArtifactTile run={run} onAspect={reportAspect} onFavoriteToggled={refresh} onOpen={() => setOpenRunId(run.id)} extraActions={tileActions} />
     ),
-  })), [runs, refresh])
+  })), [runs, refresh, tileActions])
 
   let body
   if (isLoading) {
@@ -73,7 +84,7 @@ export function CharacterGenerated({ character, runs: state }: { character: Char
     body = (
       <>
         <MasonryGrid items={tiles} label={`Made with ${character.name}`} />
-        <ArtifactViewer runs={runs} openId={openRunId} onOpenChange={setOpenRunId} onFavoriteToggled={refresh} />
+        <ArtifactViewer runs={runs} openId={openRunId} onOpenChange={setOpenRunId} onFavoriteToggled={refresh} extraActions={viewerActions} />
         {error && (
           <AlertPanel variant="error" title="Could not load more">{error.message}</AlertPanel>
         )}
