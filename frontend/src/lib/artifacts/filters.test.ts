@@ -45,14 +45,14 @@ describe('requestFilters', () => {
   it('sends a subset, and nothing for none or all of a group', () => {
     expect(requestFilters(f())).toEqual({ source: null, mediaKind: null, character: null, favorited: false, hidePartial: true })
     expect(requestFilters(f({ sources: ['mcp'], kinds: ['image', 'video'] }))).toMatchObject({ source: 'mcp', mediaKind: 'image,video' })
-    expect(requestFilters(f({ sources: ['pipeline', 'mcp'], kinds: ['image', 'video', 'other'] }))).toMatchObject({ source: null, mediaKind: null })
+    expect(requestFilters(f({ sources: ['pipeline', 'mcp', 'character_sheet'], kinds: ['image', 'video', 'other'] }))).toMatchObject({ source: null, mediaKind: null })
   })
 })
 
 describe('activeFilters', () => {
   it('lists only non-default filters; none or all of a group is not a filter', () => {
     expect(activeFilters(f())).toEqual([])
-    expect(activeFilters(f({ sources: ['pipeline', 'mcp'], kinds: ['image', 'video', 'other'] }))).toEqual([])
+    expect(activeFilters(f({ sources: ['pipeline', 'mcp', 'character_sheet'], kinds: ['image', 'video', 'other'] }))).toEqual([])
     expect(activeFilters(f({ sources: ['mcp'], kinds: ['video'], favorites: true, hidePartial: false })).map((a) => a.label))
       .toEqual(['MCP', 'Video', 'Favorites', 'Showing runs without output'])
   })
@@ -131,5 +131,23 @@ describe('character filter', () => {
     const p = new URLSearchParams(`character=${A}`)
     filtersToParams(p, DEFAULT_FILTERS)
     expect(p.toString()).toBe('')
+  })
+})
+
+describe('a character sheet is its own source', () => {
+  it('reads, writes and requests it like any other source', () => {
+    expect(filtersFromParams(params('source=character_sheet'))).toEqual(f({ sources: ['character_sheet'] }))
+    const p = new URLSearchParams()
+    filtersToParams(p, f({ sources: ['character_sheet'] }))
+    expect(p.get('source')).toBe('character_sheet')
+    expect(requestFilters(f({ sources: ['character_sheet'] })).source).toBe('character_sheet')
+    expect(activeFilters(f({ sources: ['character_sheet'] })).map((a) => a.label)).toEqual(['Character sheet'])
+  })
+
+  it('joins the group, so ticking the older two is now a filter rather than everything', () => {
+    expect(requestFilters(f({ sources: ['pipeline', 'mcp'] })).source).toBe('pipeline,mcp')
+    expect(requestFilters(f({ sources: ['pipeline', 'mcp', 'character_sheet'] })).source).toBeNull()
+    expect(toggleFilter(f({ sources: ['pipeline'] }), { group: 'sources', value: 'character_sheet' }).sources)
+      .toEqual(['pipeline', 'character_sheet'])
   })
 })

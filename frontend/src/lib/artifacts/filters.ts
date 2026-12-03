@@ -9,7 +9,7 @@
  * only showing them counts as an active filter.
  */
 
-export const SOURCES = ['pipeline', 'mcp'] as const
+export const SOURCES = ['pipeline', 'mcp', 'character_sheet'] as const
 export const KINDS = ['image', 'video', 'other'] as const
 export type SourceValue = (typeof SOURCES)[number]
 export type KindValue = (typeof KINDS)[number]
@@ -26,7 +26,9 @@ export interface ArtifactFilters {
 
 export const DEFAULT_FILTERS: ArtifactFilters = { sources: [], kinds: [], characters: [], favorites: false, hidePartial: true }
 
-export const SOURCE_LABELS: Record<SourceValue, string> = { pipeline: 'Pipeline', mcp: 'MCP' }
+export const SOURCE_LABELS: Record<SourceValue, string> = {
+  pipeline: 'Pipeline', mcp: 'MCP', character_sheet: 'Character sheet',
+}
 export const KIND_LABELS: Record<KindValue, string> = { image: 'Image', video: 'Video', other: 'Other' }
 
 /** A change to one filter. */

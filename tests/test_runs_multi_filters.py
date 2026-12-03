@@ -1,7 +1,7 @@
 """/api/runs takes several sources and media kinds at once (comma-separated).
 
 The Artifacts filter menu lets the user tick any subset of Source (pipeline,
-mcp) and Type (image, video, other). Filtering happens server-side, before
+mcp, character_sheet) and Type (image, video, other). Filtering happens server-side, before
 pagination, so `total` and pages are right. The old single-value form keeps
 working; none or every value means no filter; unknown values are dropped.
 """
@@ -72,6 +72,16 @@ def test_media_kind_union_is_paginated_after_filtering(client, seeded):
     res = client.get("/api/runs", params={"media_kind": "image,other", "limit": 2, "offset": 1})
     assert ids(res) == ["run-p-image", "run-mcp-text"]
     assert res.json()["total"] == 4
+
+
+def test_a_sheet_run_is_its_own_source(client, seeded):
+    seeded.save_run(_run("run-sheet-1", "image", minute=6))
+    assert ids(client.get("/api/runs", params={"source": "character_sheet"})) == ["run-sheet-1"]
+    # Neither of the other two values counts it, and ticking all three is no filter.
+    assert "run-sheet-1" not in ids(client.get("/api/runs", params={"source": "mcp"}))
+    assert "run-sheet-1" not in ids(client.get("/api/runs", params={"source": "pipeline"}))
+    assert "run-sheet-1" in ids(client.get("/api/runs", params={"source": "pipeline,mcp,character_sheet"}))
+    assert "run-sheet-1" in ids(client.get("/api/runs"))
 
 
 def test_single_values_still_work(client, seeded):

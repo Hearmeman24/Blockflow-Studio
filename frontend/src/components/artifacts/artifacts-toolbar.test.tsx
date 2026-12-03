@@ -79,8 +79,9 @@ describe('ArtifactsToolbar', () => {
   it('opens a menu with labelled groups of checkboxes and a disabled Clear all', async () => {
     const { menu } = await openMenu()
     const group = (name: string) => within(menu).getByRole('group', { name })
-    expect(within(group('Source')).getAllByRole('checkbox').map((c) => c.getAttribute('aria-label') ?? c.textContent ?? '')).toHaveLength(2)
-    for (const [g, names] of [['Source', ['Pipeline', 'MCP']], ['Type', ['Image', 'Video', 'Other']], ['Show', ['Favorites only', 'Hide runs without output']]] as const) {
+    // Pipeline, MCP and Character sheet: every source the backend can filter on.
+    expect(within(group('Source')).getAllByRole('checkbox')).toHaveLength(3)
+    for (const [g, names] of [['Source', ['Pipeline', 'MCP', 'Character sheet']], ['Type', ['Image', 'Video', 'Other']], ['Show', ['Favorites only', 'Hide runs without output']]] as const) {
       for (const n of names) expect(within(group(g)).getByRole('checkbox', { name: n })).toBeInTheDocument()
     }
     expect(within(menu).getByRole('checkbox', { name: 'Hide runs without output' })).toHaveAttribute('aria-checked', 'true')
@@ -105,6 +106,7 @@ describe('ArtifactsToolbar', () => {
     const { user, menu } = await openMenu()
     await user.click(within(menu).getByRole('checkbox', { name: 'Pipeline' }))
     await user.click(within(menu).getByRole('checkbox', { name: 'MCP' }))
+    await user.click(within(menu).getByRole('checkbox', { name: 'Character sheet' }))
     expect(within(menu).getByRole('checkbox', { name: 'MCP' })).toHaveAttribute('aria-checked', 'true')
     expect(filtersButton()).toHaveAccessibleName('Filters')
     expect(screen.queryByRole('button', { name: /^Remove filter/ })).toBeNull()
