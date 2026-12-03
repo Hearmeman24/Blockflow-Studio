@@ -28,7 +28,7 @@ import type { GenerationRequest } from '@/lib/byok/types'
 import { errorMessage } from '@/lib/resource'
 import type { JobSnapshot } from '@/lib/types'
 import type { CharactersState } from './use-characters'
-import { sheetFileName } from './sheet'
+import { sheetFileName, sheetRunLabel } from './sheet'
 import { nextSheetRun, type SheetEvent, type SheetRun } from './sheet-state'
 
 /** The pending-job key of a character's sheet run: no pipeline block can have it. */
@@ -75,6 +75,8 @@ function clearSheetRequest(characterId: string): void {
  */
 export interface SheetRunHooks {
   actions: () => Pick<CharactersState, 'uploadMedia' | 'update'>
+  /** The character's name, for the name of the run the backend records. */
+  characterName: () => string
   /** After the sheet is stored, so the box shows it. */
   onStored: () => void
 }
@@ -95,6 +97,8 @@ async function sheetFile(output: string, model: string | undefined): Promise<Fil
 }
 
 const saveFailed = (err: unknown) => `The sheet was made but could not be saved: ${errorMessage(err)}`
+const markFailed = (err: unknown) =>
+  `The sheet is in this character's images, but it could not be marked as the sheet: ${errorMessage(err)}`
 
 /** Finished images being stored right now, so one sheet is added once, not twice. */
 const inflightStores = new Map<string, Promise<void>>()
@@ -141,7 +145,11 @@ function recordFor(characterId: string, hooks?: SheetRunHooks): SheetRunRecord {
     controller: null,
     followed: false,
     // A record is only asked for work while something is on screen to ask.
-    hooks: hooks ?? { actions: () => { throw new Error('The sheet run has no screen to store through.') }, onStored: () => undefined },
+    hooks: hooks ?? {
+      actions: () => { throw new Error('The sheet run has no screen to store through.') },
+      characterName: () => '',
+      onStored: () => undefined,
+    },
     listeners: new Set(),
   }
   records.set(characterId, record)
@@ -170,11 +178,15 @@ function lost(record: SheetRunRecord, err: unknown): void {
 }
 
 /**
- * Turn a finished image into the character's sheet: upload it as one more image
- * reference and mark it as the sheet. Two records following one finished job
- * share one store, so the image is never added twice.
+ * Turn a finished image into the character's sheet: add it as one more image
+ * reference, then mark that image as the sheet. Two records following one
+ * finished job share one store, so the image is never added twice.
+ *
+ * The two steps are kept apart on purpose. When the adding worked and the
+ * marking did not, the failure remembers the image's id (`uploaded`), and Retry
+ * marks that image instead of adding a second copy of it.
  */
-function store(record: SheetRunRecord, output: string, model?: string): Promise<void> {
+function store(record: SheetRunRecord, output: string, model?: string, knownMediaId?: string | null): Promise<void> {
   const already = inflightStores.get(output)
   if (already) {
     return already.then(
@@ -184,12 +196,8 @@ function store(record: SheetRunRecord, output: string, model?: string): Promise<
   }
   send(record, { type: 'generated', output })
   const task = (async () => {
-    const file = await sheetFile(output, model)
-    const meta = await probeMedia(file, 'image')
-    const { media } = await record.hooks.actions().uploadMedia(record.characterId, file, 'image', meta)
-    await record.hooks.actions().update(record.characterId, { sheet_id: media.id })
-    clearSheetRequest(record.characterId)
-    record.hooks.onStored()
+    const mediaId = knownMediaId ?? (await addToCharacter(record, output, model))
+    await markAsSheet(record, mediaId)
   })()
   inflightStores.set(output, task)
   const forget = () => {
@@ -204,10 +212,34 @@ function store(record: SheetRunRecord, output: string, model?: string): Promise<
     },
     (err: unknown) => {
       forget()
-      send(record, { type: 'failed', error: saveFailed(err), retry: 'save', output })
+      // The machine knows whether the image was added; the message says which half failed.
+      const added = record.state.kind === 'saving' ? record.state.mediaId : null
+      send(record, {
+        type: 'failed',
+        error: added ? markFailed(err) : saveFailed(err),
+        retry: 'save',
+        output,
+        ...(added ? { mediaId: added } : {}),
+      })
     },
   )
   return task
+}
+
+/** Add the finished image to the character's own images. Its id is remembered at once. */
+async function addToCharacter(record: SheetRunRecord, output: string, model?: string): Promise<string> {
+  const file = await sheetFile(output, model)
+  const meta = await probeMedia(file, 'image')
+  const { media } = await record.hooks.actions().uploadMedia(record.characterId, file, 'image', meta)
+  send(record, { type: 'uploaded', mediaId: media.id })
+  return media.id
+}
+
+/** Point the character at that image as its sheet. */
+async function markAsSheet(record: SheetRunRecord, mediaId: string): Promise<void> {
+  await record.hooks.actions().update(record.characterId, { sheet_id: mediaId })
+  clearSheetRequest(record.characterId)
+  record.hooks.onStored()
 }
 
 /** Forward the job's progress to the record that started it, while it is the current one. */
@@ -238,6 +270,8 @@ export function startSheetRun(characterId: string, hooks: SheetRunHooks, request
     request,
     signal: own.signal,
     source: 'character_sheet',
+    label: sheetRunLabel(hooks.characterName()),
+    characterId,
     onUpdate: progressOf(record, own),
   })
     .then((job) => {
@@ -270,7 +304,8 @@ export function retrySheetRun(characterId: string, hooks: SheetRunHooks): void {
   const record = recordFor(characterId, hooks)
   const current = record.state
   if (current.kind === 'failed' && current.retry === 'save' && current.output) {
-    void store(record, current.output, record.request?.model)
+    // A run that already added its image only marks it; the rest starts over.
+    void store(record, current.output, record.request?.model, current.mediaId)
     return
   }
   if (record.request) startSheetRun(characterId, hooks, record.request)

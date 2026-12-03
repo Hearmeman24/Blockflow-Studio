@@ -77,6 +77,18 @@ describe('runGeneration', () => {
     expect(sessionStorage.getItem(getPendingJobRunKey('b1'))).toBeNull()
   })
 
+  it('carries the name and character of a run the backend records', async () => {
+    const fetchMock = stubRoutes({ jobs: [job({ status: 'COMPLETED', outputs: [{ kind: 'image', url: 'https://cdn/x.png', local_url: '/outputs/x.png' }] })] })
+    await runGeneration({
+      blockId: 'character_sheet_c1', request, signal: new AbortController().signal, pollIntervalMs: 1,
+      source: 'character_sheet', label: 'Sheet · Mia', characterId: 'c1',
+    })
+    expect(JSON.parse(calls(fetchMock, '/api/generation/submit')[0][1]!.body as string)).toEqual({
+      ...request, source: 'character_sheet', label: 'Sheet · Mia', character_id: 'c1',
+      client_request_id: expect.stringMatching(/^blk-/),
+    })
+  })
+
   it('uses a new client request id for every run', async () => {
     const fetchMock = stubRoutes({ jobs: [job({ status: 'COMPLETED' })] })
     const signal = new AbortController().signal

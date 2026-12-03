@@ -13,8 +13,10 @@ export type SheetRunKind = 'idle' | 'running' | 'saving' | 'failed'
 export type SheetRun =
   | { kind: 'idle' }
   | { kind: 'running'; jobId: string | null; progress: number | null; message: string | null; resuming: boolean }
-  | { kind: 'saving'; output: string }
-  | { kind: 'failed'; error: string; retry: 'generate' | 'save'; output: string | null }
+  /** Saving is two steps: add the image to the character, then mark it. `mediaId` is
+   *  the id once it is added, so a failure between them knows what is already there. */
+  | { kind: 'saving'; output: string; mediaId: string | null }
+  | { kind: 'failed'; error: string; retry: 'generate' | 'save'; output: string | null; mediaId: string | null }
 
 export type SheetEvent =
   /** The modal generated: the request is being sent, or the job already exists. */
@@ -22,12 +24,16 @@ export type SheetEvent =
   /** A run found after a reload: it is followed, never sent again. */
   | { type: 'resumed'; jobId: string }
   | { type: 'progress'; jobId?: string; progress?: number | null; message?: string | null }
-  /** The job made the image; it is now being stored on the character. */
+  /** The job made the image; it is now being stored on the character. Retrying a run
+   *  whose image is already added (`mediaId`) keeps it and only marks it again. */
   | { type: 'generated'; output: string }
+  /** The image is one of the character's images now; only the marking is left. */
+  | { type: 'uploaded'; mediaId: string }
   /** The image is on the character and marked as its sheet. */
   | { type: 'stored' }
-  /** `retry` says what the Retry button does: `generate` sends again, `save` re-stores `output`. */
-  | { type: 'failed'; error: string; retry: 'generate' | 'save'; output?: string }
+  /** `retry` says what the Retry button does: `generate` sends again, `save` stores
+   *  `output` again - or, when the run knows its `mediaId`, marks that image. */
+  | { type: 'failed'; error: string; retry: 'generate' | 'save'; output?: string; mediaId?: string }
   /** Stop following it; cancelling the job itself is the caller's doing. */
   | { type: 'stopped' }
   /** Close the failure message. */
@@ -39,6 +45,7 @@ export const SHEET_RUN_MOVE: Record<SheetEvent['type'], readonly SheetRunKind[]>
   resumed: ['idle', 'failed'],
   progress: ['running'],
   generated: ['running', 'failed'],
+  uploaded: ['saving'],
   stored: ['saving'],
   failed: ['running', 'saving'],
   stopped: ['running'],
@@ -79,8 +86,16 @@ export function nextSheetRun(run: SheetRun, event: SheetEvent): SheetRun {
         message: event.message === undefined ? run.message : event.message,
       }
     }
-    case 'generated':
-      return { kind: 'saving', output: event.output }
+    case 'generated': {
+      // Retrying a run whose image the character already holds keeps that id.
+      const mediaId = run.kind === 'failed' || run.kind === 'saving' ? run.mediaId : null
+      return { kind: 'saving', output: event.output, mediaId }
+    }
+    case 'uploaded': {
+      // The table above says only a saving run gets here; TypeScript needs the check.
+      if (run.kind !== 'saving') return run
+      return { ...run, mediaId: event.mediaId }
+    }
     case 'stored':
     case 'stopped':
       return { kind: 'idle' }
@@ -92,8 +107,16 @@ export function nextSheetRun(run: SheetRun, event: SheetEvent): SheetRun {
         error: event.error,
         retry: event.retry,
         output: event.output ?? (run.kind === 'saving' ? run.output : null),
+        mediaId: event.mediaId ?? (run.kind === 'saving' || run.kind === 'failed' ? run.mediaId : null),
       }
   }
+}
+
+/** What the Retry button offers: pay again, store the finished image, or only mark it. */
+export function sheetRetryLabel(run: SheetRun): string {
+  if (run.kind !== 'failed') return ''
+  if (run.retry !== 'save') return 'Try again'
+  return run.mediaId ? 'Mark it as the sheet' : 'Save it again'
 }
 
 /**

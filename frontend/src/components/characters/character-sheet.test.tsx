@@ -181,9 +181,12 @@ describe('making the sheet', () => {
   it('runs the modal request through the shared runner, as a sheet job', async () => {
     await generateAnd(mia())
     await waitFor(() => expect(runGeneration).toHaveBeenCalledTimes(1))
-    const [options] = runGeneration.mock.calls[0] as [{ blockId: string; source: string; request: GenerationRequest }]
+    const [options] = runGeneration.mock.calls[0] as [{ blockId: string; source: string; label?: string; characterId?: string; request: GenerationRequest }]
     expect(options.source).toBe('character_sheet')
     expect(options.blockId).toBe('character_sheet_c1')
+    // The run the backend records for the job is named for the character and linked to it.
+    expect(options.label).toBe('Sheet · Mia')
+    expect(options.characterId).toBe('c1')
     expect(options.request.params.prompt).toBe('Make the sheet.')
   })
 
@@ -208,6 +211,24 @@ describe('making the sheet', () => {
     expect(uploaded[2]).toBe('image')
     expect((uploaded[1] as File).name).toBe('sheet-seedream-5.5.png')
     expect(vi.mocked(fetch)).toHaveBeenCalledWith('/outputs/jobs/job-1/sheet.png')
+  })
+
+  it('keeps the image it already added when only the marking failed, and marks it on Retry without uploading again', async () => {
+    vi.mocked(api.updateCharacter).mockRejectedValueOnce(new Error('the settings database was busy'))
+    await generateAnd(mia())
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be marked as the sheet')
+    expect(runGeneration).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Mark it as the sheet' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark it as the sheet' }))
+    await waitFor(() => expect(api.updateCharacter).toHaveBeenCalledTimes(2))
+    // The image is already in the character's images: marking it is all Retry does.
+    expect(vi.mocked(api.uploadCharacterMedia)).toHaveBeenCalledTimes(1)
+    // ...and it marks the same image the failed attempt had already added.
+    const [first, second] = vi.mocked(api.updateCharacter).mock.calls
+    expect(first[1]!.sheet_id).toMatch(/^up\d+$/)
+    expect(second[0]).toBe('c1')
+    expect(second[1]).toEqual({ sheet_id: first[1]!.sheet_id })
   })
 
   it('says so when the job made nothing it can use', async () => {

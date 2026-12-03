@@ -124,6 +124,12 @@ export function buildSheetRequest(selection: SheetSelection, spec: ModeSpec | nu
 }
 
 /** The file name a finished sheet is stored under; the backend adds its own media id. */
+/** The name of the Artifacts run a sheet job makes (backend/mcp_runs.py keeps it under 200). */
+export function sheetRunLabel(characterName: string): string {
+  const name = characterName.trim() || 'the character'
+  return `Sheet · ${name}`.slice(0, 200)
+}
+
 export function sheetFileName(model: string): string {
   const who = model.replace(/[^a-z0-9.-]+/gi, '-').replace(/^[-.]+|[-.]+$/g, '')
   return who ? `sheet-${who}.png` : 'sheet.png'

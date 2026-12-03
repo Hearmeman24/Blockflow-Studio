@@ -47,7 +47,7 @@ export interface CharacterSheetHandle {
 
 type Actions = Pick<CharactersState, 'uploadMedia' | 'update'>
 
-export function useCharacterSheet(characterId: string, actions: Actions): CharacterSheetHandle {
+export function useCharacterSheet(characterId: string, characterName: string, actions: Actions): CharacterSheetHandle {
   // The run reads the screen's calls when its work runs, so it always uses the
   // character hooks of whoever is on screen - and never a render-time value.
   const actionsRef = useRef(actions)
@@ -55,9 +55,15 @@ export function useCharacterSheet(characterId: string, actions: Actions): Charac
     actionsRef.current = actions
   }, [actions])
 
+  const nameRef = useRef(characterName)
+  useEffect(() => {
+    nameRef.current = characterName
+  }, [characterName])
+
   const hooks = useMemo<SheetRunHooks>(
     () => ({
       actions: () => actionsRef.current,
+      characterName: () => nameRef.current,
       // The two character calls refresh the character, so the sheet appears on
       // its own; this only says so out loud.
       onStored: () => toast.success('Sheet added to this character.'),

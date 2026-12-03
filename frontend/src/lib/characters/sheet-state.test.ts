@@ -4,6 +4,7 @@ import {
   SHEET_RUN_MOVE,
   canMoveSheetRun,
   nextSheetRun,
+  sheetRetryLabel,
   sheetRunText,
   sheetTileFor,
   type SheetEvent,
@@ -14,9 +15,12 @@ import {
 const IDLE: SheetRun = { kind: 'idle' }
 const RUNNING: SheetRun = { kind: 'running', jobId: 'job_1', progress: 0.4, message: 'Working', resuming: false }
 const RESUMED: SheetRun = { kind: 'running', jobId: 'job_9', progress: null, message: null, resuming: true }
-const SAVING: SheetRun = { kind: 'saving', output: '/outputs/jobs/job_1/sheet.png' }
-const FAILED_GENERATE: SheetRun = { kind: 'failed', error: 'The provider refused it.', retry: 'generate', output: null }
-const FAILED_SAVE: SheetRun = { kind: 'failed', error: 'Could not save it.', retry: 'save', output: '/outputs/jobs/job_1/sheet.png' }
+const SAVING: SheetRun = { kind: 'saving', output: '/outputs/jobs/job_1/sheet.png', mediaId: null }
+/** The save got as far as adding the image to the character; only the marking is left. */
+const SAVING_MARKED: SheetRun = { kind: 'saving', output: '/outputs/jobs/job_1/sheet.png', mediaId: 'media_1' }
+const FAILED_GENERATE: SheetRun = { kind: 'failed', error: 'The provider refused it.', retry: 'generate', output: null, mediaId: null }
+const FAILED_SAVE: SheetRun = { kind: 'failed', error: 'Could not save it.', retry: 'save', output: '/outputs/jobs/job_1/sheet.png', mediaId: null }
+const FAILED_MARK: SheetRun = { kind: 'failed', error: 'Could not mark it.', retry: 'save', output: '/outputs/jobs/job_1/sheet.png', mediaId: 'media_1' }
 
 const RUNS: Record<SheetRunKind, SheetRun> = {
   idle: IDLE,
@@ -31,6 +35,7 @@ const EVENTS: SheetEvent[] = [
   { type: 'resumed', jobId: 'job_9' },
   { type: 'progress', progress: 0.7, message: 'Still working' },
   { type: 'generated', output: '/outputs/jobs/job_1/sheet.png' },
+  { type: 'uploaded', mediaId: 'media_1' },
   { type: 'stored' },
   { type: 'failed', error: 'Nope.', retry: 'generate' },
   { type: 'failed', error: 'Nope.', retry: 'save' },
@@ -44,6 +49,7 @@ const TARGET: Record<SheetEvent['type'], SheetRunKind> = {
   resumed: 'running',
   progress: 'running',
   generated: 'saving',
+  uploaded: 'saving',
   stored: 'idle',
   failed: 'failed',
   stopped: 'idle',
@@ -55,9 +61,9 @@ describe('the sheet run is a declared machine', () => {
 
   it('says, for every state and every event, where it goes', () => {
     expect(Object.keys(SHEET_RUN_MOVE).sort()).toEqual(
-      ['dismissed', 'failed', 'generated', 'progress', 'resumed', 'started', 'stopped', 'stored'],
+      ['dismissed', 'failed', 'generated', 'progress', 'resumed', 'started', 'stopped', 'stored', 'uploaded'],
     )
-    const EVENTS_NAMES = ['started', 'resumed', 'progress', 'generated', 'stored', 'failed', 'stopped', 'dismissed'] as const
+    const EVENTS_NAMES = ['started', 'resumed', 'progress', 'generated', 'uploaded', 'stored', 'failed', 'stopped', 'dismissed'] as const
     for (const kind of KINDS) {
       // Every state has a way out: some event applies to it.
       expect(EVENTS_NAMES.some((e) => canMoveSheetRun(kind, e)), kind).toBe(true)
@@ -69,6 +75,8 @@ describe('the sheet run is a declared machine', () => {
     expect(SHEET_RUN_MOVE.started).toContain('failed') // Retry after a failure sends again
     expect(SHEET_RUN_MOVE.started).not.toContain('running') // no second sheet while one is in flight
     expect(SHEET_RUN_MOVE.generated).toContain('failed') // Retry-save re-stores the finished image
+    // The marking is its own step: only a save that added the image can be marked.
+    expect(SHEET_RUN_MOVE.uploaded).toEqual(['saving'])
   })
 
   it.each(KINDS.flatMap((kind) => EVENTS.map((event) => [kind, event, `${kind} + ${event.type}`] as const)))(
@@ -108,6 +116,27 @@ describe('what the run holds', () => {
     expect(nextSheetRun(saving, { type: 'failed', error: 'Could not save it.', retry: 'save' })).toEqual(FAILED_SAVE)
     expect(nextSheetRun(FAILED_SAVE, { type: 'generated', output: FAILED_SAVE.output! })).toEqual(SAVING)
     expect(nextSheetRun(FAILED_SAVE, { type: 'dismissed' })).toEqual(IDLE)
+  })
+
+  it('records an image the save already added, so a failed marking is not a lost image', () => {
+    const saving = nextSheetRun(RUNNING, { type: 'generated', output: SAVING.output })
+    expect(saving).toEqual(SAVING) // nothing added yet
+    const uploaded = nextSheetRun(saving, { type: 'uploaded', mediaId: 'media_1' })
+    expect(uploaded).toEqual(SAVING_MARKED)
+    // Before the upload there is no image to remember.
+    expect(nextSheetRun(RUNNING, { type: 'uploaded', mediaId: 'media_1' })).toBe(RUNNING)
+    // A failure after the upload keeps the image, so Retry marks it instead of uploading again.
+    expect(nextSheetRun(uploaded, { type: 'failed', error: 'Could not mark it.', retry: 'save' })).toEqual(FAILED_MARK)
+    // Retrying a run whose image is already in the character keeps that image.
+    expect(nextSheetRun(FAILED_MARK, { type: 'generated', output: FAILED_MARK.output! })).toEqual(SAVING_MARKED)
+    expect(nextSheetRun(SAVING_MARKED, { type: 'stored' })).toEqual(IDLE)
+  })
+
+  it('names Retry by what it will do', () => {
+    expect(sheetRetryLabel(FAILED_GENERATE)).toBe('Try again')
+    expect(sheetRetryLabel(FAILED_SAVE)).toBe('Save it again')
+    expect(sheetRetryLabel(FAILED_MARK)).toBe('Mark it as the sheet')
+    expect(sheetRetryLabel(RUNNING)).toBe('')
   })
 
   it('stores the sheet and is idle again', () => {

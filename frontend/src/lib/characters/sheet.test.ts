@@ -12,6 +12,7 @@ import {
   sheetOf,
   sheetReferenceChoices,
   sheetRequestReferences,
+  sheetRunLabel,
 } from './sheet'
 
 const id = (n: number) => `media_${String(n).padStart(32, '0')}`
@@ -52,6 +53,16 @@ function mia(over: Partial<Character> = {}): Character {
     ...over,
   }
 }
+
+describe('the run a sheet job makes', () => {
+  it('is named for the character it belongs to', () => {
+    expect(sheetRunLabel('Mia')).toBe('Sheet · Mia')
+    expect(sheetRunLabel('  Mia  ')).toBe('Sheet · Mia')
+    expect(sheetRunLabel('')).toBe('Sheet · the character')
+    // The backend takes at most 200 characters.
+    expect(sheetRunLabel('x'.repeat(400)).length).toBe(200)
+  })
+})
 
 describe('the sheet is one of the character images', () => {
   it('is the image the pointer names', () => {

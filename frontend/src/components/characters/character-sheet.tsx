@@ -22,7 +22,7 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { getSheetPrompt } from '@/lib/characters/api'
 import { sheetOf, sheetReferenceChoices } from '@/lib/characters/sheet'
-import { sheetRunText, sheetTileFor, type SheetRun } from '@/lib/characters/sheet-state'
+import { sheetRetryLabel, sheetRunText, sheetTileFor, type SheetRun } from '@/lib/characters/sheet-state'
 import { useCharacterSheet } from '@/lib/characters/use-character-sheet'
 import { useMutation } from '@/lib/mutation'
 import { useResource } from '@/lib/resource'
@@ -39,7 +39,7 @@ export type SheetActions = Pick<CharacterMediaActions, 'update' | 'uploadMedia'>
 
 export function CharacterSheet({ character, actions }: { character: Character; actions: SheetActions }) {
   const sheet = sheetOf(character)
-  const { run, generate, retry, stop, dismiss } = useCharacterSheet(character.id, actions)
+  const { run, generate, retry, stop, dismiss } = useCharacterSheet(character.id, character.name, actions)
   const prompt = useResource(getSheetPrompt, [])
   const [open, setOpen] = useState(false)
   const remove = useMutation(() => actions.update(character.id, { sheet_id: null }))
@@ -137,7 +137,7 @@ export function CharacterSheet({ character, actions }: { character: Character; a
               {run.error}
               <div className="flex items-center gap-1 pt-0.5">
                 <Button type="button" size="xs" variant="ghost" onClick={retry}>
-                  {run.retry === 'save' ? 'Save it again' : 'Try again'}
+                  {sheetRetryLabel(run)}
                 </Button>
                 <Button type="button" size="xs" variant="ghost" onClick={dismiss}>
                   Dismiss
