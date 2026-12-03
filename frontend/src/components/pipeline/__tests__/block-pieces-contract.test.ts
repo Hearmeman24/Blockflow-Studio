@@ -7,7 +7,9 @@
  *   (`useUpstreamPrompt`: `prompt` and `use_upstream_prompt` in configKeys);
  * - block code contains no copy of a piece's logic (the upstream switch, the
  *   missing-output check, static prompt detection), and no block borrows a
- *   hook from another block's file.
+ *   hook from another block's file;
+ * - a block folder uses the shared atoms: no raw pixel text sizes, raw
+ *   buttons, local AbortError factories or hand-rolled drop zones.
  *
  * Static on purpose: cheap, and it covers private blocks when they are on disk.
  */
@@ -32,9 +34,17 @@ export const COPY_SIGNATURES: ReadonlyArray<{ pattern: RegExp; use: string }> = 
   { pattern: /import\s*\{[^}]*\buse[A-Z]\w*[^}]*\}\s*from\s*['"][^'"]*custom_blocks\/generated/, use: 'a shared piece, not another block\'s hook' },
 ]
 
+/** What a block folder writes by hand instead of using a shared atom. */
+export const BLOCK_ATOM_SIGNATURES: ReadonlyArray<{ pattern: RegExp; use: string }> = [
+  { pattern: /text-\[\d+(\.\d+)?px\]/, use: 'text-2xs / text-3xs / text-4xs' },
+  { pattern: /<button[\s>]/, use: 'Button' },
+  { pattern: /new DOMException\(/, use: 'abortError from @/lib/abort' },
+  { pattern: /onDragEnter=/, use: 'DropTarget' },
+]
+
 /** The copies found in one file's source, as "pattern → piece" lines. */
-export function findCopies(source: string): string[] {
-  return COPY_SIGNATURES.filter(({ pattern }) => pattern.test(source)).map(({ pattern, use }) => `${pattern.source} → use ${use}`)
+export function findCopies(source: string, signatures = COPY_SIGNATURES): string[] {
+  return signatures.filter(({ pattern }) => pattern.test(source)).map(({ pattern, use }) => `${pattern.source} → use ${use}`)
 }
 
 function sourceFiles(dir: string): string[] {
@@ -51,12 +61,11 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
+const notGenerated = (file: string) => !file.includes(`${path.sep}custom_blocks${path.sep}generated`)
+/** The block folders. */
+const BLOCK_FOLDERS = [path.join(REPO, 'custom_blocks'), path.join(REPO, 'private_blocks')].flatMap(sourceFiles)
 /** Block code: the block folders and the components they are built from. */
-const BLOCK_CODE = [
-  path.join(REPO, 'custom_blocks'),
-  path.join(REPO, 'private_blocks'),
-  path.join(FRONTEND, 'src/components'),
-].flatMap(sourceFiles).filter((file) => !file.includes(`${path.sep}custom_blocks${path.sep}generated`))
+const BLOCK_CODE = [...BLOCK_FOLDERS, ...sourceFiles(path.join(FRONTEND, 'src/components'))].filter(notGenerated)
 
 /** A text input the block passes on unchanged (a forward, or a text output of the same name). */
 function passesThrough(def: BlockDef, input: string): boolean {
@@ -79,6 +88,22 @@ describe('block pieces contract', () => {
     expect(BLOCK_CODE.length).toBeGreaterThan(20)
     const found = BLOCK_CODE.flatMap((file) =>
       findCopies(readFileSync(file, 'utf8')).map((copy) => `${path.relative(REPO, file)}: ${copy}`))
+    expect(found).toEqual([])
+  })
+
+  it('the atom check catches each hand-written atom', () => {
+    const atoms = (src: string) => findCopies(src, BLOCK_ATOM_SIGNATURES)
+    expect(atoms('<p className="text-[10px]">')).toHaveLength(1)
+    expect(atoms('<button type="button">')).toHaveLength(1)
+    expect(atoms("throw new DOMException('x', 'AbortError')")).toHaveLength(1)
+    expect(atoms('<div onDragEnter={enter}>')).toHaveLength(1)
+    expect(atoms('<Button className="text-3xs">')).toEqual([])
+  })
+
+  it('block folders use the shared atoms', () => {
+    expect(BLOCK_FOLDERS.length).toBeGreaterThan(10)
+    const found = BLOCK_FOLDERS.flatMap((file) =>
+      findCopies(readFileSync(file, 'utf8'), BLOCK_ATOM_SIGNATURES).map((copy) => `${path.relative(REPO, file)}: ${copy}`))
     expect(found).toEqual([])
   })
 

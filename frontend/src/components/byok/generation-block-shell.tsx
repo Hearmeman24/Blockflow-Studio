@@ -5,6 +5,7 @@ import { ExternalLink, Info } from 'lucide-react'
 import { AlertPanel } from '@/components/alert-panel'
 import { BlockField } from '@/components/pipeline/block-field'
 import { PromptField } from '@/components/pipeline/pieces/prompt-field'
+import { RunIssues } from '@/components/pipeline/pieces/run-issues'
 import { SourceModeControl } from '@/components/pipeline/source-mode-control'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -198,13 +199,7 @@ function ShellBody({
         </p>
       )}
 
-      {state.issues.length > 0 && (
-        <AlertPanel variant="error" title="Fix before running">
-          <ul className="list-disc space-y-0.5 pl-4">
-            {state.issues.map((message, i) => <li key={i}>{message}</li>)}
-          </ul>
-        </AlertPanel>
-      )}
+      <RunIssues issues={state.issues} />
 
       <RunStatus run={state.run} />
     </div>
