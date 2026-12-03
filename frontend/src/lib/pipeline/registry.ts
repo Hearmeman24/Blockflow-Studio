@@ -94,28 +94,10 @@ export interface BlockExecuteResult {
   partialFailure?: boolean
 }
 
-export type BlockBindingMode = 'upstream_only' | 'upstream_or_local' | 'local_only'
-
-export interface BlockBindingDef {
-  /** Logical form field id in the block UI (e.g. "prompt"). */
-  field: string
-  /** Input port name this field binds to. */
-  input: string
-  mode: BlockBindingMode
-  /** Require upstream value at runtime before execute. */
-  requiredUpstream?: boolean
-  /** Only relevant for upstream_or_local mode. */
-  allowOverride?: boolean
-}
-
 export interface BlockForwardRule {
   fromInput: string
   toOutput: string
   when?: 'if_present' | 'always'
-}
-
-export function bindingRequiresUpstream(binding: BlockBindingDef): boolean {
-  return binding.mode === 'upstream_only' || binding.requiredUpstream === true
 }
 
 // ---- Node Type Definition ----
@@ -147,8 +129,6 @@ export interface NodeTypeDef {
 
 export interface BlockDef extends NodeTypeDef {
   component: ComponentType<BlockComponentProps>
-  /** Declarative input-to-field bindings for custom block UIs. */
-  bindings?: BlockBindingDef[]
   /** Explicit forwarding from input ports to output ports. */
   forwards?: BlockForwardRule[]
   /** sessionStorage keys to save/restore (without the `block_${id}_` prefix).

@@ -331,6 +331,34 @@ def apply(body: object = Body(default=None)) -> JSONResponse:
     return JSONResponse({"ok": True, "text": prompt.rstrip() + suffix})
 ```
 
+**Shared pieces.** A block is assembled from pieces, not copies of them
+(`lib/pipeline/pieces/`, `components/pipeline/pieces/`):
+
+- **Upstream prompt:** a block that takes its prompt from a text input uses
+  `useUpstreamPrompt(props, { port })` and renders `PromptField`. Together they
+  give the own prompt, the "Use the upstream prompt" switch, "Uses the prompt
+  from N · X", mention badges and the prompt library. Add
+  `UPSTREAM_PROMPT_CONFIG_KEYS` to `configKeys`, read the prompt at run time
+  with `read(inputs)`, and word an empty or too-long upstream prompt with
+  `upstreamPromptIssue`.
+- **Missing output:** a block with a media output adds
+  `useMissingOutputWarning(blockId, kind)` to its `useHeaderWarnings` list.
+- **Running badge:** a job's status becomes header text through
+  `runHeaderText` (`lib/byok/generation-run-state.ts`).
+- **Local video tool:** a block that sends its `video` input to its own
+  sidecar route uses `useVideoTool`; the sidecar uses `backend/video_tools.py`
+  (`resolve_source`, `run_route`).
+- **Run issues, settings, files:** `RunIssues` for "Fix before running",
+  `SwitchRow` for an on/off setting (with children, a section shown while on),
+  `DropTarget` for a drop zone; media inputs are read with the ref helpers in
+  `lib/image-ref.ts`, `lib/video-ref.ts` and `audioUrls` (`lib/media-ref.ts`),
+  never by keeping only strings. Cancels reject with `abortError`
+  (`lib/abort.ts`).
+
+`block-pieces-contract.test.ts` fails when block code copies a piece's
+logic, or a block folder uses a raw pixel text size, a raw `<button>`, its own
+AbortError or its own drop zone.
+
 A block that must check something before the pipeline starts (such as a
 pod) uses `useRunPreflight` (`lib/pipeline/run-preflight.ts`): all checks run
 after Run is clicked and before any block starts, so a refusal costs
@@ -609,7 +637,8 @@ is allowed only when labelled as one, with follow-up work tracked.
   `backend/upload_stream.py` (`receive_upload`), never `await request.body()`,
   and runs blocking work (hashing, folder scans, image processing, uploads)
   with `run_in_threadpool`. The browser sends the `File` itself
-  (`lib/post-file.ts`), not `file.arrayBuffer()`.
+  (`lib/post-file.ts`), not `file.arrayBuffer()`. A loader's `save-local` and
+  file-host `upload` routes use `backend/block_uploads.py`.
 - A route that runs a long child process (ffmpeg, RIFE) or downloads a source
   uses `backend/cancellable.py`: `run_while_connected` stops the work when the
   client goes away, `run_child` terminates (then kills) the child on cancel or
@@ -632,7 +661,9 @@ is allowed only when labelled as one, with follow-up work tracked.
   the block body in `block-card.tsx`; blocks do not set their own on the root
   (a contract test in `block-contracts.test.tsx` enforces it). Tighter gaps
   stay inside a group, such as a field's label and control.
-- **Shared atoms:** `StatusBadge`, `WarningBadge` with `useHeaderWarnings`,
+- **Shared atoms:** the block pieces (`PromptField`, `RunIssues`, `SwitchRow`,
+  `DropTarget`, see "Shared pieces"
+  above), `StatusBadge`, `WarningBadge` with `useHeaderWarnings`,
   `AlertPanel`, `EmptyState`, `PageHeader`, `FavoriteButton`,
   `DeleteIconButton`, `BlockField`, `BlockFooter` (a top-level item of the
   block, which the body makes a flex column; its `actions` slot sits above the

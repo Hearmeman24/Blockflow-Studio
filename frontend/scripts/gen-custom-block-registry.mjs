@@ -34,7 +34,6 @@ function importPathFor(source, slug) {
   return source === 'private_blocks' ? `./generated_private/${slug}` : `./generated/${slug}`
 }
 
-const VALID_BINDING_MODES = new Set(['upstream_only', 'upstream_or_local', 'local_only'])
 const VALID_FORWARD_WHEN = new Set(['if_present', 'always'])
 
 export function slugToVarName(slug) {
@@ -194,12 +193,6 @@ function parseStringProp(objectLiteral, propName) {
   return match ? match[2] : null
 }
 
-function parseBooleanProp(objectLiteral, propName) {
-  const match = objectLiteral.match(new RegExp(`\\b${propName}\\s*:\\s*(true|false)`))
-  if (!match) return null
-  return match[1] === 'true'
-}
-
 function parseNamedPorts(arraySlice) {
   if (!arraySlice) return []
   const objects = parseObjectLiterals(arraySlice)
@@ -227,41 +220,7 @@ export function validateBlockContract(slug, sourcePath, source) {
   }
 
   if (bindingsSlice) {
-    const seenFields = new Set()
-    for (const objectLiteral of parseObjectLiterals(bindingsSlice)) {
-      const field = parseStringProp(objectLiteral, 'field')
-      const input = parseStringProp(objectLiteral, 'input')
-      const mode = parseStringProp(objectLiteral, 'mode')
-      const requiredUpstream = parseBooleanProp(objectLiteral, 'requiredUpstream')
-      const allowOverride = parseBooleanProp(objectLiteral, 'allowOverride')
-
-      if (!field) {
-        errors.push('bindings[] entry is missing string field "field"')
-      } else if (seenFields.has(field)) {
-        errors.push(`bindings[] has duplicate field "${field}"`)
-      } else {
-        seenFields.add(field)
-      }
-
-      if (!input) {
-        errors.push(`bindings[]${field ? ` for "${field}"` : ''} is missing string field "input"`)
-      } else if (!inputNames.has(input)) {
-        errors.push(`bindings[]${field ? ` for "${field}"` : ''} references unknown input "${input}"`)
-      }
-
-      if (!mode) {
-        errors.push(`bindings[]${field ? ` for "${field}"` : ''} is missing string field "mode"`)
-      } else if (!VALID_BINDING_MODES.has(mode)) {
-        errors.push(`bindings[]${field ? ` for "${field}"` : ''} has invalid mode "${mode}"`)
-      }
-
-      if (mode === 'local_only' && requiredUpstream === true) {
-        errors.push(`bindings[]${field ? ` for "${field}"` : ''} cannot use requiredUpstream with local_only mode`)
-      }
-      if (mode === 'upstream_only' && allowOverride === true) {
-        errors.push(`bindings[]${field ? ` for "${field}"` : ''} cannot use allowOverride with upstream_only mode`)
-      }
-    }
+    errors.push('bindings is no longer supported: take an upstream prompt with useUpstreamPrompt instead')
   }
 
   if (forwardsSlice) {

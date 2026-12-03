@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { VIEWER_STRIP_PAGE } from '@/lib/use-viewer-history'
+import { fileLabel } from '@/lib/byok/references'
 import { cn } from '@/lib/utils'
 
 /**
@@ -106,7 +107,7 @@ const THUMB_SIZE = {
 export function MediaStrip({
   kind, urls, selectedIndex, onSelect, stripStart, hiddenOlder, onShowOlder, size = 'sm', className,
 }: {
-  kind: 'image' | 'video'
+  kind: 'image' | 'video' | 'audio'
   urls: readonly string[]
   selectedIndex: number
   onSelect: (index: number) => void
@@ -141,15 +142,18 @@ export function MediaStrip({
             onClick={() => onSelect(idx)}
             aria-label={`Select ${kind} ${idx + 1}`}
             aria-current={active ? 'true' : undefined}
-            title={`${idx + 1}`}
+            title={kind === 'audio' ? fileLabel(url) ?? url : `${idx + 1}`}
             className={cn(
               'bg-muted shrink-0 overflow-hidden rounded border outline-none transition-colors',
               'focus-visible:ring-ring/50 focus-visible:ring-2',
               THUMB_SIZE[size],
+              kind === 'audio' && 'text-3xs flex items-center justify-center font-medium tabular-nums',
               active ? 'border-foreground' : 'border-border/60 opacity-70 hover:border-border hover:opacity-100',
             )}
           >
-            {kind === 'image' ? (
+            {kind === 'audio' ? (
+              idx + 1
+            ) : kind === 'image' ? (
               // eslint-disable-next-line @next/next/no-img-element -- dynamic output URLs
               <img src={url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
             ) : (

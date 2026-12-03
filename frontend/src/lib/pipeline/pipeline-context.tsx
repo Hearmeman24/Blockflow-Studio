@@ -23,12 +23,12 @@ import {
   type BlockExecuteResult,
   type NodeTypeDef,
   canonicalizePortKind,
-  bindingRequiresUpstream,
   getBlockDef,
   getNodeType,
   getValidNextTypes,
   getStarterTypes,
 } from './registry'
+import { abortError } from '@/lib/abort'
 import { toast } from 'sonner'
 import {
   exportBlockConfig,
@@ -495,13 +495,6 @@ function getRequiredInputNames(type: string): Set<string> {
       .filter((input) => input.required !== false)
       .map((input) => input.name),
   )
-
-  const blockDef = getBlockDef(type)
-  for (const binding of blockDef?.bindings ?? []) {
-    if (bindingRequiresUpstream(binding)) {
-      required.add(binding.input)
-    }
-  }
 
   return required
 }
@@ -1606,16 +1599,6 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         }
       }
 
-      const validateBindingRequirements = (block: PipelineBlock, freshInputs: Record<string, unknown>) => {
-        const blockDef = getBlockDef(block.type)
-        for (const binding of blockDef?.bindings ?? []) {
-          if (!bindingRequiresUpstream(binding)) continue
-          if (freshInputs[binding.input] === undefined) {
-            throw new Error(`Missing required upstream input "${binding.input}" for "${binding.field}"`)
-          }
-        }
-      }
-
       const markSkippedTree = (root: PipelineBlock) => {
         for (const block of walkBlocks([root])) {
           writeStatus(block.id, 'skipped')
@@ -1666,15 +1649,14 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         const freshInputs = resolveRunInputs(block.id, blockStatesRef.current)
         runSnapshot.started(block)
         try {
-          validateBindingRequirements(block, freshInputs)
           if (executeFn) {
             const cancelRace = new Promise<never>((_, reject) => {
               if (signal.aborted) {
-                reject(new DOMException('Pipeline cancelled', 'AbortError'))
+                reject(abortError('Pipeline cancelled'))
                 return
               }
               signal.addEventListener('abort', () => {
-                reject(new DOMException('Pipeline cancelled', 'AbortError'))
+                reject(abortError('Pipeline cancelled'))
               }, { once: true })
             })
             const execResult = await Promise.race([executeFn(freshInputs, signal), cancelRace])

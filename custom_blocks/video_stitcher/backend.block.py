@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-import subprocess
 import tempfile
 import threading
 import time
@@ -13,7 +12,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from backend import cancellable, config, output_folder
+from backend import cancellable, config, video_tools
 
 router = APIRouter()
 
@@ -21,7 +20,6 @@ router = APIRouter()
 # so it also stops when the client goes away (Cancel in the pipeline).
 PROBE_TIMEOUT_S = 30
 FFMPEG_TIMEOUT_S = 1800
-DOWNLOAD_TIMEOUT_S = 300
 
 
 def _stitched_dir() -> Path:
@@ -47,22 +45,6 @@ class StitchRequest(BaseModel):
     duration: float = Field(0.5, ge=0.0, le=2.0, description="Crossfade duration in seconds")
 
 
-def _resolve_to_local(src: str, cancel: threading.Event | None = None) -> Path:
-    src = (src or "").strip()
-    if not src:
-        raise ValueError("Empty video URL")
-    if src.startswith(("http://", "https://")):
-        ts = time.strftime("%Y%m%d_%H%M%S")
-        sha = hashlib.sha1(src.encode()).hexdigest()[:8]
-        ext = Path(src.split("?", 1)[0]).suffix or ".mp4"
-        dst = _stitched_dir() / f"_src_{ts}_{sha}{ext}"
-        return cancellable.download_to(src, dst, timeout=DOWNLOAD_TIMEOUT_S, cancel=cancel)
-    if src.startswith("/outputs/") or not Path(src).is_absolute():
-        try:
-            return output_folder.locate(src)
-        except output_folder.UnsafeOutputPath as exc:
-            raise ValueError(str(exc)) from None
-    return Path(src)
 
 
 def _probe_dims(path: Path, cancel: threading.Event | None = None) -> tuple[int, int]:
@@ -182,8 +164,8 @@ def _xfade_chain(paths: list[Path], transition: str, duration: float, out_path: 
     cancellable.run_child(cmd, cancel=cancel, timeout=FFMPEG_TIMEOUT_S)
 
 
-class _Refused(Exception):
-    """A request the route answers with 400 and this message."""
+def _resolve_to_local(src: str, cancel: threading.Event | None = None) -> Path:
+    return video_tools.resolve_source(src, _stitched_dir(), cancel)
 
 
 def _run_all(req: StitchRequest, *, cancel: threading.Event) -> str:
@@ -192,11 +174,11 @@ def _run_all(req: StitchRequest, *, cancel: threading.Event) -> str:
     local_paths = [_resolve_to_local(v, cancel) for v in req.videos]
     missing = [str(p) for p in local_paths if not p.exists()]
     if missing:
-        raise _Refused(f"Missing files: {missing}")
+        raise video_tools.Refused(f"Missing files: {missing}")
 
     transition_key = (req.transition or "none").lower()
     if transition_key not in TRANSITIONS:
-        raise _Refused(f"Unknown transition '{transition_key}'")
+        raise video_tools.Refused(f"Unknown transition '{transition_key}'")
 
     ts = time.strftime("%Y%m%d_%H%M%S")
     sig = hashlib.sha1(
@@ -218,16 +200,5 @@ def _run_all(req: StitchRequest, *, cancel: threading.Event) -> str:
 
 @router.post("/run")
 async def run_stitch(req: StitchRequest, request: Request) -> JSONResponse:
-    try:
-        local_url = await cancellable.run_while_connected(request, _run_all, req)
-        return JSONResponse({"ok": True, "video_url": local_url, "local_video_url": local_url})
-    except _Refused as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
-    except cancellable.Cancelled:
-        # The client is gone; nobody reads this.
-        return JSONResponse({"ok": False, "error": "Cancelled"}, status_code=499)
-    except subprocess.CalledProcessError as e:
-        stderr = (e.stderr or b"").decode(errors="replace")[-800:]
-        return JSONResponse({"ok": False, "error": f"ffmpeg failed: {stderr}"}, status_code=500)
-    except Exception as e:  # noqa: BLE001
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    return await video_tools.run_route(
+        request, _run_all, req, lambda url: {"video_url": url, "local_video_url": url})

@@ -17,7 +17,6 @@ import { UnsupportedBlockCard } from './unsupported-block-card'
 import { BlockRoleTile } from './block-role-tile'
 import { BlockInfoButton } from './block-info-button'
 import {
-  bindingRequiresUpstream,
   canonicalizePortKind,
   getBlockComponent,
   getBlockDef,
@@ -155,11 +154,6 @@ export function BlockCard({ block, displayNumber }: BlockCardProps) {
       .filter((port) => port.required !== false)
       .map((port) => port.name),
   )
-  for (const binding of blockDef?.bindings ?? []) {
-    if (bindingRequiresUpstream(binding)) {
-      requiredInputNames.add(binding.input)
-    }
-  }
 
   // Build input source info for each port (skip ports flagged `hidden` — they
   // still route data automatically but don't render a header selector).
@@ -169,14 +163,13 @@ export function BlockCard({ block, displayNumber }: BlockCardProps) {
       const producers = getUpstreamProducers(block.id, canonicalizePortKind(port.kind))
       const isRequired = requiredInputNames.has(port.name)
       const selectedSource = block.sources?.[port.name]
-      const isFieldBound = Boolean(blockDef?.bindings?.some((binding) => binding.input === port.name))
-      return { port, producers, isRequired, selectedSource, isFieldBound }
+      return { port, producers, isRequired, selectedSource }
     })
 
   // Hide all source selectors when the block has no required inputs (pass-through pattern like HITL)
   const allInputsOptional = requiredInputNames.size === 0 && def.inputs.length > 0
   const hasSourceUI = !isDisabled && !allInputsOptional && inputSourceInfo.some(
-    (info) => !info.isFieldBound && (info.producers.length > 1 || (info.producers.length === 0 && info.isRequired)),
+    (info) => (info.producers.length > 1 || (info.producers.length === 0 && info.isRequired)),
   )
 
   const isReducedLayout = blockLayoutMode === 'reduced'
@@ -288,7 +281,6 @@ export function BlockCard({ block, displayNumber }: BlockCardProps) {
           {hasSourceUI && (
             <div className="mx-4 mb-2 flex flex-wrap gap-1.5">
               {inputSourceInfo.map((info) => {
-                if (info.isFieldBound) return null
                 // Hide metadata port — always auto-resolves to latest producer
                 if (info.port.kind === 'metadata') return null
                 // Hide optional ports with only one producer — no choice to make

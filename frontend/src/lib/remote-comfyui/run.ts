@@ -4,6 +4,7 @@
  * cancelling and rejoining after a reload are the generation blocks' own
  * (`lib/byok/run-generation.ts`).
  */
+import { abortError as cancelled } from '@/lib/abort'
 import { cancelJob, newClientRequestId } from '@/lib/byok/api'
 import { upstreamReferences } from '@/lib/byok/references'
 import { followSubmittedJob, type FollowJobOptions } from '@/lib/byok/run-generation'
@@ -338,9 +339,7 @@ export interface RemoteRunOptions extends Omit<FollowJobOptions, 'job'> {
   lookupIntervalMs?: number
 }
 
-function abortError(): DOMException {
-  return new DOMException('Run cancelled', 'AbortError')
-}
+const abortError = () => cancelled('Run cancelled')
 
 /**
  * Submit once and follow the job until it ends. Rejects with an AbortError
