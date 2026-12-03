@@ -3,12 +3,11 @@
 import Link from 'next/link'
 import { ExternalLink, Info } from 'lucide-react'
 import { AlertPanel } from '@/components/alert-panel'
-import { PromptLibraryButton } from '@/components/prompt-library/prompt-library-button'
 import { BlockField } from '@/components/pipeline/block-field'
+import { PromptField } from '@/components/pipeline/pieces/prompt-field'
 import { SourceModeControl } from '@/components/pipeline/source-mode-control'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Switch } from '@/components/ui/switch'
 import { providerIds, providerName } from '@/lib/byok/catalog'
 import { article } from '@/lib/byok/generation-blocks'
 import type { MediaKind, ProviderCatalog } from '@/lib/byok/types'
@@ -21,8 +20,6 @@ import { useHeaderWarnings } from '@/lib/pipeline/use-header-warnings'
 import { PROVIDER_REFERRALS } from '@/lib/provider-referrals'
 import { CostEstimateChip } from './cost-chip'
 import { GenerationSettings } from './generation-settings'
-import { MentionTextarea } from './mention-textarea'
-import { ReferenceBadges, useMentionInsert } from './reference-badges'
 import { ModelSelect } from './model-select'
 import { NsfwBadge } from './nsfw-badge'
 import { ProviderSelect } from './provider-select'
@@ -181,7 +178,7 @@ function ShellBody({
       )}
 
       {promptRule !== 'none' && (
-        <PromptField blockId={blockId} state={state} optional={promptRule === 'optional'} maxLength={spec?.prompt.max_length ?? null} />
+        <GenerationPrompt blockId={blockId} state={state} optional={promptRule === 'optional'} maxLength={spec?.prompt.max_length ?? null} />
       )}
 
       {spec && (
@@ -239,69 +236,24 @@ function SourceControls({ state, blockId }: { state: GenerationBlockState; block
   )
 }
 
-function PromptField({ blockId, state, optional, maxLength }: { blockId: string; state: GenerationBlockState; optional: boolean; maxLength: number | null }) {
-  // Per block: blocks of one mode (or two of one type) share a canvas, and a label's `for` is document-wide.
-  const id = `${blockId}-prompt`
-  const label = optional ? 'Generation Prompt (optional)' : 'Generation Prompt'
+function GenerationPrompt({ blockId, state, optional, maxLength }: { blockId: string; state: GenerationBlockState; optional: boolean; maxLength: number | null }) {
   const text = state.prompt
-  const over = maxLength !== null && text.length > maxLength
-  const { area, insert, onFocus } = useMentionInsert(text, state.setPrompt)
-
-  const upstreamSwitch = (
-    <Switch size="sm" aria-label="Use the upstream prompt" checked={state.useUpstreamPrompt} onCheckedChange={state.setUseUpstreamPrompt} />
-  )
-
-  // The prompt comes from upstream: no box, badges, library or counter; the
-  // written prompt shows in the upstream block. The own prompt stays in state.
-  if (state.promptFromUpstream) {
-    return (
-      <BlockField label={label}>
-        <div className="text-2xs flex min-w-0 items-center justify-between gap-2" data-testid="upstream-prompt-source">
-          <span className="text-muted-foreground min-w-0 truncate">
-            Uses the prompt from {state.upstreamSource ?? 'the upstream block'}
-          </span>
-          {upstreamSwitch}
-        </div>
-      </BlockField>
-    )
-  }
-
   return (
-    <BlockField
-      label={label}
-      htmlFor={id}
-      action={(
-        <div className="flex items-center gap-2">
-          {/* A block with a default prompt (Character Swap) offers the way back to it once edited. */}
-          {state.defaultPrompt !== null && state.prompt !== state.defaultPrompt && (
-            <Button type="button" variant="link" size="xs" className="text-link h-auto px-0 text-3xs" onClick={state.resetPrompt}>
-              Reset to default
-            </Button>
-          )}
-          <PromptLibraryButton type="generation" value={state.prompt} onChange={state.setPrompt} />
-        </div>
-      )}
+    <PromptField
+      blockId={blockId}
+      prompt={state.upstreamPrompt}
+      label={optional ? 'Generation Prompt (optional)' : 'Generation Prompt'}
+      badges={state.badges}
+      placeholder={optional ? 'Optional for this model' : 'Describe what to generate'}
+      invalid={maxLength !== null && text.length > maxLength}
       hint={maxLength !== null ? `${text.length} / ${maxLength} characters` : undefined}
-    >
-      {state.hasUpstreamText && (
-        <label className="text-2xs flex items-center justify-between gap-2">
-          Use the upstream prompt
-          {upstreamSwitch}
-        </label>
-      )}
-      <ReferenceBadges badges={state.badges} onInsert={insert} />
-      <MentionTextarea
-        ref={area}
-        id={id}
-        value={text}
-        mentions={state.badges}
-        aria-invalid={over || undefined}
-        onFocus={onFocus}
-        onChange={(e) => state.setPrompt(e.target.value)}
-        placeholder={optional ? 'Optional for this model' : 'Describe what to generate'}
-        className="min-h-20 resize-y text-xs"
-      />
-    </BlockField>
+      action={state.defaultPrompt !== null && text !== state.defaultPrompt ? (
+        // A block with a default prompt (Character Swap) offers the way back to it once edited.
+        <Button type="button" variant="link" size="xs" className="text-link h-auto px-0 text-3xs" onClick={state.resetPrompt}>
+          Reset to default
+        </Button>
+      ) : null}
+    />
   )
 }
 
