@@ -24,6 +24,7 @@ import logging
 import os
 import sqlite3
 import threading
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -37,12 +38,19 @@ DB_PATH: Path = config.RUN_HISTORY_DB_PATH
 
 # Kie and PiAPI drive generation. openrouter_api_key is optional and only
 # used by the Prompt Writer block (backend/prompt_writer/).
-ALLOWED_CREDENTIALS: tuple[str, ...] = ("kie_api_key", "piapi_api_key", "openrouter_api_key")
+# So is custom_llm_api_key, which belongs to the URL saved with set_custom_llm_url.
+ALLOWED_CREDENTIALS: tuple[str, ...] = (
+    "kie_api_key", "piapi_api_key", "openrouter_api_key", "custom_llm_api_key",
+)
 MAX_CREDENTIAL_LENGTH = 512
 # Shown only when the key is long enough that four characters reveal little.
 MIN_LENGTH_FOR_LAST4 = 12
 
 ONBOARDING_COMPLETED_PREF = "onboarding_completed"
+REMOTE_COMFYUI_CONNECTION_PREF = "remote_comfyui_connection"
+# Prefs the general app-prefs routes never read or write: only the feature
+# that owns one does (the pod URL: backend/remote_comfyui/connection.py).
+PRIVATE_APP_PREFS: frozenset[str] = frozenset({REMOTE_COMFYUI_CONNECTION_PREF})
 
 _lock = threading.Lock()
 
@@ -251,6 +259,30 @@ def set_app_pref(name: str, value: str) -> None:
             conn.close()
 
 
+def update_app_pref(name: str, change: Callable[[str | None], str]) -> str:
+    """Replace a value with ``change(the stored one, or None)`` and return it.
+    Atomic, also against another process. Nothing changes when it raises."""
+    with _lock:
+        conn = _get_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT value FROM settings_app_prefs WHERE name = ?", (name,)).fetchone()
+            value = change(row["value"] if row else None)
+            conn.execute(
+                """
+                INSERT INTO settings_app_prefs (name, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (name, value, _now()),
+            )
+            conn.commit()
+        finally:
+            conn.close()  # rolls back what was not committed
+        _restrict_permissions(DB_PATH)
+    return value
+
+
 def get_app_pref(name: str, default: str | None = None) -> str | None:
     conn = _get_conn()
     try:
@@ -261,3 +293,50 @@ def get_app_pref(name: str, default: str | None = None) -> str | None:
         conn.close()
     return row["value"] if row else default
 
+
+# === custom LLM server ======================================================
+# The URL (an app pref) and its key (a credential) belong together: a key must
+# never be sent to a server it was not saved for.
+
+_CUSTOM_LLM_URL = "custom_llm_base_url"
+_CUSTOM_LLM_KEY = "custom_llm_api_key"
+
+
+def set_custom_llm_url(url: str) -> None:
+    """Save the custom server's normalised URL ("" for none). If it changed,
+    its key is deleted in the same transaction."""
+    with _lock:
+        conn = _get_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT value FROM settings_app_prefs WHERE name = ?", (_CUSTOM_LLM_URL,)).fetchone()
+            if url != (row["value"] if row else ""):
+                conn.execute(
+                    """
+                    INSERT INTO settings_app_prefs (name, value, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(name) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                    """,
+                    (_CUSTOM_LLM_URL, url, _now()),
+                )
+                conn.execute("DELETE FROM settings_credentials WHERE name = ?", (_CUSTOM_LLM_KEY,))
+            conn.commit()
+        finally:
+            conn.close()  # rolls back what was not committed
+
+
+def get_custom_llm() -> tuple[str | None, str | None]:
+    """The custom server's ``(URL, key)``, read in one query so they always
+    match. Backend-only: never return the key from an HTTP route."""
+    conn = _get_conn()
+    try:
+        row = conn.execute(
+            """
+            SELECT (SELECT value FROM settings_app_prefs WHERE name = ?) AS url,
+                   (SELECT value FROM settings_credentials WHERE name = ?) AS key
+            """,
+            (_CUSTOM_LLM_URL, _CUSTOM_LLM_KEY),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row["url"], row["key"]

@@ -1,7 +1,7 @@
 """One adapter per Prompt Writer provider behind the same small interface.
 
 - ``probe(transport, timeout) -> ProbeResult``: is the server answering, and
-  with which models (local servers only; OpenRouter availability is the key).
+  with which models (not OpenRouter: its availability is the key).
 - ``list_models(transport, timeout) -> list[ModelInfo]``.
 - ``chat(transport, request, timeout) -> str``: one non-streaming completion,
   with optional media (images, video, audio) attached to the user message in
@@ -10,11 +10,13 @@
 Every listed model writes text and nothing else; ``ModelInfo.accepts`` names
 the input kinds it takes besides text (``MEDIA_KINDS``). Local servers take
 images at most: Ollama reports ``vision`` from ``POST /api/show``, LM Studio
-``capabilities.vision`` from its native ``GET /api/v1/models``.
+``capabilities.vision`` from its native ``GET /api/v1/models``. The custom
+server takes images at most too, but nothing standard says which of its models
+do, so their ``accepts`` is None (unknown) and the user decides.
 
 Every failure is an :class:`LLMError` with a normalised ``kind`` and a
-message safe to show: the OpenRouter key is passed per call, goes only into
-the ``Authorization`` header and is redacted from anything a provider echoes.
+message safe to show: a key is passed per call, goes only into the
+``Authorization`` header and is redacted from anything a provider echoes.
 """
 from __future__ import annotations
 
@@ -61,7 +63,7 @@ class LLMError(Exception):
 
 # Input kinds a model may accept besides text, in this order everywhere.
 MEDIA_KINDS: tuple[str, ...] = ("image", "video", "audio")
-# What a local server (Ollama, LM Studio) can ever take besides text.
+# What a local or custom server can ever take besides text.
 LOCAL_MEDIA_KINDS: frozenset[str] = frozenset({"image"})
 
 
@@ -76,10 +78,12 @@ class ModelInfo:
     id: str
     name: str
     # Input kinds accepted besides text: a subset of MEDIA_KINDS, in that order.
-    accepts: tuple[str, ...] = ()
+    # None when unknown (the custom server's models).
+    accepts: tuple[str, ...] | None = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "name": self.name, "accepts": list(self.accepts)}
+        return {"id": self.id, "name": self.name,
+                "accepts": None if self.accepts is None else list(self.accepts)}
 
 
 @dataclass(frozen=True)
@@ -87,6 +91,8 @@ class ProbeResult:
     available: bool
     reason: str | None
     models: tuple[ModelInfo, ...] = ()
+    # Why an available server has no model list: the user types a model ID.
+    models_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -185,7 +191,7 @@ def classify_http(label: str, status: int, detail: str, *, model: str, hosted: b
     low = detail.lower()
     if status in (401, 403):
         if hosted:
-            return LLMError("auth", f"{label} rejected the API key. Check it in Settings → API keys.")
+            return LLMError("auth", f"{label} rejected the API key. Check it in Settings → Prompt Writer.")
         return LLMError("auth", _with_detail(f"{label} refused the request (HTTP {status}).", detail))
     if status == 402:
         return LLMError("insufficient_credits",
@@ -233,7 +239,7 @@ def _openai_text(data: Any) -> str:
 class ChatProvider:
     id: str = ""
     label: str = ""
-    kind: str = ""  # "hosted" | "local"
+    kind: str = ""  # "hosted" | "local" | "custom"
 
     def __init__(self, base_url: str, api_key: str | None = None) -> None:
         self.base_url = base_url.rstrip("/")
@@ -242,6 +248,10 @@ class ChatProvider:
     # -- to override --
     chat_path: str = ""
     models_path: str = ""
+
+    @property
+    def has_key(self) -> bool:
+        return bool(self._api_key)
 
     def headers(self) -> dict[str, str]:
         return {"Content-Type": "application/json", "Accept": "application/json"}
@@ -257,6 +267,13 @@ class ChatProvider:
 
     def empty_reason(self) -> str:
         return f"{self.label} is running but has no models"
+
+    def http_error(self, status: int, detail: str, model: str) -> LLMError:
+        return classify_http(self.label, status, detail, model=model, hosted=self.kind == "hosted")
+
+    def safe_detail(self, detail: str) -> str:
+        """The provider's own error text, shortened and without the key."""
+        return _clip(detail, self._api_key)
 
     # -- shared --
     def _url(self, path: str) -> str:
@@ -282,15 +299,15 @@ class ChatProvider:
             raise self.transport_error(err, timeout=timeout) from None
         data = _json(resp)
         if resp.status != 200:
-            detail = _clip(_error_detail(data), self._api_key)
-            raise classify_http(self.label, resp.status, detail, model=req.model, hosted=self.kind == "hosted")
+            raise self.http_error(resp.status, self.safe_detail(_error_detail(data)), req.model)
         if data is None:
             raise LLMError("malformed_response", f"{self.label} returned a response that is not valid JSON.")
         embedded = _error_detail(data) if isinstance(data, dict) and "error" in data else ""
         text = self.reply_text(data)
         if not text and embedded:
             raise LLMError("provider_failure",
-                           _with_detail(f"{self.label} could not complete the request.", _clip(embedded, self._api_key)))
+                           _with_detail(f"{self.label} could not complete the request.",
+                                        self.safe_detail(embedded)))
         if not text:
             raise LLMError("malformed_response", f"{self.label} returned a response without any text.")
         return text
@@ -305,7 +322,7 @@ class ChatProvider:
         return models
 
     def probe(self, transport: Transport, timeout: float) -> ProbeResult:
-        """Local servers only. Never raises a TransportError."""
+        """Local and custom servers only. Never raises a TransportError."""
         try:
             resp = self._send(transport, "GET", self.models_path, None, timeout)
         except TransportError as err:
@@ -314,6 +331,9 @@ class ChatProvider:
             if err.kind == "refused":
                 return ProbeResult(False, self.not_running_reason())
             return ProbeResult(False, f"Could not reach {self.label} at {self.base_url}")
+        return self.read_probe(resp)
+
+    def read_probe(self, resp: HttpResponse) -> ProbeResult:
         if resp.status != 200:
             return ProbeResult(False, f"{self.label} at {self.base_url} answered with HTTP {resp.status}")
         models = self.parse_models(_json(resp))
@@ -552,3 +572,85 @@ class LMStudioProvider(ChatProvider):
 
     def empty_reason(self) -> str:
         return "LM Studio is running but has no model loaded"
+
+
+# === Custom server ==========================================================
+
+class CustomProvider(ChatProvider):
+    """Any OpenAI-compatible server (LiteLLM, oMLX, vLLM, llama.cpp...):
+    ``GET {base}/models`` and ``POST {base}/chat/completions``, with an
+    optional key. Use it with a transport that does not follow redirects.
+
+    The model list is a convenience: it can be missing, incomplete, or public
+    while chat needs the key. Any answer but a redirect or a server error
+    therefore leaves the server available, and the user can type a model ID."""
+
+    id = "custom"
+    label = "Custom server"
+    kind = "custom"
+    chat_path = "/chat/completions"
+    models_path = "/models"
+
+    def headers(self) -> dict[str, str]:
+        headers = super().headers()
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        return headers
+
+    def chat_body(self, req: ChatRequest) -> dict[str, Any]:
+        # No sampling fields: the server's own settings apply.
+        return {"model": req.model, "messages": openai_messages(req), "stream": False}
+
+    def parse_models(self, data: Any) -> list[ModelInfo] | None:
+        rows = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return None
+        # As listed: a name says nothing certain about what a model can do.
+        ids = (row["id"].strip() for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str))
+        return [ModelInfo(model_id, model_id, None) for model_id in dict.fromkeys(ids) if model_id]
+
+    def read_probe(self, resp: HttpResponse) -> ProbeResult:
+        status = resp.status
+        if 300 <= status < 400:
+            return ProbeResult(False, self._redirect_reason())
+        if status >= 500 and status != 501:  # 501: the server has no model list
+            return ProbeResult(False, f"{self.label} at {self.base_url} answered with HTTP {status}")
+        if status in (401, 403):
+            return ProbeResult(True, None, models_error=(
+                f"The server refused to list its models (HTTP {status}). "
+                "Check the API key in Settings → Prompt Writer, or type a model ID."))
+        if status != 200:
+            return ProbeResult(True, None, models_error=(
+                f"The server did not list its models (HTTP {status}). Check its address, or type a model ID."))
+        models = self.parse_models(_json(resp))
+        if models is None:
+            return ProbeResult(True, None, models_error=(
+                "The server's model list could not be read. Check its address, or type a model ID."))
+        if not models:
+            return ProbeResult(True, None, models_error="The server listed no models, so type a model ID.")
+        return ProbeResult(True, None, tuple(models))
+
+    def http_error(self, status: int, detail: str, model: str) -> LLMError:
+        if 300 <= status < 400:
+            return LLMError("unavailable", f"{self._redirect_reason()}.")
+        if status in (401, 403):
+            # Never the server's text: login errors are where a key gets echoed.
+            return LLMError("auth", f"{self.label} refused the request (HTTP {status}). "
+                                    "Check its API key in Settings → Prompt Writer.")
+        if status == 404:
+            return LLMError("model_not_found", _with_detail(
+                f'{self.label} answered "not found" for model "{model}". '
+                "Check the model ID, and the server address in Settings → Prompt Writer.", detail))
+        return super().http_error(status, detail, model)
+
+    def safe_detail(self, detail: str) -> str:
+        if self._api_key and redact(self._api_key, self._api_key) != REDACTED:
+            return ""  # too short to redact reliably
+        return super().safe_detail(detail)
+
+    def not_running_reason(self) -> str:
+        return f"No server is answering at {self.base_url}"
+
+    def _redirect_reason(self) -> str:
+        return (f"The server at {self.base_url} redirects to another address. "
+                "Enter the final address in Settings → Prompt Writer")

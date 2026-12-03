@@ -1,8 +1,6 @@
-import { ExternalLink } from 'lucide-react'
-
+import { ExternalLink } from '@/components/external-link'
 import { PROVIDER_REFERRALS } from '@/lib/provider-referrals'
 import type { CredentialName, KeyProvider } from '@/lib/settings/client'
-import { cn } from '@/lib/utils'
 
 /** Display metadata for the two BYOK providers, shared by Settings and onboarding. */
 export type ProviderKeySpec = {
@@ -26,18 +24,8 @@ export function ProviderSignUpLink({ provider, className }: { provider: KeyProvi
   const href = (PROVIDER_REFERRALS as Partial<Record<KeyProvider, string>>)[provider]
   if (!href) return null
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={cn(
-        'inline-flex items-center gap-1 text-xs text-link underline-offset-4 hover:text-link-hover hover:underline',
-        className,
-      )}
-    >
+    <ExternalLink href={href} className={className}>
       Get a {providerLabel(provider)} API key
-      <ExternalLink className="size-3" aria-hidden="true" />
-      <span className="sr-only">(opens in a new tab)</span>
-    </a>
+    </ExternalLink>
   )
 }

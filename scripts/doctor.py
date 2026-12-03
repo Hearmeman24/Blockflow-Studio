@@ -536,7 +536,7 @@ def check_balances(env: Env) -> Check:
     entries = body.get("balances") if isinstance(body, dict) else None
     if status != 200 or not isinstance(entries, list):
         return Check("balances", WARN, "Could not read provider balances.",
-                     "Check your network connection, then Settings -> API keys -> Check key.")
+                     "Check your network connection, then Settings -> API keys -> Check.")
     configured = [e for e in entries if isinstance(e, dict) and e.get("configured") is True]
     if not configured:
         return Check("balances", SKIP, "No provider key is saved.", "See the providers check.")
@@ -544,7 +544,7 @@ def check_balances(env: Env) -> Check:
     good = [str(e.get("label") or e.get("provider")) for e in configured if e.get("status") in ("ok", "unavailable")]
     if bad:
         return Check("balances", WARN, f"Balance not reachable for: {', '.join(bad)}.",
-                     "The key may be wrong or the provider unreachable: Settings -> API keys -> Check key.")
+                     "The key may be wrong or the provider unreachable: Settings -> API keys -> Check.")
     return Check("balances", OK, f"Balance reachable for: {', '.join(good)}.")
 
 
@@ -552,14 +552,14 @@ def check_output_folder(env: Env) -> Check:
     _, body = env.http_get(f"http://127.0.0.1:{env.backend_port()}/api/settings/output-folder")
     in_use = body.get("in_use") if isinstance(body, dict) else None
     if not isinstance(in_use, str) or not in_use:
-        return Check("output_folder", WARN, "Could not read the output folder.", "Open Settings -> App.")
+        return Check("output_folder", WARN, "Could not read the output folder.", "Open Settings -> Files & history.")
     shown = tilde(in_use, env.home)
     if body.get("configured_unavailable"):
         return Check("output_folder", WARN, f"The chosen output folder is missing; using {shown}.",
-                     "Reconnect the drive or choose another folder in Settings -> App.")
+                     "Reconnect the drive or choose another folder in Settings -> Files & history.")
     if not env.writable_dir(in_use):
         return Check("output_folder", FAIL, f"The output folder {shown} is not writable.",
-                     "Choose another folder in Settings -> App, or fix its permissions.")
+                     "Choose another folder in Settings -> Files & history, or fix its permissions.")
     return Check("output_folder", OK, f"Output folder {shown} is writable.")
 
 
@@ -586,7 +586,7 @@ def check_version(env: Env, backend_up: bool) -> Check:
     latest_version = latest.get("version") if isinstance(latest, dict) else None
     if update.get("update_available") is True:
         return Check("version", WARN, f"{label}; {latest_version or 'a newer version'} is available.",
-                     "Install it from the app (Settings -> App), or by hand as AGENTS.md "
+                     "Install it from the app (Settings -> Updates & about), or by hand as AGENTS.md "
                      "describes under Releases and updates.")
     check_status = update.get("status")
     if check_status not in (None, "ok"):

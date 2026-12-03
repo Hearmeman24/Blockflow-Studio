@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { SWRConfig } from 'swr'
 import { PROMPT_LIBRARY_URL, type PromptType, type SavedPrompt } from '@/lib/prompt-library/api'
-import { PromptLibraryButton, SEARCH_THRESHOLD } from './prompt-library-button'
+import { PromptLibraryButton, SEARCH_THRESHOLD, type BuiltInPrompt } from './prompt-library-button'
 
 const toastMocks = vi.hoisted(() => {
   const toast = Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() })
@@ -48,12 +48,17 @@ function stubLibrary(initial: SavedPrompt[]) {
 }
 
 /** A prompt box with the library button, as blocks use it. */
-function Box({ type = 'generation', initial = '', label = 'Generation Prompt' }: { type?: PromptType; initial?: string; label?: string }) {
+function Box({ type = 'generation', initial = '', label = 'Generation Prompt', builtIn }: {
+  type?: PromptType
+  initial?: string
+  label?: string
+  builtIn?: readonly BuiltInPrompt[]
+}) {
   const [text, setText] = useState(initial)
   return (
     <div>
       <label htmlFor={`box-${label}`}>{label}</label>
-      <PromptLibraryButton type={type} value={text} onChange={setText} />
+      <PromptLibraryButton type={type} value={text} onChange={setText} builtIn={builtIn} />
       <textarea id={`box-${label}`} value={text} onChange={(e) => setText(e.target.value)} />
     </div>
   )
@@ -295,5 +300,75 @@ describe('PromptLibraryButton', () => {
     fireEvent.keyDown(name, { key: 'ArrowRight' })
     fireEvent.keyDown(name, { key: 'Delete' })
     expect(onKeyDown).not.toHaveBeenCalled()
+  })
+})
+
+describe('PromptLibraryButton with built-in prompts', () => {
+  const BUILT_IN: BuiltInPrompt[] = [
+    { id: 'alpha', name: 'Alpha', description: 'Alpha 1 and 2', content: 'alpha rules' },
+    { id: 'beta', name: 'Beta', description: 'Beta only', content: 'beta rules' },
+  ]
+  const box = <Box key="s" type="system" label="System Prompt" initial="my own words" builtIn={BUILT_IN} />
+  const open = (user: ReturnType<typeof userEvent.setup>) => openLibrary(user, 'System prompts')
+
+  it('lists them above the saved ones, with no way to delete them', async () => {
+    stubLibrary([entry('Noir', { type: 'system' }), entry('Other', { type: 'user' })])
+    const user = userEvent.setup()
+    renderBoxes(box)
+    const dialog = await open(user)
+    await within(dialog).findByRole('button', { name: 'Use Noir' })
+    expect(within(dialog).getAllByRole('button', { name: /^Use / }).map((b) => b.getAttribute('aria-label')))
+      .toEqual(['Use Alpha', 'Use Beta', 'Use Noir'])
+    expect(within(within(dialog).getByRole('list', { name: 'Built in' })).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(within(dialog).getByRole('list', { name: 'Saved' })).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(dialog).getByText('Alpha 1 and 2')).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('button', { name: /^Delete / }).map((b) => b.getAttribute('aria-label'))).toEqual(['Delete Noir'])
+  })
+
+  it('using one replaces the text, with Undo, and saves nothing', async () => {
+    const { fetchMock } = stubLibrary([])
+    const user = userEvent.setup()
+    renderBoxes(box)
+    const dialog = await open(user)
+    await user.click(within(dialog).getByRole('button', { name: 'Use Beta' }))
+    expect(screen.getByLabelText('System Prompt')).toHaveValue('beta rules')
+    act(() => (toastMocks.toast.mock.calls[0][1].action.onClick as () => void)())
+    expect(screen.getByLabelText('System Prompt')).toHaveValue('my own words')
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  })
+
+  it('stay usable while the saved prompts load and when they cannot be loaded', async () => {
+    const { fail } = stubLibrary([])
+    let release!: () => void
+    fail.hold = new Promise((resolve) => { release = resolve })
+    fail.next = () => json({ ok: false, error: 'The library is broken.' }, 500)
+    const user = userEvent.setup()
+    renderBoxes(box)
+    const dialog = await open(user)
+    expect(within(dialog).getByRole('button', { name: 'Use Alpha' })).toBeEnabled()
+    expect(within(dialog).getByLabelText('Loading saved prompts')).toBeInTheDocument()
+    release()
+    expect(await within(dialog).findByText('The library is broken.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Use Alpha' })).toBeEnabled()
+  })
+
+  it('searches both groups together, by name, description or text', async () => {
+    stubLibrary(Array.from({ length: SEARCH_THRESHOLD - 1 }, (_, i) => entry(`S${i}`, { type: 'system', content: i === 0 ? 'has ALPHA too' : 'x' })))
+    const user = userEvent.setup()
+    renderBoxes(box)
+    const dialog = await open(user)
+    const search = await within(dialog).findByRole('searchbox', { name: 'Search system prompts' })
+    const shown = () => within(dialog).queryAllByRole('button', { name: /^Use / }).map((b) => b.getAttribute('aria-label'))
+    await user.type(search, 'alpha')
+    expect(shown()).toEqual(['Use Alpha', 'Use S0'])
+    await user.clear(search)
+    await user.type(search, 'beta only')
+    expect(shown()).toEqual(['Use Beta'])
+    expect(within(dialog).queryByRole('list', { name: 'Saved' })).toBeNull()
+    await user.clear(search)
+    await user.type(search, 'zzz')
+    expect(shown()).toEqual([])
+    expect(within(dialog).getByText('No prompt matches.')).toBeInTheDocument()
   })
 })

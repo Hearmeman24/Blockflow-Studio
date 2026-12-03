@@ -1,5 +1,5 @@
 """The MCP budget: how much jobs started through the MCP server may spend per
-calendar hour, day and month (Settings, then App).
+calendar hour, day and month (Settings, then Costs).
 
 - The limits are one app pref, ``mcp_budget``: ``{"hour", "day", "month"}`` in
   US dollars, null for no limit. A missing pref means no limits ("not set"),
@@ -115,7 +115,7 @@ def read_limits() -> Limits:
     except Exception as exc:  # noqa: BLE001 - fail closed, whatever went wrong
         logger.warning("could not read the MCP budget setting (%s)", type(exc).__name__)
         raise BudgetError("budget_unavailable", "The MCP budget setting could not be read, so MCP generations are "
-                                                "blocked. Save the MCP budget again in Settings, App.") from None
+                                                "blocked. Save the MCP budget again in Settings → Costs.") from None
 
 
 def save_limits(value: Any) -> Limits:

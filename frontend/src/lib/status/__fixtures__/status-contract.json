@@ -102,5 +102,17 @@
     "expired",
     "malformed",
     "unchecked"
+  ],
+  "remote_connection_status": [
+    "not_configured",
+    "configured",
+    "invalid"
+  ],
+  "remote_readiness_status": [
+    "checking",
+    "ready",
+    "missing",
+    "cannot_connect",
+    "unavailable"
   ]
 }

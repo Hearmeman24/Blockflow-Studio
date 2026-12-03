@@ -1,19 +1,16 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useRef } from 'react'
-import { ExternalLink, Film, Image as ImageIcon, Info, Music } from 'lucide-react'
+import { ExternalLink, Info } from 'lucide-react'
 import { AlertPanel } from '@/components/alert-panel'
-import { PromptLibraryButton } from '@/components/prompt-library/prompt-library-button'
 import { BlockField } from '@/components/pipeline/block-field'
+import { PromptField } from '@/components/pipeline/pieces/prompt-field'
+import { RunIssues } from '@/components/pipeline/pieces/run-issues'
 import { SourceModeControl } from '@/components/pipeline/source-mode-control'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Switch } from '@/components/ui/switch'
 import { providerIds, providerName } from '@/lib/byok/catalog'
 import { article } from '@/lib/byok/generation-blocks'
-import { kindAccent } from '@/lib/byok/kind-accent'
-import { insertMention } from '@/lib/byok/mentions'
 import type { MediaKind, ProviderCatalog } from '@/lib/byok/types'
 import { unavailableReason } from '@/lib/byok/generation-readiness'
 import { RUN_END_PANEL, isActiveRun, runError } from '@/lib/byok/generation-run-state'
@@ -22,10 +19,8 @@ import { useOptionalPipeline } from '@/lib/pipeline/pipeline-context'
 import type { BlockComponentProps, BlockWarning } from '@/lib/pipeline/registry'
 import { useHeaderWarnings } from '@/lib/pipeline/use-header-warnings'
 import { PROVIDER_REFERRALS } from '@/lib/provider-referrals'
-import { cn } from '@/lib/utils'
 import { CostEstimateChip } from './cost-chip'
 import { GenerationSettings } from './generation-settings'
-import { MentionTextarea } from './mention-textarea'
 import { ModelSelect } from './model-select'
 import { NsfwBadge } from './nsfw-badge'
 import { ProviderSelect } from './provider-select'
@@ -132,13 +127,7 @@ function ShellBody({
       action: { label: `Add ${missing.label}`, onClick: () => state.addLoader(missing.type) },
     })
   }
-  if (state.missingOutput) {
-    warnings.push({
-      id: 'missing-output',
-      message: `No output block. Add ${article(state.viewer.label)} ${state.viewer.label} after this block to see the result.`,
-      action: { label: `Add ${state.viewer.label}`, onClick: state.addViewer },
-    })
-  }
+  if (state.missingOutputWarning) warnings.push(state.missingOutputWarning)
   useHeaderWarnings(setHeaderWarnings, warnings)
   // A block that needs a prompt (Character Swap) says so whatever the ledger's rule for the model.
   const promptRule = config.promptRequired ? 'required' : spec?.prompt.requirement ?? 'required'
@@ -184,7 +173,7 @@ function ShellBody({
       )}
 
       {promptRule !== 'none' && (
-        <PromptField blockId={blockId} state={state} optional={promptRule === 'optional'} maxLength={spec?.prompt.max_length ?? null} />
+        <GenerationPrompt blockId={blockId} state={state} optional={promptRule === 'optional'} maxLength={spec?.prompt.max_length ?? null} />
       )}
 
       {spec && (
@@ -210,13 +199,7 @@ function ShellBody({
         </p>
       )}
 
-      {state.issues.length > 0 && (
-        <AlertPanel variant="error" title="Fix before running">
-          <ul className="list-disc space-y-0.5 pl-4">
-            {state.issues.map((message, i) => <li key={i}>{message}</li>)}
-          </ul>
-        </AlertPanel>
-      )}
+      <RunIssues issues={state.issues} />
 
       <RunStatus run={state.run} />
     </div>
@@ -242,119 +225,25 @@ function SourceControls({ state, blockId }: { state: GenerationBlockState; block
   )
 }
 
-function PromptField({ blockId, state, optional, maxLength }: { blockId: string; state: GenerationBlockState; optional: boolean; maxLength: number | null }) {
-  // Per block: blocks of one mode (or two of one type) share a canvas, and a label's `for` is document-wide.
-  const id = `${blockId}-prompt`
-  const label = optional ? 'Generation Prompt (optional)' : 'Generation Prompt'
+function GenerationPrompt({ blockId, state, optional, maxLength }: { blockId: string; state: GenerationBlockState; optional: boolean; maxLength: number | null }) {
   const text = state.prompt
-  const over = maxLength !== null && text.length > maxLength
-  const area = useRef<HTMLTextAreaElement>(null)
-  const focusedOnce = useRef(false)
-  const pendingCaret = useRef<number | null>(null)
-
-  // Put the caret after the inserted text once the new prompt has rendered.
-  useEffect(() => {
-    const caret = pendingCaret.current
-    if (caret === null || !area.current) return
-    pendingCaret.current = null
-    area.current.focus()
-    area.current.setSelectionRange(caret, caret)
-  }, [state.prompt])
-
-  const insert = (mention: string) => {
-    const el = area.current
-    const result = insertMention(state.prompt, el?.selectionStart ?? state.prompt.length, el?.selectionEnd ?? state.prompt.length, mention, focusedOnce.current)
-    pendingCaret.current = result.caret
-    focusedOnce.current = true
-    state.setPrompt(result.value)
-  }
-
-  const upstreamSwitch = (
-    <Switch size="sm" aria-label="Use the upstream prompt" checked={state.useUpstreamPrompt} onCheckedChange={state.setUseUpstreamPrompt} />
-  )
-
-  // The prompt comes from upstream: no box, badges, library or counter; the
-  // written prompt shows in the upstream block. The own prompt stays in state.
-  if (state.promptFromUpstream) {
-    return (
-      <BlockField label={label}>
-        <div className="text-2xs flex min-w-0 items-center justify-between gap-2" data-testid="upstream-prompt-source">
-          <span className="text-muted-foreground min-w-0 truncate">
-            Uses the prompt from {state.upstreamSource ?? 'the upstream block'}
-          </span>
-          {upstreamSwitch}
-        </div>
-      </BlockField>
-    )
-  }
-
   return (
-    <BlockField
-      label={label}
-      htmlFor={id}
-      action={(
-        <div className="flex items-center gap-2">
-          {/* A block with a default prompt (Character Swap) offers the way back to it once edited. */}
-          {state.defaultPrompt !== null && state.prompt !== state.defaultPrompt && (
-            <Button type="button" variant="link" size="xs" className="text-link h-auto px-0 text-3xs" onClick={state.resetPrompt}>
-              Reset to default
-            </Button>
-          )}
-          <PromptLibraryButton type="generation" value={state.prompt} onChange={state.setPrompt} />
-        </div>
-      )}
+    <PromptField
+      blockId={blockId}
+      prompt={state.upstreamPrompt}
+      label={optional ? 'Generation Prompt (optional)' : 'Generation Prompt'}
+      badges={state.badges}
+      placeholder={optional ? 'Optional for this model' : 'Describe what to generate'}
+      invalid={maxLength !== null && text.length > maxLength}
       hint={maxLength !== null ? `${text.length} / ${maxLength} characters` : undefined}
-    >
-      {state.hasUpstreamText && (
-        <label className="text-2xs flex items-center justify-between gap-2">
-          Use the upstream prompt
-          {upstreamSwitch}
-        </label>
-      )}
-      {state.badges.length > 0 && (
-        <div role="group" aria-label="Insert a reference" className="flex min-w-0 flex-wrap gap-1" data-testid="reference-badges">
-          {state.badges.map((badge) => (
-            <Button
-              key={badge.key}
-              type="button"
-              variant="outline"
-              size="xs"
-              title={badge.text}
-              aria-label={`Insert reference to ${badge.label}`}
-              onClick={() => insert(badge.text)}
-              className="h-6 gap-1 rounded-full pr-2 pl-0.5 text-2xs font-normal"
-            >
-              {badge.thumbnail && badge.kind === 'image' ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={badge.thumbnail} alt="" className="size-5 rounded-full object-cover" />
-              ) : (
-                <span aria-hidden className={cn('flex size-5 items-center justify-center rounded-full', kindAccent(badge.kind).chip)}>
-                  <BadgeIcon kind={badge.kind} />
-                </span>
-              )}
-              {badge.label}
-            </Button>
-          ))}
-        </div>
-      )}
-      <MentionTextarea
-        ref={area}
-        id={id}
-        value={text}
-        mentions={state.badges}
-        aria-invalid={over || undefined}
-        onFocus={() => { focusedOnce.current = true }}
-        onChange={(e) => state.setPrompt(e.target.value)}
-        placeholder={optional ? 'Optional for this model' : 'Describe what to generate'}
-        className="min-h-20 resize-y text-xs"
-      />
-    </BlockField>
+      action={state.defaultPrompt !== null && text !== state.defaultPrompt ? (
+        // A block with a default prompt (Character Swap) offers the way back to it once edited.
+        <Button type="button" variant="link" size="xs" className="text-link h-auto px-0 text-3xs" onClick={state.resetPrompt}>
+          Reset to default
+        </Button>
+      ) : null}
+    />
   )
-}
-
-function BadgeIcon({ kind }: { kind: MediaKind }) {
-  const Icon = kind === 'video' ? Film : kind === 'audio' ? Music : ImageIcon
-  return <Icon className="size-3" />
 }
 
 /** Provider messages that repeat the header status and add nothing. */

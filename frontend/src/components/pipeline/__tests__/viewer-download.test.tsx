@@ -1,7 +1,6 @@
 /**
  * Image, Video and Audio Viewer offer a Download link for the selected item:
- * in the Image and Video Viewer an icon link in the bottom row (below the
- * divider), in the Audio Viewer at the end of its footer line.
+ * an icon link in the bottom row, below the divider.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
@@ -34,6 +33,7 @@ function mount(def: typeof imageViewer, port: string, urls: string[]) {
 const cases = [
   { name: 'Image Viewer', def: imageViewer, port: 'image', ext: 'png', select: 'Select image 1' },
   { name: 'Video Viewer', def: videoViewer, port: 'video', ext: 'mp4', select: 'Select video 1' },
+  { name: 'Audio Viewer', def: audioViewer, port: 'audio', ext: 'wav', select: 'Select audio 1' },
 ] as const
 
 describe.each(cases)('$name download', ({ def, port, ext, select }) => {
@@ -67,37 +67,5 @@ describe.each(cases)('$name download', ({ def, port, ext, select }) => {
     show([])
     expect(screen.getByText('Previous run')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: `Download a.${ext}` })).toBeInTheDocument()
-  })
-})
-
-describe('Audio Viewer download', () => {
-  it('shows the Download link in a footer carrying the file name, and drops the old text link', () => {
-    mount(audioViewer, 'audio', ['/outputs/a.wav', '/outputs/b.wav'])
-    const links = screen.getAllByRole('link')
-    expect(links).toHaveLength(1)
-    expect(links[0]).toHaveAccessibleName('Download b.wav')
-    expect(links[0]).toHaveAttribute('href', '/outputs/b.wav')
-    expect(screen.queryByText('download')).toBeNull()
-    const footer = links[0].closest('[data-slot="block-footer"]')!
-    expect(footer).toHaveTextContent('/outputs/b.wav')
-  })
-
-  it('is an icon link at the end of the one footer line, like the other viewers', () => {
-    mount(audioViewer, 'audio', ['/outputs/a.wav'])
-    const link = screen.getByRole('link', { name: 'Download a.wav' })
-    const row = screen.getByTestId('viewer-footer')
-    expect(row).toContainElement(link)
-    expect(row.lastElementChild).toBe(link)
-    expect(link.textContent).toBe('')
-    expect(link).toHaveAttribute('title', '/outputs/a.wav')
-  })
-
-  it('follows the selection and is absent when empty', () => {
-    const { view } = mount(audioViewer, 'audio', ['/outputs/a.wav', '/outputs/b.wav'])
-    fireEvent.click(screen.getByRole('button', { name: /a\.wav/ }))
-    expect(screen.getByRole('link', { name: 'Download a.wav' })).toBeInTheDocument()
-    view.unmount()
-    mount(audioViewer, 'audio', [])
-    expect(screen.queryByRole('link')).toBeNull()
   })
 })

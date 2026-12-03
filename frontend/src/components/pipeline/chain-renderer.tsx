@@ -3,6 +3,7 @@
 import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { usePipeline } from '@/lib/pipeline/pipeline-context'
+import type { BlockSuggestionContext } from '@/lib/pipeline/block-suggestions'
 import { getNodeType } from '@/lib/pipeline/registry'
 import type { PipelineBlock } from '@/lib/pipeline/types'
 import { BlockCard } from './block-card'
@@ -16,6 +17,11 @@ interface ChainRendererProps {
   numberingStart?: number
   ancestors: PipelineBlock[]
   isTrunk?: boolean
+}
+
+/** Suggestions for a block inserted right before `next`. */
+function insertContext(next: PipelineBlock, previous: PipelineBlock | undefined): BlockSuggestionContext {
+  return { kind: 'insert', before: getNodeType(next.type)?.suggestedUpstream ?? [], upstreamType: previous?.type }
 }
 
 export function ChainRenderer({
@@ -62,7 +68,7 @@ export function ChainRenderer({
               {isTrunk && insertTypes.length > 0 ? (
                 <InsertBlockConnector
                   validTypes={insertTypes}
-                  upstreamType={index > 0 ? chain[index - 1]?.type : ancestors[ancestors.length - 1]?.type}
+                  suggestionContext={insertContext(block, index > 0 ? chain[index - 1] : ancestors[ancestors.length - 1])}
                   onInsert={(type) => addBlock(type, globalIndex)}
                 />
               ) : (
@@ -101,7 +107,7 @@ export function ChainRenderer({
             {isTrunk && insertTypes.length > 0 ? (
               <InsertBlockConnector
                 validTypes={insertTypes}
-                upstreamType={index > 0 ? beforeFork[index - 1]?.type : ancestors[ancestors.length - 1]?.type}
+                suggestionContext={insertContext(block, index > 0 ? beforeFork[index - 1] : ancestors[ancestors.length - 1])}
                 onInsert={(type) => addBlock(type, globalIndex)}
               />
             ) : (

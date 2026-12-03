@@ -328,6 +328,55 @@ describe('runReferences', () => {
   })
 })
 
+describe('a Remote ComfyUI run', () => {
+  // What it ran with is in the block's metadata output, matched to the video by job id.
+  const REF = {
+    kind: 'video-ref', local: '/outputs/remote_comfyui/j1_1.mp4',
+    meta: { job_id: 'j1', provider: 'remote_comfyui', model: 'i2v', cost: null },
+  }
+  const RECORD = {
+    job_id: 'j1', workflow_id: 'i2v', workflow_title: 'Image to Video', workflow_version: 2,
+    prompt: 'A fox runs', settings: { aspect_ratio: '9:16 (Portrait Widescreen)', duration: 5, seed: 0 },
+    loras: [{ name: 'film.safetensors', strength: 0.8 }, { name: 'grain.safetensors', strength: -1 }, { name: 5 }, null],
+  }
+  const chain = (record: unknown) => run([
+    block(0, 'textToImage', 'Text to Image', { image: { kind: 'image', value: GEN_REF } }),
+    block(1, 'remoteComfyui', 'Remote ComfyUI', {
+      video: { kind: 'video', value: REF }, metadata: { kind: 'metadata', value: record },
+    }),
+    block(2, 'videoViewer', 'Video Viewer', { video: { kind: 'video', value: REF } }),
+  ], { blocks: [
+    { type: 'textToImage', config: { ...GEN_CONFIG, params: { ...GEN_CONFIG.params, aspect_ratio: '1:1' } } },
+    { type: 'remoteComfyui', config: { workflow_id: 'i2v', prompt: '', use_upstream_prompt: true, settings: {} } },
+    { type: 'videoViewer' },
+  ] })
+
+  it("shows the video's own prompt, workflow, settings and seed, not the image block's", () => {
+    for (const value of [RECORD, [{ ...RECORD, job_id: 'j0', prompt: 'other' }, RECORD]]) {
+      const r = chain(value)
+      expect(runPrompt(r)).toBe('A fox runs')
+      expect(runSettings(r)).toEqual([
+        { label: 'Workflow', value: 'Image to Video (version 2)' },
+        { label: 'Aspect ratio', value: '9:16 (Portrait Widescreen)' },
+        { label: 'Duration', value: '5' },
+        { label: 'Seed', value: '0' },
+        { label: 'LoRA 1', value: 'film.safetensors (0.8)' },
+        { label: 'LoRA 2', value: 'grain.safetensors (-1)' },
+      ])
+      expect(runAspect(r)).toBeCloseTo(9 / 16)
+    }
+  })
+
+  it("a workflow without a prompt shows none, rather than the image block's", () => {
+    expect(runPrompt(chain({ ...RECORD, prompt: '' }))).toBe('')
+  })
+
+  it('an odd record shows what it can', () => {
+    expect(runSettings(chain({ job_id: 'j1', settings: ['x'], workflow_title: 5 }))).toEqual([])
+    expect(runAspect(chain({ job_id: 'j1', settings: { aspect_ratio: 'wide' } }))).toBe(DEFAULT_ASPECT)
+  })
+})
+
 describe('runs saved before voice became audio', () => {
   // An old run: the Omni Reference Loader emitted on a `voice` port with `voice-ref` values.
   const VOICE_REF = { kind: 'voice-ref', local: '/outputs/20261101_ava.wav', label: 'Ava 李.wav', name: 'Ava', size_bytes: 10 }

@@ -1,30 +1,81 @@
 'use client'
 
 /**
- * Settings → App → Updates: version and commit, channel, automatic checks,
- * Check now (with the last result), and the same Update action as the nav
- * indicator. Prefs: `update_checks`, `update_channel`
+ * Settings → Updates & about: the version with Check now and its last result,
+ * the same Update action as the nav indicator, automatic checks and the
+ * channel. Prefs: `update_checks`, `update_channel`
  * (backend/app_update/settings.py).
+ *
+ * The version comes from the update status only. `/api/app/version` adds the
+ * commit and branch, so when it fails only those are missing.
  */
 import { useId } from 'react'
 import useSWR from 'swr'
-import { AlertPanel } from '@/components/alert-panel'
 import { Button } from '@/components/ui/button'
+import { FieldError } from '@/components/ui/field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Switch } from '@/components/ui/switch'
 import { useAppUpdate } from '@/components/app-update/app-update-provider'
 import { ManualUpdate, ReleaseNotes } from '@/components/app-update/update-indicator'
-import { fetchVersion, VERSION_URL } from '@/lib/app-update/client'
+import { fetchVersion, VERSION_URL, type UpdateStatus, type VersionInfo } from '@/lib/app-update/client'
 import { formatRelativeTime } from '@/lib/format-time'
 import { useMutation } from '@/lib/mutation'
+import { fromSWR, type Resource } from '@/lib/resource'
 import { setAppPref } from '@/lib/settings/client'
+import { cn } from '@/lib/utils'
+
+import {
+  ROW_SELECT_WIDTH, SettingsHelp, SettingsLoadError, SettingsPanel, SettingsRow, SettingsSwitchRow,
+} from './settings-ui'
+
+const APP_NAME = 'BlockFlow Studio'
+const CHECKS_ROW = {
+  title: 'Check for updates automatically',
+  help: 'Checks GitHub at most every 6 hours and sends nothing about you.',
+}
+const CHANNEL_ROW = {
+  title: 'Update channel',
+  help: 'Beta includes pre-releases. Stable has full releases only.',
+}
 
 export function UpdatesSetting() {
-  const labelId = useId()
+  const { status, error, isLoading, refresh } = useAppUpdate()
+  // A retry after an error shows the loading rows again.
+  const load: Resource<UpdateStatus> = !status && isLoading
+    ? { kind: 'loading' }
+    : fromSWR({ data: status, error })
+  switch (load.kind) {
+    case 'loading':
+      return (
+        <SettingsPanel data-testid="updates-loading" loading="Loading the update status…">
+          <SettingsRow
+            title={APP_NAME}
+            details={<Skeleton className="h-5 w-64 max-w-full" />}
+            control={<Skeleton className="h-8 w-24" />}
+          />
+          <SettingsRow {...CHECKS_ROW} inline control={<Skeleton className="h-5 w-8" />} />
+          <SettingsRow {...CHANNEL_ROW} control={<Skeleton className={cn('h-9', ROW_SELECT_WIDTH)} />} />
+        </SettingsPanel>
+      )
+    case 'error':
+      return (
+        <SettingsLoadError
+          title="Could not read the update status"
+          message="BlockFlow did not answer. It may still be starting."
+          onRetry={() => void refresh()}
+        />
+      )
+    case 'ready':
+      return <UpdateRows status={load.data} />
+  }
+}
+
+function UpdateRows({ status }: { status: UpdateStatus }) {
   const channelId = useId()
-  const { status, error, isLoading, checkNow, refresh, requestUpdate, dismiss, updating } = useAppUpdate()
-  const { data: version } = useSWR(VERSION_URL, fetchVersion, { shouldRetryOnError: false, revalidateOnFocus: false })
+  const channelHelpId = useId()
+  const { checkNow, refresh } = useAppUpdate()
+  const version = fromSWR(useSWR(VERSION_URL, fetchVersion, { shouldRetryOnError: false, revalidateOnFocus: false }))
+  const build = buildText(version)
   // One pending and error state per action, so a slow check does not lock the
   // channel and a failed save is not reported as a failed check.
   const savePref = async (name: string, value: string) => {
@@ -35,90 +86,108 @@ export function UpdatesSetting() {
   const channel = useMutation((value: string) => savePref('update_channel', value), saveFailed)
   const checks = useMutation((enabled: boolean) => savePref('update_checks', enabled ? 'true' : 'false'), saveFailed)
   const check = useMutation(() => checkNow(), { message: () => 'Could not check for updates. Try again.' })
-  const errors = [...new Set([channel.state, checks.state, check.state]
-    .flatMap((s) => (s.kind === 'error' ? [s.message] : [])))]
 
-  const latest = status?.latest
   return (
-    <section className="space-y-3" aria-labelledby={labelId}>
-      <h2 id={labelId} className="text-base font-semibold">Updates</h2>
-      <p className="text-xs text-muted-foreground">
-        BlockFlow asks GitHub for new releases at most every 6 hours. It sends nothing about you.
-      </p>
-      {isLoading && !status && <Skeleton data-testid="updates-loading" className="h-24 w-full max-w-md" />}
-      {!status && error && !isLoading && (
-        <AlertPanel variant="error" title="Could not read the update status">
-          <p>BlockFlow did not answer. It may still be starting.</p>
-          <Button type="button" size="xs" variant="outline" onClick={() => void refresh()}>Retry</Button>
-        </AlertPanel>
-      )}
-      {status && (
-        <div className="space-y-3 rounded-md border border-border/40 px-4 py-3">
-          <p className="text-sm">
-            <span className="text-muted-foreground">Version </span>
-            <span className="font-mono">{status.current}</span>
-            {version?.commit && <span className="text-muted-foreground font-mono"> ({version.commit})</span>}
-            {version?.branch && <span className="text-muted-foreground"> on {version.branch}</span>}
-          </p>
-          <div className="flex items-center justify-between gap-4">
-            <label htmlFor={channelId} className="text-sm">Channel</label>
-            <Select value={status.channel} disabled={channel.pending} onValueChange={(v) => void channel.run(v)}>
-              <SelectTrigger id={channelId} aria-label="Update channel" className="w-36">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="beta">Beta</SelectItem>
-                <SelectItem value="stable">Stable</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <p className="text-muted-foreground text-2xs">
-            Beta includes pre-releases. Stable offers only full releases.
-          </p>
-          <div className="flex items-center justify-between gap-4">
-            <span className="text-sm">Check for updates automatically</span>
-            <Switch aria-label="Check for updates automatically" checked={status.checks_enabled} disabled={checks.pending}
-              onCheckedChange={(checked) => void checks.run(checked)} />
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" size="sm" variant="outline" disabled={check.pending || !status.checks_enabled} onClick={() => void check.run()}>
-              Check now
-            </Button>
-            <p className="text-muted-foreground text-xs" aria-live="polite">
+    <SettingsPanel>
+      <SettingsRow
+        title={<>{APP_NAME} <span>{status.current}</span></>}
+        details={(
+          <>
+            <SettingsHelp aria-live="polite">
               {status.checked_at ? `Last checked ${formatRelativeTime(new Date(status.checked_at * 1000).toISOString())}. ` : ''}
               {status.status === 'ok' && !status.update_available ? 'BlockFlow is up to date.' : status.message}
-            </p>
-          </div>
-          {status.update_available && latest && (
-            <div className="space-y-2 border-t border-border/40 pt-3">
-              <p className="text-sm font-medium">
-                {latest.tag} is available{latest.prerelease ? ' (beta)' : ''}
-                {status.dismissed === 'skipped' && <span className="text-muted-foreground font-normal"> (skipped)</span>}
-              </p>
-              <ReleaseNotes release={latest} />
-              <a href={latest.url} target="_blank" rel="noopener noreferrer" className="text-link text-2xs hover:underline">
-                View the release on GitHub
-              </a>
-              {status.supported ? (
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" disabled={updating} onClick={requestUpdate}>Update now</Button>
-                  {status.dismissed && (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => void dismiss('clear')}>
-                      Show the update notice again
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                <ManualUpdate status={status} />
-              )}
-            </div>
-          )}
-          {!status.update_available && !status.supported && status.reason && (
-            <p className="text-muted-foreground text-2xs">This copy cannot update itself: {status.reason}</p>
-          )}
-          {errors.map((message) => <p key={message} className="text-xs text-destructive">{message}</p>)}
-        </div>
+            </SettingsHelp>
+            {build && <SettingsHelp className="break-all">{build}</SettingsHelp>}
+            {!status.update_available && !status.supported && status.reason && (
+              <SettingsHelp>This copy cannot update itself: {status.reason}</SettingsHelp>
+            )}
+          </>
+        )}
+        control={(
+          <Button type="button" size="sm" variant="outline" disabled={check.pending || !status.checks_enabled}
+            onClick={() => void check.run()}>
+            Check now
+          </Button>
+        )}
+      >
+        {check.state.kind === 'error' && <FieldError>{check.state.message}</FieldError>}
+      </SettingsRow>
+
+      <AvailableUpdate status={status} />
+
+      <SettingsSwitchRow {...CHECKS_ROW} checked={status.checks_enabled} disabled={checks.pending}
+        onCheckedChange={(checked) => void checks.run(checked)}>
+        {checks.state.kind === 'error' && <FieldError>{checks.state.message}</FieldError>}
+      </SettingsSwitchRow>
+
+      <SettingsRow
+        {...CHANNEL_ROW}
+        htmlFor={channelId}
+        helpId={channelHelpId}
+        control={(
+          <Select value={status.channel} disabled={channel.pending} onValueChange={(v) => void channel.run(v)}>
+            <SelectTrigger id={channelId} aria-describedby={channelHelpId} className={ROW_SELECT_WIDTH}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="beta">Beta</SelectItem>
+              <SelectItem value="stable">Stable</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
+      >
+        {channel.state.kind === 'error' && <FieldError>{channel.state.message}</FieldError>}
+      </SettingsRow>
+    </SettingsPanel>
+  )
+}
+
+/** The commit and branch, as far as they are known. */
+function buildText(version: Resource<VersionInfo>): string | null {
+  switch (version.kind) {
+    case 'loading':
+    case 'error':
+      return null
+    case 'ready': {
+      const { commit, branch } = version.data
+      if (commit) return branch ? `Commit ${commit} on ${branch}` : `Commit ${commit}`
+      return branch ? `Branch ${branch}` : null
+    }
+  }
+}
+
+function AvailableUpdate({ status }: { status: UpdateStatus }) {
+  const { requestUpdate, dismiss, updating } = useAppUpdate()
+  const { latest } = status
+  if (!status.update_available || !latest) return null
+  return (
+    <SettingsRow
+      title={(
+        <>
+          {latest.tag} is available{latest.prerelease ? ' (beta)' : ''}
+          {status.dismissed === 'skipped' && <span className="font-normal text-muted-foreground">(skipped)</span>}
+        </>
       )}
-    </section>
+      details={(
+        <a href={latest.url} target="_blank" rel="noopener noreferrer"
+          className="w-fit py-0.5 text-link underline-offset-4 hover:text-link-hover hover:underline">
+          View the release on GitHub
+          {' '}<span className="sr-only">(opens in a new tab)</span>
+        </a>
+      )}
+      control={status.supported && (
+        <>
+          {status.dismissed && (
+            <Button type="button" size="sm" variant="ghost" onClick={() => void dismiss('clear')}>
+              Show the update notice again
+            </Button>
+          )}
+          <Button type="button" size="sm" disabled={updating} onClick={requestUpdate}>Update now</Button>
+        </>
+      )}
+    >
+      <ReleaseNotes release={latest} />
+      {!status.supported && <ManualUpdate status={status} />}
+    </SettingsRow>
   )
 }

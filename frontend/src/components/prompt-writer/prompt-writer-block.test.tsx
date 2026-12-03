@@ -250,7 +250,8 @@ describe('provider list', () => {
     backend.providers = [OPENROUTER_NO_KEY, OLLAMA_DOWN, LMSTUDIO_DOWN]
     const { run } = renderBlock()
     expect(await screen.findByText('Set up a model to write prompts')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '/settings')
+    expect(screen.getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '/settings?tab=prompt-writer')
+    expect(screen.getByText(/save an OpenRouter API key in Settings → Prompt Writer/)).toBeInTheDocument()
     expect(screen.getByText(/ollama pull llama3.2/)).toBeInTheDocument()
     expect(screen.getByText(/start the local server/)).toBeInTheDocument()
     expect(screen.getByText('Ollama is not running at http://localhost:11434.')).toBeInTheDocument()
@@ -366,7 +367,7 @@ describe('running', () => {
   })
 
   it.each([
-    ['auth', 'The API key was rejected', 'OpenRouter rejected the API key. Check it in Settings → API keys.'],
+    ['auth', 'The API key was rejected', 'OpenRouter rejected the API key. Check it in Settings → Prompt Writer.'],
     ['rate_limited', 'Rate limited', 'OpenRouter is rate limiting requests. Try again shortly.'],
     ['unavailable', 'The provider is not available', 'Ollama is not running at http://localhost:11434.'],
     ['model_not_found', 'Model not found', 'Model "x" is not available on OpenRouter.'],
@@ -387,7 +388,10 @@ describe('running', () => {
     expect(within(status).getByText(message)).toBeInTheDocument()
     expect(screen.getByTestId('run-error-kind')).toHaveAttribute('data-kind', kind)
     expect(props.setOutput).not.toHaveBeenCalled()
-    if (kind === 'auth') expect(within(status).getByRole('link', { name: 'Open Settings' })).toBeInTheDocument()
+    if (kind === 'auth') {
+      expect(within(status).getByRole('link', { name: 'Open Settings' }))
+        .toHaveAttribute('href', '/settings?tab=prompt-writer')
+    }
     if (kind === 'unavailable') expect(within(status).getByRole('button', { name: 'Re-check' })).toBeInTheDocument()
   })
 
@@ -616,7 +620,7 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     expect(await screen.findByLabelText('User Prompt')).toBeInTheDocument()
     expect(screen.getByLabelText('Result')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Saved user prompts' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Saved system prompts' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'System prompts' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Saved generation prompts' })).toBeNull()
     expect(screen.queryByText('Idea')).toBeNull()
     expect(screen.queryByText(/Style instructions/)).toBeNull()
@@ -643,8 +647,8 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     const { user } = renderBlock()
     await user.click(await screen.findByRole('button', { name: 'Style: Video prompt' }))
     await user.click(await screen.findByRole('menuitemradio', { name: 'Image prompt' }))
-    await user.click(screen.getByRole('button', { name: 'Saved system prompts' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Saved system prompts' })
+    await user.click(screen.getByRole('button', { name: 'System prompts' }))
+    const dialog = await screen.findByRole('dialog', { name: 'System prompts' })
     await within(dialog).findByRole('button', { name: /^Use Noir/ })
     await user.type(within(dialog).getByLabelText('Name'), 'My image style')
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -659,8 +663,8 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     const { user, run } = renderBlock()
     await user.click(await screen.findByRole('combobox', { name: 'Model' }))
     await user.click(screen.getAllByRole('option')[0])
-    await user.click(screen.getByRole('button', { name: 'Saved system prompts' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Saved system prompts' })
+    await user.click(screen.getByRole('button', { name: 'System prompts' }))
+    const dialog = await screen.findByRole('dialog', { name: 'System prompts' })
     await user.click(await within(dialog).findByRole('button', { name: /^Use Noir/ }))
     // The collapsed box opens so the replaced text is visible.
     expect(screen.getByLabelText('System Prompt')).toHaveValue('Write film-noir prompts.')
@@ -678,6 +682,52 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     await typeIdea(user, 'lighthouse')
     await run()
     expect(generateBodies()[0].system_prompt).toMatch(IMAGE_DEFAULT)
+  })
+})
+
+describe('built-in system prompt templates', () => {
+  const openTemplates = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('button', { name: 'System prompts' }))
+    return screen.findByRole('dialog', { name: 'System prompts' })
+  }
+  const builtIn = (dialog: HTMLElement) =>
+    within(within(dialog).getByRole('list', { name: 'Built in' })).getAllByRole('button').map((b) => b.getAttribute('aria-label'))
+
+  it('follow the style', async () => {
+    const { user } = renderBlock()
+    expect(builtIn(await openTemplates(user))).toEqual([
+      'Use Seedance', 'Use Kling', 'Use Wan', 'Use MiniMax H3 FL2VA', 'Use MiniMax H3 Ref2VA',
+    ])
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Style: Video prompt' }))
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Image prompt' }))
+    expect(builtIn(await openTemplates(user))).toEqual(['Use Seedream', 'Use GPT Image 2.6', 'Use Krea 2'])
+  })
+
+  it('a used template names the heading, is sent, and reads as edited once changed', async () => {
+    const { user, run } = renderBlock()
+    expect(await screen.findByRole('button', { name: 'System Prompt' })).toBeInTheDocument()
+    await user.click(within(await openTemplates(user)).getByRole('button', { name: 'Use Kling' }))
+    expect(screen.getByRole('button', { name: 'System Prompt (Kling)' })).toBeInTheDocument()
+    const box = screen.getByLabelText('System Prompt')
+    const text = (box as HTMLTextAreaElement).value
+    expect(text).toContain('Kling')
+    await user.click(screen.getByRole('combobox', { name: 'Model' }))
+    await user.click(screen.getAllByRole('option')[0])
+    await typeIdea(user, 'a fox')
+    await run()
+    expect(generateBodies()[0].system_prompt).toBe(text)
+    await user.type(box, '!')
+    expect(screen.getByRole('button', { name: 'System Prompt (edited)' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(screen.getByRole('button', { name: 'System Prompt' })).toBeInTheDocument()
+  })
+
+  it('the User Prompt has none', async () => {
+    const { user } = renderBlock()
+    await user.click(await screen.findByRole('button', { name: 'Saved user prompts' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Saved user prompts' })
+    expect(within(dialog).queryByText('Built in')).toBeNull()
   })
 })
 
@@ -893,5 +943,97 @@ describe('temperature and max tokens', () => {
     expect(body).not.toHaveProperty('max_tokens')
     expect(body).toMatchObject({ provider: 'ollama', model: 'qwen3:8b', input: 'old idea' })
     expect(JSON.parse(sessionStorage.getItem('block_pw1_local_settings')!)).toMatchObject({ temperature: 1.4, max_tokens: 5000 })
+  })
+})
+
+describe('custom server', () => {
+  const CUSTOM: WriterProviderStatus = {
+    id: 'custom', label: 'Custom server', kind: 'custom', available: true, reason: null,
+    models: [{ id: 'writer', name: 'writer', accepts: null }, { id: 'other', name: 'other', accepts: null }],
+    models_error: null, base_url: 'http://llm.example/v1',
+  }
+  const UNAVAILABLE = [OPENROUTER_NO_KEY, OLLAMA_DOWN, LMSTUDIO_DOWN]
+  const IMAGE = { image: [{ kind: 'image', role: 'reference', local: '/outputs/a.png', url: '/outputs/a.png', label: 'a.png' }] }
+  const saved = () => JSON.parse(sessionStorage.getItem('block_pw1_local_settings') ?? 'null')
+
+  it('is not chosen over an available provider', async () => {
+    backend.providers = [OPENROUTER_UP, OLLAMA_DOWN, LMSTUDIO_DOWN, CUSTOM]
+    renderBlock()
+    expect(await screen.findByRole('combobox', { name: 'Provider' })).toHaveTextContent('OpenRouter')
+  })
+
+  it('never picks a model itself; a chosen one is sent without sampling settings and saved', async () => {
+    backend.providers = [...UNAVAILABLE, CUSTOM]
+    const { user, run } = renderBlock()
+    expect(await screen.findByRole('combobox', { name: 'Model' })).toHaveTextContent('Choose a model')
+    expect(screen.getByText('Temperature and length are set on your server.')).toBeInTheDocument()
+    await typeIdea(user, 'a fox')
+    await expect(run()).rejects.toThrow('Choose a model.')
+    await user.click(screen.getByRole('combobox', { name: 'Model' }))
+    await user.click(option('writer'))
+    await run()
+    const [body] = generateBodies()
+    expect(body).toMatchObject({ provider: 'custom', model: 'writer' })
+    expect(body).not.toHaveProperty('temperature')
+    expect(body).not.toHaveProperty('max_tokens')
+    expect(saved()).toMatchObject({ provider: 'custom', models: { custom: 'writer' } })
+  })
+
+  it('takes a typed model ID even when the server lists models, and can go back to the list', async () => {
+    backend.providers = [...UNAVAILABLE, CUSTOM]
+    const { user, run } = renderBlock()
+    await user.click(await screen.findByRole('button', { name: 'Type a model ID' }))
+    await user.type(screen.getByRole('textbox', { name: 'Model ID' }), 'team/hidden')
+    await typeIdea(user, 'a fox')
+    await run()
+    expect(generateBodies()[0]).toMatchObject({ provider: 'custom', model: 'team/hidden' })
+    await user.click(screen.getByRole('button', { name: 'Choose from the list' }))
+    expect(screen.getByRole('combobox', { name: 'Model' })).toHaveTextContent('team/hidden (not listed)')
+  })
+
+  it('other providers with a list have no typed model ID', async () => {
+    backend.providers = [OPENROUTER_UP, OLLAMA_DOWN, LMSTUDIO_DOWN, CUSTOM]
+    renderBlock()
+    await screen.findByRole('combobox', { name: 'Model' })
+    expect(screen.queryByRole('button', { name: 'Type a model ID' })).not.toBeInTheDocument()
+  })
+
+  it('without a list asks for a model ID and says why', async () => {
+    backend.providers = [...UNAVAILABLE, { ...CUSTOM, models: [], models_error: 'The server listed no models, so type a model ID.' }]
+    renderBlock()
+    expect(await screen.findByRole('textbox', { name: 'Model ID' })).toBeInTheDocument()
+    expect(screen.getByText('The server listed no models, so type a model ID.')).toBeInTheDocument()
+  })
+
+  it('warns about images only when they are ticked, and still sends them', async () => {
+    backend.providers = [...UNAVAILABLE, CUSTOM]
+    const { user, run } = renderBlock('pw1', IMAGE)
+    await user.click(await screen.findByRole('combobox', { name: 'Model' }))
+    await user.click(option('writer'))
+    const warning = /can't tell whether this model uses images/i
+    expect(screen.queryByText(warning)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Images (1)' }))
+    expect(screen.getByText(warning)).toBeInTheDocument()
+    expect(screen.queryByTestId('media-blocker')).not.toBeInTheDocument()
+    await typeIdea(user, 'a fox')
+    await run()
+    expect(generateBodies()[0].media).toHaveLength(1)
+  })
+
+  it('when unavailable, a saved choice is kept and the block says what to fix', async () => {
+    sessionStorage.setItem('block_pw1_local_settings', JSON.stringify({ provider: 'custom', models: { custom: 'writer' } }))
+    backend.providers = [OPENROUTER_UP, OLLAMA_DOWN, LMSTUDIO_DOWN,
+      { ...CUSTOM, available: false, reason: 'No custom server is saved', models: [] }]
+    renderBlock()
+    expect(await screen.findByText('Custom server is not available')).toBeInTheDocument()
+    expect(screen.getByText(/Check its address in Settings → Prompt Writer/)).toBeInTheDocument()
+    expect(saved()).toMatchObject({ provider: 'custom', models: { custom: 'writer' } })
+  })
+
+  it('is in the setup guidance', async () => {
+    backend.providers = [...UNAVAILABLE, { ...CUSTOM, available: false, reason: 'No custom server is saved', models: [] }]
+    renderBlock()
+    expect(await screen.findByText(/any OpenAI-compatible server/)).toBeInTheDocument()
+    expect(screen.getByText('No custom server is saved.')).toBeInTheDocument()
   })
 })

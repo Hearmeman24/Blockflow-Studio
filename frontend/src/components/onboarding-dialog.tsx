@@ -3,7 +3,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 
-import { OutputFolderField } from '@/components/settings/output-folder-field'
+import { EARLIER_FILES_NOTE, OutputFolderField } from '@/components/settings/output-folder-field'
 import { ProviderSignUpLink, PROVIDER_KEY_SPECS, providerLabel } from '@/components/settings/provider-keys'
 import { Button } from '@/components/ui/button'
 import {
@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -72,6 +73,8 @@ function checkKeysInBackground(providers: KeyProvider[]) {
  * the output folder (pre-filled with the folder in use). */
 export function OnboardingDialog({ open, onFinished }: Props) {
   const ids = { kie: useId(), piapi: useId() }
+  const folderId = useId()
+  const folderHelpId = useId()
   const [values, setValues] = useState<Record<KeyProvider, string>>({ kie: '', piapi: '' })
   const [phase, setPhase] = useState<Phase>({ kind: 'idle', error: null })
   const [statusText, setStatusText] = useState('')
@@ -141,7 +144,7 @@ export function OnboardingDialog({ open, onFinished }: Props) {
     setStatusText('Saved.')
     if (keysSaved.length) toast.success('Keys saved. You can change them any time in Settings → API keys.')
     if (targetFolder !== undefined) {
-      toast.info(`New files are saved to ${targetFolder}. You can change it in Settings → App.`)
+      toast.info(`New files are saved to ${targetFolder}. You can change it in Settings → Files & history.`)
     }
     checkKeysInBackground(keysSaved)
     setPhase({ kind: 'idle', error: null })
@@ -177,7 +180,7 @@ export function OnboardingDialog({ open, onFinished }: Props) {
             <DialogTitle>Welcome to BlockFlow</DialogTitle>
             <DialogDescription>
               You bring your own Kie or PiAPI key; you pay the provider directly. Either key is enough to
-              start, and keys are stored locally on this machine.
+              start, and keys are stored only on the computer running BlockFlow.
             </DialogDescription>
           </DialogHeader>
 
@@ -199,7 +202,7 @@ export function OnboardingDialog({ open, onFinished }: Props) {
                 <ProviderSignUpLink provider={spec.provider} />
               </div>
             ))}
-            <p className="text-xs text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               Some models are only available with a Kie key. You can add or change keys later in Settings.
             </p>
           </div>
@@ -212,15 +215,23 @@ export function OnboardingDialog({ open, onFinished }: Props) {
                 <Skeleton className="h-9 w-full" />
               </div>
             ) : (
-              <OutputFolderField
-                value={folder}
-                onChange={setFolderDraft}
-                picker={folderLoad.kind === 'ready' ? folderLoad.data.picker : null}
-                disabled={busy !== null}
-                note={folderLoad.kind === 'error'
-                  ? "Couldn't read the default folder. Leave it empty to use the default folder."
-                  : undefined}
-              />
+              <Field role={undefined}>
+                <FieldLabel htmlFor={folderId}>Output folder</FieldLabel>
+                <FieldDescription id={folderHelpId}>
+                  Generated images and videos and the files you add to loaders are saved here, on the computer
+                  running BlockFlow. {EARLIER_FILES_NOTE}
+                  {folderLoad.kind === 'error'
+                    && " Couldn't read the default folder. Leave it empty to use the default folder."}
+                </FieldDescription>
+                <OutputFolderField
+                  id={folderId}
+                  describedBy={folderHelpId}
+                  value={folder}
+                  onChange={setFolderDraft}
+                  picker={folderLoad.kind === 'ready' ? folderLoad.data.picker : null}
+                  disabled={busy !== null}
+                />
+              </Field>
             )}
           </section>
 

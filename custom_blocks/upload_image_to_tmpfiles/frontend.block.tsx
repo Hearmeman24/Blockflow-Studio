@@ -9,6 +9,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { History } from 'lucide-react'
+import { useResource } from '@/lib/resource'
+import { readJson } from '@/lib/read-json'
 import { AlertPanel } from '@/components/alert-panel'
 import { EmptyState } from '@/components/empty-state'
 import { Button } from '@/components/ui/button'
@@ -136,59 +138,32 @@ interface GalleryImage { url: string; name: string; created_at: number }
 /** Recent generated images (GET /api/images). Choosing one adds it to the list. */
 function PastGenerations({ onAdd }: { onAdd: (local: string) => void }) {
   const [page, setPage] = useState(0)
-  const [images, setImages] = useState<GalleryImage[]>([])
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  // Only the latest request may write: paging aborts the one before it, so a
-  // late answer for an earlier page never replaces the page asked for.
-  const request = useRef<AbortController | null>(null)
+  // useResource lets only the latest page's answer write, and keeps the page
+  // shown while the next one loads.
+  const { resource, retry } = useResource(async (signal) => {
+    const r = await fetch(`/api/images?limit=${GALLERY_PAGE_SIZE}&offset=${page * GALLERY_PAGE_SIZE}`, { signal })
+    const d = await readJson(r)
+    if (!d.ok) throw new Error(typeof d.error === 'string' && d.error ? d.error : 'Failed to load images')
+    return { images: (d.images ?? []) as GalleryImage[], total: Number(d.total) || 0 }
+  }, [page])
 
-  const load = useCallback((p: number) => {
-    request.current?.abort()
-    const controller = new AbortController()
-    request.current = controller
-    const current = () => request.current === controller && !controller.signal.aborted
-    setLoading(true)
-    setError('')
-    fetch(`/api/images?limit=${GALLERY_PAGE_SIZE}&offset=${p * GALLERY_PAGE_SIZE}`, { signal: controller.signal })
-      .then((r) => r.json())
-      .then((d) => {
-        if (!current()) return
-        if (!d.ok) throw new Error(d.error || 'Failed to load images')
-        setImages(d.images || [])
-        setTotal(d.total || 0)
-      })
-      .catch((e) => {
-        if (current()) setError(e instanceof Error ? e.message : String(e))
-      })
-      .finally(() => {
-        if (current()) setLoading(false)
-      })
-  }, [])
-
-  useEffect(() => {
-    load(page)
-    return () => request.current?.abort()
-  }, [page, load])
-
-  const totalPages = Math.max(1, Math.ceil(total / GALLERY_PAGE_SIZE))
-
-  if (error) {
+  if (resource.kind === 'error') {
     return (
       <AlertPanel variant="error" title="Could not load past generations">
-        <p>{error}</p>
-        <Button type="button" variant="outline" size="xs" onClick={() => load(page)}>Retry</Button>
+        <p>{resource.message}</p>
+        <Button type="button" variant="outline" size="xs" onClick={retry}>Retry</Button>
       </AlertPanel>
     )
   }
-  if (loading && images.length === 0) {
+  if (resource.kind === 'loading') {
     return (
       <div className="grid grid-cols-4 gap-1.5" aria-busy="true" aria-label="Loading past generations">
         {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="aspect-square" />)}
       </div>
     )
   }
+  const { images, total } = resource.data
+  const totalPages = Math.max(1, Math.ceil(total / GALLERY_PAGE_SIZE))
   if (images.length === 0) {
     return <EmptyState className="py-8" title="No generated images yet" description="Run a generation, then add its image here." />
   }

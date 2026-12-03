@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * The body of the Image and Video Viewer, built around the output:
+ * The body of the Image, Video and Audio Viewer, built around the output:
  *
  * - The media spans the block at its own aspect ratio: the frame takes the
  *   ratio of the loaded media (`--media-ratio`), and its width is capped so
@@ -12,6 +12,9 @@
  * - One thin bottom row (a `BlockFooter`): the earlier outputs as small
  *   thumbnails (`MediaStrip`), the cost, Clear, and an icon Download link
  *   whose tooltip is the file path.
+ *
+ * Audio has no picture: its frame is the file name and a player, with no
+ * full-screen view, and its strip items are numbers.
  *
  * The selection is `useViewerHistory`'s, shared with the full-screen view. A
  * video in the block pauses when the full-screen view opens, which carries on
@@ -28,9 +31,10 @@ import { Button } from '@/components/ui/button'
 import type { GenerationMeta } from '@/lib/image-ref'
 import { DEFAULT_MEDIA_RATIO, mediaRatio } from '@/lib/media-ratio'
 import type { ViewerHistory } from '@/lib/use-viewer-history'
+import { fileLabel } from '@/lib/byok/references'
 import { cn } from '@/lib/utils'
 
-export type MediaKind = 'image' | 'video'
+export type MediaKind = 'image' | 'video' | 'audio'
 
 /**
  * The frame: as wide as the block, and as tall as the ratio makes it up to
@@ -84,6 +88,25 @@ export function MediaViewer({ kind, viewer, metaByUrl, stale }: MediaViewerProps
 
   return (
     <div data-viewer-root className={cn('transition-opacity duration-300', stale && 'opacity-40')}>
+      {kind === 'audio' ? (
+        <div data-testid="media-frame" className="bg-muted flex flex-col gap-1.5 rounded-md p-2">
+          <div className="flex min-w-0 items-center gap-1">
+            {total > 1 && (
+              <span
+                data-testid="viewer-counter"
+                className="bg-background/80 text-foreground shrink-0 rounded px-1.5 py-0.5 text-3xs font-medium tabular-nums"
+              >
+                {position} / {total}
+              </span>
+            )}
+            {stale && (
+              <span className="bg-background/80 text-warning shrink-0 rounded px-1.5 py-0.5 text-3xs font-medium">Previous run</span>
+            )}
+            <span className="text-muted-foreground min-w-0 truncate text-2xs" title={url}>{fileLabel(url) ?? url}</span>
+          </div>
+          <audio key={url} src={url} controls preload="metadata" aria-label={`Audio ${position}`} className="w-full" />
+        </div>
+      ) : (
       <div
         data-testid="media-frame"
         style={{ '--media-ratio': ratio } as React.CSSProperties}
@@ -153,6 +176,7 @@ export function MediaViewer({ kind, viewer, metaByUrl, stale }: MediaViewerProps
           />
         </div>
       </div>
+      )}
 
       <BlockFooter testId="viewer-footer">
         {total > 1 ? (

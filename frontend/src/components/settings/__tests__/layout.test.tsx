@@ -1,134 +1,89 @@
 /**
- * Tests for the SettingsLayout component.
- *
- * SettingsLayout is the presentational shell of the /settings page:
- *   - Left in-page sidebar with 4 tab links (API keys, Storage, App, Keyboard)
- *   - Main content area renders whichever tab is active
- *   - Tab list is fixed; the page above this component controls which is active
- *
- * Tab content is tested with each tab; this file covers the shell and tab
- * navigation only.
+ * The /settings shell: the section links (desktop), the section menu (phones)
+ * and the content area. Each section is tested on its own; the URL wiring is
+ * tested in settings-page-body.test.tsx.
  */
 import { describe, expect, test, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render as rtlRender, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
+import { CREDITS_PANEL_CLEARANCE } from '@/components/credits-panel'
+import { SIDE_NAV_CLEARANCE } from '@/components/sidebar'
 import { SettingsLayout, SETTINGS_TABS, type SettingsTabId } from '../layout'
+import { openSelect } from './radix-select'
+
+function render(activeTab: SettingsTabId = 'credentials', onTabChange = vi.fn()) {
+  const view = rtlRender(
+    <SettingsLayout activeTab={activeTab} hrefFor={(tab) => `/settings?tab=${tab}`} onTabChange={onTabChange}>
+      <div data-testid="content">my section</div>
+    </SettingsLayout>,
+  )
+  return { ...view, onTabChange }
+}
+const sidebar = () => within(screen.getByRole('navigation', { name: 'Settings sections' }))
 
 describe('SettingsLayout', () => {
-  test('renders all four tab labels in the sidebar', () => {
-    render(
-      <SettingsLayout activeTab="credentials" onTabChange={() => {}}>
-        <div>placeholder</div>
-      </SettingsLayout>,
-    )
-
-    expect(screen.getByRole('button', { name: /api keys/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /storage/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^app/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /keyboard/i })).toBeInTheDocument()
-    expect(screen.getAllByRole('button')).toHaveLength(4)
+  test('SETTINGS_TABS lists the sections in order, with their ?tab= ids', () => {
+    expect(SETTINGS_TABS.map((t) => [t.id, t.label])).toEqual([
+      ['credentials', 'API keys'],
+      ['prompt-writer', 'Prompt Writer'],
+      ['storage', 'Files & history'],
+      ['costs', 'Costs'],
+      ['keyboard', 'Keyboard'],
+      ['app', 'Updates & about'],
+    ])
   })
 
-  test('marks the active tab visually distinct from the others', () => {
-    render(
-      <SettingsLayout activeTab="storage" onTabChange={() => {}}>
-        <div>content</div>
-      </SettingsLayout>,
-    )
-
-    const storage = screen.getByRole('button', { name: /storage/i })
-    const credentials = screen.getByRole('button', { name: /api keys/i })
-
-    // The active tab has aria-current="page" — the only marker the test should
-    // depend on (visual styling is allowed to change without breaking tests).
-    expect(storage).toHaveAttribute('aria-current', 'page')
-    expect(credentials).not.toHaveAttribute('aria-current')
+  test('the sidebar is real links with labels only', () => {
+    render()
+    const links = sidebar().getAllByRole('link')
+    expect(links.map((l) => l.textContent)).toEqual(SETTINGS_TABS.map((t) => t.label))
+    expect(links.map((l) => l.getAttribute('href'))).toEqual(SETTINGS_TABS.map((t) => `/settings?tab=${t.id}`))
+    expect(sidebar().queryByRole('button')).not.toBeInTheDocument()
   })
 
-  test('renders children in the main content area', () => {
-    render(
-      <SettingsLayout activeTab="app" onTabChange={() => {}}>
-        <div data-testid="content">my tab body</div>
-      </SettingsLayout>,
-    )
-
-    expect(screen.getByTestId('content')).toBeInTheDocument()
-    expect(screen.getByText('my tab body')).toBeInTheDocument()
+  test('only the current section has aria-current', () => {
+    render('storage')
+    expect(sidebar().getByRole('link', { name: 'Files & history' })).toHaveAttribute('aria-current', 'page')
+    expect(sidebar().getAllByRole('link', { current: 'page' })).toHaveLength(1)
   })
 
-  test('clicking a tab calls onTabChange with that tab id', async () => {
+  test('the phone menu replaces the sidebar below md', () => {
+    render()
+    const menu = screen.getByRole('combobox', { name: 'Settings section' })
+    expect(menu).toHaveClass('w-full')
+    // Radix points the menu at its own list; nothing may replace that.
+    expect(menu.getAttribute('aria-controls')).toMatch(/^radix-/)
+    expect(menu.closest('.md\\:hidden')).not.toBeNull()
+    expect(screen.getByRole('navigation', { name: 'Settings sections' })).toHaveClass('hidden', 'md:block')
+  })
+
+  test('choosing another section in the phone menu reports it; the current one does nothing', async () => {
     const user = userEvent.setup()
-    const onTabChange = vi.fn()
-    render(
-      <SettingsLayout activeTab="credentials" onTabChange={onTabChange}>
-        <div />
-      </SettingsLayout>,
-    )
-
-    await user.click(screen.getByRole('button', { name: /keyboard/i }))
-    expect(onTabChange).toHaveBeenCalledWith('keyboard')
-
-    await user.click(screen.getByRole('button', { name: /storage/i }))
-    expect(onTabChange).toHaveBeenLastCalledWith('storage')
-  })
-
-  test('clicking the currently-active tab is a no-op (does not re-call onTabChange)', async () => {
-    const user = userEvent.setup()
-    const onTabChange = vi.fn()
-    render(
-      <SettingsLayout activeTab="credentials" onTabChange={onTabChange}>
-        <div />
-      </SettingsLayout>,
-    )
-
-    await user.click(screen.getByRole('button', { name: /api keys/i }))
+    const { onTabChange } = render()
+    const menu = screen.getByRole('combobox', { name: 'Settings section' })
+    await user.click((await openSelect(user, menu)).getByRole('option', { name: 'API keys' }))
     expect(onTabChange).not.toHaveBeenCalled()
+    await user.click((await openSelect(user, menu)).getByRole('option', { name: 'Costs' }))
+    expect(onTabChange).toHaveBeenCalledExactlyOnceWith('costs')
   })
 
-  test('SETTINGS_TABS export lists the tabs in the expected order', () => {
-    // The page above this component reads SETTINGS_TABS for URL-state plumbing,
-    // so its shape + order is part of the contract.
-    const ids = SETTINGS_TABS.map((t) => t.id)
-    expect(ids).toEqual([
-      'credentials',
-      'storage',
-      'app',
-      'keyboard',
-    ] satisfies SettingsTabId[])
+  test('renders the section in the content area', () => {
+    render('app')
+    expect(screen.getByTestId('content')).toHaveTextContent('my section')
   })
 
   test('renders the page heading "Settings" via PageHeader', () => {
-    render(
-      <SettingsLayout activeTab="credentials" onTabChange={() => {}}>
-        <div />
-      </SettingsLayout>,
-    )
-    // PageHeader renders an <h1> with the title text.
+    render()
     const heading = screen.getByRole('heading', { name: /^settings$/i, level: 1 })
-    expect(heading).toBeInTheDocument()
-    // PageHeader wraps the heading in a <header> element.
     expect(heading.closest('header')).toBeInTheDocument()
   })
 
-  test('uses max-w-4xl container class (standard form width)', () => {
-    const { container } = render(
-      <SettingsLayout activeTab="credentials" onTabChange={() => {}}>
-        <div />
-      </SettingsLayout>,
-    )
-    const outerDiv = container.firstChild as HTMLElement
-    expect(outerDiv.className).toContain('max-w-4xl')
-    expect(outerDiv.className).not.toContain('max-w-5xl')
-  })
-
-  test('two-column layout: aside nav and content section both render', () => {
-    render(
-      <SettingsLayout activeTab="credentials" onTabChange={() => {}}>
-        <div data-testid="tab-content">content</div>
-      </SettingsLayout>,
-    )
-    expect(screen.getByRole('navigation', { name: /settings sections/i })).toBeInTheDocument()
-    expect(screen.getByTestId('tab-content')).toBeInTheDocument()
+  test('keeps the standard form width and clears the top bar, credits badge and side nav', () => {
+    const { container } = render()
+    const classes = (container.firstChild as HTMLElement).className.split(' ')
+    expect(classes).toContain('max-w-4xl')
+    expect(classes).toContain(SIDE_NAV_CLEARANCE)
+    for (const c of CREDITS_PANEL_CLEARANCE.split(' ')) expect(classes).toContain(c)
   })
 })

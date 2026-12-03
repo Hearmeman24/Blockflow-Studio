@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 from backend import settings_store  # noqa: E402
 from backend.settings_routes import router as settings_router  # noqa: E402
 
-ALLOWED = ["kie_api_key", "piapi_api_key", "openrouter_api_key"]
+ALLOWED = ["kie_api_key", "piapi_api_key", "openrouter_api_key", "custom_llm_api_key"]
 KIE_KEY = "kie-SECRET-0123456789abcdWXYZ"
 
 

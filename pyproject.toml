@@ -1,6 +1,6 @@
 [project]
 name = "blockflow-studio"
-version = "0.1.0b2"
+version = "0.1.0b4"
 description = "BlockFlow Studio: local visual pipelines for AI image and video generation with your own Kie and PiAPI keys"
 requires-python = ">=3.12"
 license = "MIT"
@@ -9,6 +9,7 @@ dependencies = [
     "uvicorn>=0.30",
     "loguru>=0.7",
     "Pillow>=10",
+    "websockets>=15",  # live progress from a Remote ComfyUI pod
 ]
 
 [project.optional-dependencies]
