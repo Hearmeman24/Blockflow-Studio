@@ -6,7 +6,7 @@
  * footer line with the limit. Controls appear on the tile on hover or keyboard
  * focus (always on touch screens). Audio clips are compact rows.
  */
-import { useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ArrowDown,

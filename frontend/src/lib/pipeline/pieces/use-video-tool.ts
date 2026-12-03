@@ -40,7 +40,8 @@ export function useVideoTool(
   options: VideoToolOptions,
 ) {
   const opts = useRef(options)
-  opts.current = options
+  // Before the effects below, so a run they start sends the latest settings.
+  useEffect(() => { opts.current = options })
   const [clips, setClips] = useState<string[]>([])
   const [running, setRunning] = useState(false)
   const [output, setOutputValue] = useState<string | string[] | null>(null)
