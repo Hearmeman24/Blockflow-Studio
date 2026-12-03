@@ -14,7 +14,7 @@ export const blockDef: BlockDef = {
   canStart: true,
   // No starterPrereqs: an inserted Image Loader would sit between an image
   // generation block and this one, and become its image source.
-  suggestedUpstream: ['omniReferenceLoader', 'uploadImageToTmpfiles', 'promptWriter', 'textToImage'],
+  suggestedUpstream: ['omniReferenceLoader', 'uploadImageToTmpfiles', 'loadCharacter', 'promptWriter', 'textToImage'],
   suggestedDownstream: ['videoViewer', 'imageViewer'],
   inputs: [
     { name: 'text', kind: PORT_TEXT, required: false },

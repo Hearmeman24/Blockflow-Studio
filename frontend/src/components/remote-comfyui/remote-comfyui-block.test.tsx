@@ -51,6 +51,8 @@ describe('Remote ComfyUI block', () => {
     ])
     expect(def().starterPrereqs).toBeUndefined()
     expect(def().suggestedUpstream).toContain('textToImage')
+    // A character's files feed it like a loader's, as for the other generation blocks that take references.
+    expect(def().suggestedUpstream).toContain('loadCharacter')
     expect(def().configKeys).toEqual(['workflow_id', 'prompt', 'use_upstream_prompt', 'settings', 'loras'])
   })
 
