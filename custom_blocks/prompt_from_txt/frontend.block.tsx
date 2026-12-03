@@ -57,7 +57,8 @@ function PromptFromTxtBlock({ blockId, setOutput, registerExecute, setStatusMess
   const PREVIEW_COUNT = 5
 
   return (
-    <DropTarget onFiles={(files) => void parseFiles(files)}>
+    <DropTarget
+      testId="prompt-from-txt-drop-zone" onFiles={(files) => void parseFiles(files)}>
       {(isDragging) => prompts.length === 0 ? (
         <EmptyState
           className={`min-h-[140px] rounded-md border border-dashed bg-muted/10 py-0 transition-colors ${

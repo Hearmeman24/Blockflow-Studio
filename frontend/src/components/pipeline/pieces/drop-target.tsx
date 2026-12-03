@@ -3,11 +3,13 @@
 import { useRef, useState, type DragEvent, type HTMLAttributes, type ReactNode, type Ref } from 'react'
 
 /** Drag-and-drop target that highlights while files are over it. */
-export function DropTarget({ onFiles, children, className, rootRef, rootProps }: {
+export function DropTarget({ onFiles, children, className, rootRef, rootProps, testId = 'loader-drop-zone' }: {
   onFiles: (files: File[]) => void
   children: (dragging: boolean) => ReactNode
   className?: string
   rootRef?: Ref<HTMLDivElement>
+  /** The root's test id; loaders keep the default. */
+  testId?: string
   /** Extra attributes for the root element, such as `tabIndex` or `onKeyDown`. */
   rootProps?: Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'children' | 'onDrop' | 'onDragEnter' | 'onDragOver' | 'onDragLeave'>
 }) {
@@ -17,7 +19,7 @@ export function DropTarget({ onFiles, children, className, rootRef, rootProps }:
     <div
       {...rootProps}
       ref={rootRef}
-      data-testid="loader-drop-zone"
+      data-testid={testId}
       className={className}
       onDragEnter={(e) => { e.preventDefault(); depth.current += 1; setDragging(true) }}
       onDragOver={(e) => e.preventDefault()}

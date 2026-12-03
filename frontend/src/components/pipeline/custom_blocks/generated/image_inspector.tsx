@@ -159,6 +159,7 @@ function ImageInspectorBlock({ blockId, setOutput, registerExecute, setStatusMes
 
   return (
     <DropTarget
+      testId="image-inspector-drop-zone"
       onFiles={(files) => void addFiles(files)}
       className="outline-none"
       rootRef={containerRef}

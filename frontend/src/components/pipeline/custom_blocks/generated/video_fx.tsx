@@ -132,7 +132,7 @@ function VideoFxBlock(props: BlockComponentProps) {
       </SwitchRow>
 
       <SwitchRow label="LUT (.cube)" checked={lutEnabled} onCheckedChange={setLutEnabled}>
-        <BlockField label="LUT file" hint={lutName || undefined}>
+        <BlockField label="LUT file">
           <Button
             type="button"
             variant="outline"
@@ -146,6 +146,9 @@ function VideoFxBlock(props: BlockComponentProps) {
           >
             {lutUpload.pending ? 'Uploading…' : lutName ? 'Choose another .cube' : 'Choose .cube file'}
           </Button>
+          {lutName && (
+            <p className="text-3xs text-muted-foreground truncate" title={lutPath}>{lutName}</p>
+          )}
         </BlockField>
       </SwitchRow>
 

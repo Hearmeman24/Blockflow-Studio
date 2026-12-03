@@ -139,3 +139,14 @@ describe.each(cases)('$name runs only from Run Pipeline', ({ def, ok }) => {
     expect(queryByRole('button', { name: /re-?run|re-?stitch/i })).toBeNull()
   })
 })
+
+describe('Video FX LUT', () => {
+  it('names the loaded LUT with its stored path as the tooltip', () => {
+    sessionStorage.setItem('block_lut_lut_enabled', 'true')
+    sessionStorage.setItem('block_lut_lut_name', JSON.stringify('film.cube'))
+    sessionStorage.setItem('block_lut_lut_path', JSON.stringify('/data/fx/_luts/upload_ab.cube'))
+    const Comp = videoFx.component
+    const { getByText } = render(<Comp {...blockProps('lut')} />)
+    expect(getByText('film.cube')).toHaveAttribute('title', '/data/fx/_luts/upload_ab.cube')
+  })
+})

@@ -1,10 +1,11 @@
 """What the local video tool sidecars (Video FX, Video Stitcher) share: finding
 a source clip on disk and the run route's answers.
 
-A source is an http(s) URL (downloaded once into the tool's folder, named by
-the URL's hash, and reused), an `/outputs/...` path or a path relative to the
-output folder (``output_folder.locate``, which refuses escapes), or an absolute
-path. Every child process and download goes through ``backend.cancellable``,
+A source is an http(s) URL (downloaded into the tool's folder under a name of
+its own for each run, so two runs never share a file and a changed URL is never
+served stale), an `/outputs/...` path or a path relative to the output folder
+(``output_folder.locate``, which refuses escapes), or an absolute path inside
+an output folder (anything else is refused). Every child process and download goes through ``backend.cancellable``,
 so it stops when the client goes away.
 """
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import subprocess
 import threading
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 
@@ -34,16 +36,17 @@ def resolve_source(src: str, download_dir: Path, cancel: threading.Event | None 
     if src.startswith(("http://", "https://")):
         sha = hashlib.sha1(src.encode()).hexdigest()[:8]
         ext = Path(src.split("?", 1)[0]).suffix or ".mp4"
-        dst = download_dir / f"_src_{sha}{ext}"
-        if not dst.exists():
-            cancellable.download_to(src, dst, timeout=DOWNLOAD_TIMEOUT_S, cancel=cancel)
-        return dst
+        dst = download_dir / f"_src_{uuid.uuid4().hex[:8]}_{sha}{ext}"
+        return cancellable.download_to(src, dst, timeout=DOWNLOAD_TIMEOUT_S, cancel=cancel)
     if src.startswith("/outputs/") or not Path(src).is_absolute():
         try:
             return output_folder.locate(src)
         except output_folder.UnsafeOutputPath as exc:
             raise ValueError(str(exc)) from None
-    return Path(src)
+    path = Path(src)
+    if output_folder.containing_root(path) is None:
+        raise ValueError("The path is not inside the BlockFlow output folder.")
+    return path
 
 
 async def run_route(
