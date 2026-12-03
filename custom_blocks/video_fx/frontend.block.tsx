@@ -89,7 +89,7 @@ function VideoFxBlock(props: BlockComponentProps) {
   return (
     <div>
       <SwitchRow label="Speed" checked={speedEnabled} onCheckedChange={setSpeedEnabled}>
-        <BlockField label="Speed" hint={`${speed.toFixed(2)}x`}>
+        <BlockField label="Speed factor" hint={`${speed.toFixed(2)}x`}>
           <Slider min={0.25} max={4.0} step={0.05} value={[speed]} onValueChange={(v) => setSpeed(Number(v[0]))} />
         </BlockField>
         <SwitchRow label="Smooth (optical flow)" checked={smooth} onCheckedChange={setSmooth} />
