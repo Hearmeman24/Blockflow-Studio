@@ -2,9 +2,7 @@
 // Source: custom_blocks/video_stitcher/frontend.block.tsx
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import {
   Select,
@@ -13,9 +11,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { BlockField } from '@/components/pipeline/block-field'
+import { useVideoTool } from '@/lib/pipeline/pieces/use-video-tool'
 import { useSessionState } from '@/lib/use-session-state'
-import { abortError } from '@/lib/abort'
-import { toBackendResolvableUrls } from '@/lib/video-ref'
+import { plural } from '@/lib/utils'
 import {
   PORT_VIDEO,
   type BlockDef,
@@ -33,112 +32,26 @@ const TRANSITIONS = [
   { value: 'pixelize', label: 'Pixelize' },
 ] as const
 
-async function callStitch(payload: { videos: string[]; transition: string; duration: number }, signal?: AbortSignal) {
-  const res = await fetch(RUN_ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal,
-  })
-  return res.json()
-}
-
-function VideoStitcherBlock({
-  blockId,
-  inputs,
-  setOutput,
-  registerExecute,
-  setStatusMessage,
-  setExecutionStatus,
-}: BlockComponentProps) {
+function VideoStitcherBlock(props: BlockComponentProps) {
+  const { blockId } = props
   const [transition, setTransition] = useSessionState(`block_${blockId}_transition`, 'fade')
   const [duration, setDuration] = useSessionState(`block_${blockId}_duration`, 0.5)
-  const [lastInputs, setLastInputs] = useState<string[]>([])
-  const [lastOutput, setLastOutput] = useState<string>('')
-  const [isStitching, setIsStitching] = useState(false)
-  const lastInputsRef = useRef<string[]>([])
-  const processedKeyRef = useRef<string>('')
 
-  const runStitch = useCallback(
-    // `signal` is the run's: after a cancel nothing here writes a status or an
-    // output, so the runner's `cancelled` stays. Aborting the request also
-    // stops the server's ffmpeg: the route watches for the client leaving.
-    async (videos: string[], signal?: AbortSignal): Promise<string> => {
-      if (videos.length === 0) throw new Error('No input videos')
-      setIsStitching(true)
-      setExecutionStatus?.('running')
-      setStatusMessage(`Stitching ${videos.length} video${videos.length === 1 ? '' : 's'}…`)
-      try {
-        const res = await callStitch({
-          videos,
-          transition,
-          duration: transition === 'none' ? 0 : duration,
-        }, signal)
-        if (signal?.aborted) throw abortError()
-        if (!res?.ok) throw new Error(res?.error ?? 'Stitch failed')
-        const url = String(res.local_video_url || res.video_url || '').trim()
-        if (!url) throw new Error('No output URL returned')
-        setLastOutput(url)
-        setOutput('video', url)
-        setStatusMessage(`Stitched (${videos.length} clip${videos.length === 1 ? '' : 's'})`)
-        setExecutionStatus?.('completed')
-        return url
-      } catch (err) {
-        if (signal?.aborted) throw abortError()
-        const msg = err instanceof Error ? err.message : String(err)
-        setStatusMessage(msg)
-        setExecutionStatus?.('error', msg)
-        throw err
-      } finally {
-        setIsStitching(false)
-      }
-    },
-    [transition, duration, setOutput, setStatusMessage, setExecutionStatus],
-  )
-
-  useEffect(() => {
-    registerExecute(async (freshInputs, signal) => {
-      const videos = toBackendResolvableUrls(freshInputs.video)
-      if (videos.length === 0) throw new Error('Video input is required')
-      lastInputsRef.current = videos
-      setLastInputs(videos)
-      processedKeyRef.current = videos.join('\n')
-      await runStitch(videos, signal)
-    })
+  const tool = useVideoTool(props, {
+    endpoint: RUN_ENDPOINT,
+    payload: (videos) => ({ videos, transition, duration: transition === 'none' ? 0 : duration }),
+    output: (res) => String(res.local_video_url || res.video_url || '').trim() || null,
+    progress: (n) => `Stitching ${plural(n, 'video')}…`,
+    done: (n) => `Stitched (${plural(n, 'clip')})`,
+    failed: 'Stitch failed',
   })
-
-  // Auto-run when upstream videos arrive (e.g. block added after producer finished)
-  useEffect(() => {
-    const videos = toBackendResolvableUrls(inputs.video)
-    if (videos.length === 0) return
-    const key = videos.join('\n')
-    if (key === processedKeyRef.current) return
-    if (isStitching) return
-    processedKeyRef.current = key
-    lastInputsRef.current = videos
-    setLastInputs(videos)
-    runStitch(videos).catch(() => { /* status already set */ })
-  }, [inputs.video, isStitching, runStitch])
-
-  const handleRestitch = useCallback(async () => {
-    const videos = lastInputsRef.current.length > 0 ? lastInputsRef.current : toBackendResolvableUrls(inputs.video)
-    if (videos.length === 0) {
-      setStatusMessage('No cached inputs to re-stitch')
-      return
-    }
-    try {
-      await runStitch(videos)
-    } catch {
-      /* status already set */
-    }
-  }, [inputs.video, runStitch, setStatusMessage])
+  const stitched = typeof tool.output === 'string' ? tool.output : ''
 
   return (
     <div>
-      <div className="space-y-1">
-        <Label className="text-xs">Transition</Label>
+      <BlockField label="Transition" htmlFor={`${blockId}-transition`}>
         <Select value={transition} onValueChange={setTransition}>
-          <SelectTrigger className="h-8 text-xs">
+          <SelectTrigger id={`${blockId}-transition`} className="h-8 text-xs">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -149,13 +62,9 @@ function VideoStitcherBlock({
             ))}
           </SelectContent>
         </Select>
-      </div>
+      </BlockField>
 
-      <div className="space-y-1">
-        <div className="flex items-center justify-between">
-          <Label className="text-xs">Duration</Label>
-          <span className="text-[10px] text-muted-foreground">{duration.toFixed(2)}s</span>
-        </div>
+      <BlockField label="Duration" hint={`${duration.toFixed(2)}s`}>
         <Slider
           min={0.1}
           max={2.0}
@@ -164,28 +73,26 @@ function VideoStitcherBlock({
           onValueChange={(v) => setDuration(Number(v[0]))}
           disabled={transition === 'none'}
         />
-      </div>
+      </BlockField>
 
-      <div className="text-[10px] text-muted-foreground">
-        {lastInputs.length > 0
-          ? `${lastInputs.length} clip${lastInputs.length === 1 ? '' : 's'} from upstream`
-          : 'Waiting for video input…'}
-      </div>
+      <p className="text-3xs text-muted-foreground">
+        {tool.clipCount > 0 ? `${plural(tool.clipCount, 'clip')} from upstream` : 'Waiting for video input…'}
+      </p>
 
       <Button
         type="button"
         variant="outline"
         size="sm"
-        className="w-full h-8 text-xs"
-        disabled={isStitching || lastInputs.length === 0}
-        onClick={handleRestitch}
+        className="h-8 w-full text-xs"
+        disabled={tool.running || tool.clipCount === 0}
+        onClick={tool.rerun}
       >
-        {isStitching ? 'Stitching…' : 'Re-stitch'}
+        {tool.running ? 'Stitching…' : 'Re-stitch'}
       </Button>
 
-      {lastOutput && !isStitching && (
+      {stitched && !tool.running && (
         <video
-          src={lastOutput}
+          src={stitched}
           className="w-full rounded-md border border-border/60"
           controls
           loop

@@ -12,6 +12,7 @@ import { ReferenceBadges, useMentionInsert } from '@/components/byok/reference-b
 import { BlockField } from '@/components/pipeline/block-field'
 import { PromptLibraryButton } from '@/components/prompt-library/prompt-library-button'
 import { Switch } from '@/components/ui/switch'
+import { SwitchRow } from './switch-row'
 import type { ReferenceBadge } from '@/lib/byok/mentions'
 import type { UpstreamPrompt } from '@/lib/pipeline/pieces/use-upstream-prompt'
 
@@ -75,10 +76,7 @@ export function PromptField({
       hint={hint}
     >
       {prompt.hasUpstream && (
-        <label className="text-2xs flex items-center justify-between gap-2">
-          Use the upstream prompt
-          {upstreamSwitch}
-        </label>
+        <SwitchRow label="Use the upstream prompt" checked={prompt.useUpstream} onCheckedChange={prompt.setUseUpstream} />
       )}
       <ReferenceBadges badges={badges} onInsert={insert} />
       <MentionTextarea

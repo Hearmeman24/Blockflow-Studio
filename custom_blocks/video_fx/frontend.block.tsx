@@ -1,16 +1,19 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
-import { Switch } from '@/components/ui/switch'
+import { BlockField } from '@/components/pipeline/block-field'
+import { SwitchRow } from '@/components/pipeline/pieces/switch-row'
+import { useMissingOutputWarning } from '@/lib/pipeline/pieces/use-missing-output-warning'
+import { useVideoTool } from '@/lib/pipeline/pieces/use-video-tool'
+import { useHeaderWarnings } from '@/lib/pipeline/use-header-warnings'
+import { useMutation } from '@/lib/mutation'
+import { postFile } from '@/lib/post-file'
 import { useSessionState } from '@/lib/use-session-state'
 import { pickFiles } from '@/lib/file-picker'
-import { abortError } from '@/lib/abort'
-import { toBackendResolvableUrls } from '@/lib/video-ref'
 import { directBackendUrl } from '@/lib/backend-url'
+import { plural } from '@/lib/utils'
 import {
   PORT_VIDEO,
   type BlockDef,
@@ -23,47 +26,10 @@ import {
 const RUN_ENDPOINT = directBackendUrl('/api/blocks/video_fx/run')
 const UPLOAD_LUT_ENDPOINT = directBackendUrl('/api/blocks/video_fx/upload-lut')
 
-interface FxPayload {
-  videos: string[]
-  speed_enabled: boolean
-  speed: number
-  smooth: boolean
-  smooth_fps: number
-  smooth_match_source: boolean
-  loop_enabled: boolean
-  loop_count: number
-  boomerang: boolean
-  lut_enabled: boolean
-  lut_path: string | null
-}
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
-async function callFx(payload: FxPayload, signal?: AbortSignal) {
-  const res = await fetch(RUN_ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal,
-  })
-  // FastAPI returns JSON on success and on handled errors. Anything else
-  // (proxy hang-ups, mid-stream socket closes) lands here as text — surface
-  // the body verbatim so the user sees what actually went wrong.
-  const text = await res.text()
-  try {
-    return JSON.parse(text)
-  } catch {
-    const snippet = text.slice(0, 240).trim() || `HTTP ${res.status}`
-    return { ok: false, error: `Non-JSON response (${res.status}): ${snippet}` }
-  }
-}
-
-function VideoFxBlock({
-  blockId,
-  inputs,
-  setOutput,
-  registerExecute,
-  setStatusMessage,
-  setExecutionStatus,
-}: BlockComponentProps) {
+function VideoFxBlock(props: BlockComponentProps) {
+  const { blockId, setStatusMessage, setHeaderWarnings } = props
   const [speedEnabled, setSpeedEnabled] = useSessionState(`block_${blockId}_speed_enabled`, false)
   const [speed, setSpeed] = useSessionState(`block_${blockId}_speed`, 1.0)
   const [smooth, setSmooth] = useSessionState(`block_${blockId}_smooth`, false)
@@ -78,270 +44,122 @@ function VideoFxBlock({
   const [lutEnabled, setLutEnabled] = useSessionState(`block_${blockId}_lut_enabled`, false)
   const [lutPath, setLutPath] = useSessionState(`block_${blockId}_lut_path`, '')
   const [lutName, setLutName] = useSessionState(`block_${blockId}_lut_name`, '')
-  const [lutUploading, setLutUploading] = useState(false)
 
-  const [lastInputs, setLastInputs] = useState<string[]>([])
-  const [isRunning, setIsRunning] = useState(false)
-  const lastInputsRef = useRef<string[]>([])
-  const processedKeyRef = useRef<string>('')
-
-  const settingsRef = useRef({
-    speedEnabled, speed, smooth, smoothFps, smoothMatchSource,
-    loopEnabled, loopCount, boomerang, lutEnabled, lutPath,
-  })
-  settingsRef.current = {
-    speedEnabled, speed, smooth, smoothFps, smoothMatchSource,
-    loopEnabled, loopCount, boomerang, lutEnabled, lutPath,
-  }
-
-  const buildPayload = useCallback((videos: string[]): FxPayload => {
-    const s = settingsRef.current
-    return {
+  const tool = useVideoTool(props, {
+    endpoint: RUN_ENDPOINT,
+    payload: (videos) => ({
       videos,
-      speed_enabled: s.speedEnabled,
-      speed: s.speed,
-      smooth: s.smooth,
-      smooth_fps: s.smoothFps,
-      smooth_match_source: s.smoothMatchSource,
-      loop_enabled: s.loopEnabled,
-      loop_count: s.loopCount,
-      boomerang: s.boomerang,
-      lut_enabled: s.lutEnabled,
-      lut_path: s.lutEnabled ? s.lutPath || null : null,
-    }
-  }, [])
-
-  const runFx = useCallback(
-    // `signal` is the run's: after a cancel nothing here writes a status or an
-    // output, so the runner's `cancelled` stays. Aborting the request also
-    // stops the server's ffmpeg: the route watches for the client leaving.
-    async (videos: string[], signal?: AbortSignal): Promise<string[]> => {
-      if (videos.length === 0) throw new Error('No input videos')
-      setIsRunning(true)
-      setExecutionStatus?.('running')
-      setStatusMessage(`Processing ${videos.length} video${videos.length === 1 ? '' : 's'}…`)
-      try {
-        const res = await callFx(buildPayload(videos), signal)
-        if (signal?.aborted) throw abortError()
-        if (!res?.ok) throw new Error(res?.error ?? 'FX failed')
-        const out: string[] = Array.isArray(res.videos)
-          ? res.videos.filter((v: unknown): v is string => typeof v === 'string')
-          : []
-        if (out.length === 0) throw new Error('No output URLs returned')
-        setOutput('video', out)
-        setStatusMessage(`Processed ${out.length} clip${out.length === 1 ? '' : 's'}`)
-        setExecutionStatus?.('completed')
-        return out
-      } catch (err) {
-        if (signal?.aborted) throw abortError()
-        const msg = err instanceof Error ? err.message : String(err)
-        setStatusMessage(msg)
-        setExecutionStatus?.('error', msg)
-        throw err
-      } finally {
-        setIsRunning(false)
-      }
+      speed_enabled: speedEnabled,
+      speed,
+      smooth,
+      smooth_fps: smoothFps,
+      smooth_match_source: smoothMatchSource,
+      loop_enabled: loopEnabled,
+      loop_count: loopCount,
+      boomerang,
+      lut_enabled: lutEnabled,
+      lut_path: lutEnabled ? lutPath || null : null,
+    }),
+    output: (res) => {
+      const out = Array.isArray(res.videos) ? res.videos.filter((v): v is string => typeof v === 'string') : []
+      return out.length > 0 ? out : null
     },
-    [buildPayload, setOutput, setStatusMessage, setExecutionStatus],
-  )
-
-  useEffect(() => {
-    registerExecute(async (freshInputs, signal) => {
-      const videos = toBackendResolvableUrls(freshInputs.video)
-      if (videos.length === 0) throw new Error('Video input is required')
-      lastInputsRef.current = videos
-      setLastInputs(videos)
-      processedKeyRef.current = videos.join('\n')
-      await runFx(videos, signal)
-    })
+    progress: (n) => `Processing ${plural(n, 'video')}…`,
+    done: (n) => `Processed ${plural(n, 'clip')}`,
+    failed: 'FX failed',
   })
 
-  // Auto-run when upstream videos arrive (e.g. block added after producer finished)
-  useEffect(() => {
-    const videos = toBackendResolvableUrls(inputs.video)
-    if (videos.length === 0) return
-    const key = videos.join('\n')
-    if (key === processedKeyRef.current) return
-    if (isRunning) return
-    processedKeyRef.current = key
-    lastInputsRef.current = videos
-    setLastInputs(videos)
-    runFx(videos).catch(() => { /* status already set */ })
-  }, [inputs.video, isRunning, runFx])
+  const missingOutput = useMissingOutputWarning(blockId, 'video')
+  useHeaderWarnings(setHeaderWarnings, missingOutput ? [missingOutput] : [])
 
-  const handleLutFile = useCallback(async (file: File | null) => {
-    if (!file) return
-    setLutUploading(true)
+  const lutUpload = useMutation(async (file: File) => {
     setStatusMessage(`Uploading LUT ${file.name}…`)
-    try {
-      const res = await fetch(UPLOAD_LUT_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'X-Filename': file.name,
-        },
-        body: file,
-      })
-      const text = await res.text()
-      let data: { ok?: boolean; path?: string; name?: string; error?: string } | null = null
-      try { data = JSON.parse(text) } catch { /* fall through */ }
-      if (!res.ok || !data?.ok || !data?.path) {
-        const snippet = text.slice(0, 240).trim() || `HTTP ${res.status}`
-        throw new Error(data?.error ?? `Upload failed: ${snippet}`)
-      }
-      setLutPath(data.path)
-      setLutName(data.name || file.name)
-      setStatusMessage(`LUT loaded: ${data.name || file.name}`)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setStatusMessage(msg)
-    } finally {
-      setLutUploading(false)
-    }
-  }, [setLutPath, setLutName, setStatusMessage])
-
-  const handleRerun = useCallback(async () => {
-    const videos = lastInputsRef.current.length > 0 ? lastInputsRef.current : toBackendResolvableUrls(inputs.video)
-    if (videos.length === 0) {
-      setStatusMessage('No cached inputs to re-process')
-      return
-    }
-    try {
-      await runFx(videos)
-    } catch {
-      /* status already set */
-    }
-  }, [inputs.video, runFx, setStatusMessage])
+    const data = await postFile(UPLOAD_LUT_ENDPOINT, file)
+    if (!data.ok || typeof data.path !== 'string') throw new Error(data.error ?? 'Upload failed')
+    const name = typeof data.name === 'string' && data.name ? data.name : file.name
+    setLutPath(data.path)
+    setLutName(name)
+    setStatusMessage(`LUT loaded: ${name}`)
+  }, { message: (err) => {
+    const msg = err instanceof Error ? err.message : String(err)
+    setStatusMessage(msg)
+    return msg
+  } })
 
   return (
     <div>
-      {/* Speed */}
-      <div className="rounded-md border border-border/60 px-3 py-2 space-y-2">
-        <div className="flex items-center justify-between">
-          <Label className="text-xs font-medium">Speed</Label>
-          <Switch checked={speedEnabled} onCheckedChange={setSpeedEnabled} />
-        </div>
-        {speedEnabled && (
-          <>
-            <Slider
-              min={0.25}
-              max={4.0}
-              step={0.05}
-              value={[speed]}
-              onValueChange={(v) => setSpeed(Number(v[0]))}
+      <SwitchRow label="Speed" checked={speedEnabled} onCheckedChange={setSpeedEnabled}>
+        <BlockField label="Speed" hint={`${speed.toFixed(2)}x`}>
+          <Slider min={0.25} max={4.0} step={0.05} value={[speed]} onValueChange={(v) => setSpeed(Number(v[0]))} />
+        </BlockField>
+        <SwitchRow label="Smooth (optical flow)" checked={smooth} onCheckedChange={setSmooth} />
+        {smooth && <SwitchRow label="Match source fps" checked={smoothMatchSource} onCheckedChange={setSmoothMatchSource} />}
+        {smooth && !smoothMatchSource && (
+          <BlockField label="Target fps" htmlFor={`${blockId}-fps`}>
+            <Input
+              id={`${blockId}-fps`}
+              type="number"
+              min={24}
+              max={120}
+              value={smoothFps}
+              onChange={(e) => setSmoothFps(clamp(Number(e.target.value) || 60, 24, 120))}
+              className="h-7 w-16 text-xs"
             />
-            <p className="text-[10px] text-muted-foreground">{speed.toFixed(2)}x</p>
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <Label className="text-[10px] text-muted-foreground">
-                Smooth (optical flow)
-              </Label>
-              <Switch checked={smooth} onCheckedChange={setSmooth} />
-            </div>
-            {smooth && (
-              <div className="flex items-center justify-between gap-2">
-                <Label className="text-[10px] text-muted-foreground">Match source fps</Label>
-                <Switch
-                  checked={smoothMatchSource}
-                  onCheckedChange={setSmoothMatchSource}
-                />
-              </div>
-            )}
-            {smooth && !smoothMatchSource && (
-              <div className="flex items-center justify-between gap-2">
-                <Label className="text-[10px] text-muted-foreground">Target fps</Label>
-                <Input
-                  type="number"
-                  min={24}
-                  max={120}
-                  value={smoothFps}
-                  onChange={(e) =>
-                    setSmoothFps(Math.max(24, Math.min(120, Number(e.target.value) || 60)))
-                  }
-                  className="h-7 w-16 text-xs"
-                />
-              </div>
-            )}
-            {smooth && (
-              <p className="text-[10px] text-muted-foreground">
-                RIFE optical flow (Vulkan/Metal). Run scripts/install_rife.sh once.
-              </p>
-            )}
-          </>
+          </BlockField>
         )}
-      </div>
-
-      {/* Loop / Boomerang */}
-      <div className="rounded-md border border-border/60 px-3 py-2 space-y-2">
-        <div className="flex items-center justify-between">
-          <Label className="text-xs font-medium">Loop / Boomerang</Label>
-          <Switch checked={loopEnabled} onCheckedChange={setLoopEnabled} />
-        </div>
-        {loopEnabled && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <Label className="text-[10px] text-muted-foreground">Loop count</Label>
-              <Input
-                type="number"
-                min={1}
-                max={8}
-                value={loopCount}
-                onChange={(e) => setLoopCount(Math.max(1, Math.min(8, Number(e.target.value) || 1)))}
-                className="h-7 w-16 text-xs"
-              />
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <Label className="text-[10px] text-muted-foreground">Boomerang (forward+reverse)</Label>
-              <Switch checked={boomerang} onCheckedChange={setBoomerang} />
-            </div>
-          </div>
+        {smooth && (
+          <p className="text-3xs text-muted-foreground">
+            RIFE optical flow (Vulkan/Metal). Run scripts/install_rife.sh once.
+          </p>
         )}
-      </div>
+      </SwitchRow>
 
-      {/* LUT */}
-      <div className="rounded-md border border-border/60 px-3 py-2 space-y-2">
-        <div className="flex items-center justify-between">
-          <Label className="text-xs font-medium">LUT (.cube)</Label>
-          <Switch checked={lutEnabled} onCheckedChange={setLutEnabled} />
-        </div>
-        {lutEnabled && (
-          <div className="space-y-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="w-full h-7 text-xs"
-              disabled={lutUploading}
-              onClick={async () => {
-                const files = await pickFiles({ slug: 'video_fx:lut', accept: '.cube', description: 'LUT (.cube)' })
-                if (files?.[0]) handleLutFile(files[0])
-              }}
-            >
-              {lutUploading ? 'Uploading…' : lutName ? 'Choose another .cube' : 'Choose .cube file'}
-            </Button>
-            {lutName && (
-              <p className="text-[10px] text-muted-foreground truncate" title={lutPath}>
-                {lutName}
-              </p>
-            )}
-          </div>
-        )}
-      </div>
+      <SwitchRow label="Loop / Boomerang" checked={loopEnabled} onCheckedChange={setLoopEnabled}>
+        <BlockField label="Loop count" htmlFor={`${blockId}-loops`}>
+          <Input
+            id={`${blockId}-loops`}
+            type="number"
+            min={1}
+            max={8}
+            value={loopCount}
+            onChange={(e) => setLoopCount(clamp(Number(e.target.value) || 1, 1, 8))}
+            className="h-7 w-16 text-xs"
+          />
+        </BlockField>
+        <SwitchRow label="Boomerang (forward+reverse)" checked={boomerang} onCheckedChange={setBoomerang} />
+      </SwitchRow>
 
-      <div className="text-[10px] text-muted-foreground">
-        {lastInputs.length > 0
-          ? `${lastInputs.length} clip${lastInputs.length === 1 ? '' : 's'} from upstream`
-          : 'Waiting for video input…'}
-      </div>
+      <SwitchRow label="LUT (.cube)" checked={lutEnabled} onCheckedChange={setLutEnabled}>
+        <BlockField label="LUT file" hint={lutName || undefined}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 w-full text-xs"
+            disabled={lutUpload.pending}
+            onClick={async () => {
+              const files = await pickFiles({ slug: 'video_fx:lut', accept: '.cube', description: 'LUT (.cube)' })
+              if (files?.[0]) await lutUpload.run(files[0])
+            }}
+          >
+            {lutUpload.pending ? 'Uploading…' : lutName ? 'Choose another .cube' : 'Choose .cube file'}
+          </Button>
+        </BlockField>
+      </SwitchRow>
+
+      <p className="text-3xs text-muted-foreground">
+        {tool.clipCount > 0 ? `${plural(tool.clipCount, 'clip')} from upstream` : 'Waiting for video input…'}
+      </p>
 
       <Button
         type="button"
         variant="outline"
         size="sm"
-        className="w-full h-8 text-xs"
-        disabled={isRunning || lastInputs.length === 0}
-        onClick={handleRerun}
+        className="h-8 w-full text-xs"
+        disabled={tool.running || tool.clipCount === 0}
+        onClick={tool.rerun}
       >
-        {isRunning ? 'Processing…' : 'Re-run FX'}
+        {tool.running ? 'Processing…' : 'Re-run FX'}
       </Button>
     </div>
   )
