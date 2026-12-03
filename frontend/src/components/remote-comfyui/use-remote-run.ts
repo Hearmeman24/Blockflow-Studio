@@ -19,6 +19,7 @@ import {
   reduceRun,
   runEndOfError,
   runEndOfJob,
+  runHeaderText,
   type GenerationRunState,
   type RunEnd,
 } from '@/lib/byok/generation-run-state'
@@ -89,7 +90,7 @@ export function useRemoteRun({ blockId, setOutput, setStatusMessage, setExecutio
   // The header has the status only. The job's progress is for one step, so it is never a percentage there.
   const onUpdate = (update: RunUpdate) => {
     dispatch({ type: 'update', update })
-    setStatusMessage(GENERATION_RUN_STATUS_LABEL[update.status])
+    setStatusMessage(runHeaderText(update, { percent: false }))
   }
 
   /** How a job that ended ends the run; sets the outputs when there are any. */

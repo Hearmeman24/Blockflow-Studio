@@ -154,6 +154,11 @@ describe('display', () => {
     expect(runHeaderText({ status: 'timed_out' })).toBe('Timed out')
   })
 
+  it('a run whose progress is for one step only (Remote ComfyUI) never shows a percentage', () => {
+    expect(runHeaderText({ status: 'running', progress: 0.456 }, { percent: false })).toBe('Running…')
+    expect(runHeaderText({ status: 'queued', progress: 0.5 }, { percent: false })).toBe('Queued')
+  })
+
   it('the error panel keeps its exact titles and variants', () => {
     expect(RUN_END_PANEL).toEqual({
       failed: { title: 'The generation did not finish', variant: 'error' },

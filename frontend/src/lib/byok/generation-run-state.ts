@@ -163,9 +163,13 @@ export const EXECUTION_STATUS_BY_RUN: Readonly<Record<GenerationRunState['status
   cancelled: 'cancelled',
 })
 
-/** The block header's status text for an update: the percentage while running with progress. */
-export function runHeaderText(update: Pick<RunUpdate, 'status' | 'progress'>): string {
-  return update.status === 'running' && update.progress != null
+/**
+ * The running badge's text: the one place a block's job status becomes header
+ * text. `percent: false` for a run whose progress is for one step only
+ * (Remote ComfyUI), so the header never shows a percentage for it.
+ */
+export function runHeaderText(update: Pick<RunUpdate, 'status' | 'progress'>, { percent = true }: { percent?: boolean } = {}): string {
+  return percent && update.status === 'running' && update.progress != null
     ? `Running ${Math.round(update.progress * 100)}%`
     : GENERATION_RUN_STATUS_LABEL[update.status]
 }
