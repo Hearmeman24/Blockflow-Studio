@@ -111,12 +111,14 @@ def test_list_characters_summarises_each_character(backend):
     assert mia == {
         "id": MIA, "name": "Mia Rose", "description": "Hero, red coat",
         "counts": {"image": 2, "video": 1, "audio": 3},
-        "default_face": {"id": FACE1, "label": "face.png", "path": f"/outputs/characters/{MIA}/{FACE1}_face.png"},
-        "default_audio": {"id": HELLO, "label": "hello.mp3", "path": f"/outputs/characters/{MIA}/{HELLO}_hello.mp3"},
+        "default_face": {"id": FACE1, "label": "face.png", "path": f"/outputs/characters/{MIA}/{FACE1}_face.png",
+                         "file_path": None},
+        "default_audio": {"id": HELLO, "label": "hello.mp3", "path": f"/outputs/characters/{MIA}/{HELLO}_hello.mp3",
+                          "file_path": None},
     }
     assert ana["counts"] == {"image": 0, "video": 0, "audio": 0}
     assert ana["default_face"] is None and ana["default_audio"] is None
-    assert backend.paths() == ["/api/characters"]
+    assert backend.paths() == ["/api/characters", "/api/settings/output-folder"]
 
 
 def test_list_characters_empty(backend):
@@ -146,7 +148,7 @@ def test_get_character_by_id_has_every_file_in_order(backend):
     assert list(refs) == ["image", "video", "audio"]
     assert [f["id"] for f in refs["image"]] == [FACE1, FACE2]
     assert refs["image"][0] == {"id": FACE1, "kind": "image", "label": "face.png",
-                                "path": f"/outputs/characters/{MIA}/{FACE1}_face.png", "size_bytes": 482113,
+                                "path": f"/outputs/characters/{MIA}/{FACE1}_face.png", "file_path": None, "size_bytes": 482113,
                                 "width": 1024, "height": 1024, "duration_s": None, "is_default": True}
     assert [f["is_default"] for f in refs["image"]] == [True, False]
     assert [f["id"] for f in refs["audio"]] == [HELLO, ANGRY, SONG]
@@ -224,6 +226,48 @@ def test_unicode_names_and_labels_and_quoted_paths_are_returned_as_the_backend_s
     got = get_character("李小龙 zoë")["character"]
     assert got["references"]["image"][0]["path"] == f["local"]
     assert "%" in f["local"] and " " not in f["local"]
+
+
+# ------------------------------------------------------------------ file_path (the file on this computer)
+
+
+def with_output_folder(backend, out):
+    backend.on("GET", "/api/settings/output-folder", {"in_use": str(out), "previous": []})
+
+
+def test_get_character_gives_each_file_its_absolute_path(backend, tmp_path):
+    out = tmp_path / "out"
+    folder = out / "characters" / MIA
+    folder.mkdir(parents=True)
+    for f in mia_files():
+        (folder / f"{f['id']}_{f['label']}").write_bytes(f["id"].encode())
+    with_output_folder(backend, out)
+    refs = get_character(MIA)["character"]["references"]
+    image = refs["image"][1]
+    assert image["file_path"] == str((folder / f"{FACE2}_Side View.PNG").resolve())
+    assert Path(image["file_path"]).read_bytes() == FACE2.encode()
+    assert all(Path(f["file_path"]).is_file() for kind in refs.values() for f in kind)
+    face = list_characters()["characters"][0]["default_face"]
+    assert face["file_path"] == str((folder / f"{FACE1}_face.png").resolve())
+
+
+def test_file_path_is_null_when_the_file_or_the_output_folder_is_unknown(backend, tmp_path):
+    refs = get_character(MIA)["character"]["references"]  # no output-folder route: unknown
+    assert all(f["file_path"] is None for kind in refs.values() for f in kind)
+    with_output_folder(backend, tmp_path)  # known, but the files are not there
+    refs = get_character(MIA)["character"]["references"]
+    assert all(f["file_path"] is None for kind in refs.values() for f in kind)
+    assert list_characters()["characters"][0]["default_face"]["file_path"] is None
+
+
+def test_file_path_never_leaves_the_output_folder(backend, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (tmp_path / "secret.png").write_bytes(b"x")
+    escape = media(FACE1, "image", "face.png", local="/outputs/..%2Fsecret.png")
+    backend.on("GET", "/api/characters", {"ok": True, "characters": [character(MIA, "Mia", [escape], face=FACE1)]})
+    with_output_folder(backend, out)
+    assert get_character(MIA)["character"]["references"]["image"][0]["file_path"] is None
 
 
 # ------------------------------------------------------------------ backend failures
@@ -752,6 +796,11 @@ def test_create_character_works_with_the_real_routes(tmp_path, monkeypatch, face
     assert [f["label"] for f in files["video"]] == ["walk.mp4"]
     assert [(f["label"], f["is_default"]) for f in files["audio"]] == [("one.mp3", True), ("two.wav", False)]
     assert resolve_local(files["image"][1]["path"], out).read_bytes() == b"SIDE"
+    # Every file carries its absolute path on this computer, so an agent can open (view) it.
+    every = [f for kind in ("image", "video", "audio") for f in files[kind]]
+    assert all(Path(f["file_path"]).is_absolute() for f in every)
+    assert [Path(f["file_path"]).read_bytes() for f in files["image"]][1] == b"SIDE"
+    assert Path(files["video"][0]["file_path"]).read_bytes() == b"CLIP"
     assert again["error"]["kind"] == "duplicate_name"
 
 
@@ -807,7 +856,8 @@ def test_tools_agree_with_the_real_character_routes(tmp_path, monkeypatch):
         summary = listed["characters"][0]
         assert summary["id"] == cid and "voice_name" not in summary
         assert summary["counts"] == {"image": 2, "video": 1, "audio": 1}
-        assert summary["default_face"] == {"id": face["id"], "label": face["label"], "path": face["local"]}
+        assert summary["default_face"] == {"id": face["id"], "label": face["label"], "path": face["local"],
+                                           "file_path": None}  # no output-folder route here
         assert summary["default_audio"]["id"] == voice["id"] and voice["kind"] == "audio"
 
         got = get_character("ZOË ROSE")

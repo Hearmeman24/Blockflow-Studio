@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* Private blocks are copied here by the block codegen. The folder is git-ignored,
+   and Tailwind skips git-ignored files unless a source names them. */
+@source "../components/pipeline/custom_blocks/generated_private";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 

@@ -24,6 +24,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { abortError } from '@/lib/abort'
 import { copyText } from '@/lib/clipboard'
 import { generateWithWriter } from '@/lib/prompt-writer/api'
 import {
@@ -197,7 +198,7 @@ export function PromptWriterBlock({
         if (unsaved) {
           throw new WriterRunError('validation', `${unsaved.label ?? 'A file'} is not saved in BlockFlow. Add it again in the block that loads it.`)
         }
-        if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+        if (signal.aborted) throw abortError('Aborted')
         // Remember an automatically chosen provider and model with the flow.
         if (settings.provider !== providerId || settings.models[providerId] !== model.trim()) {
           update({ provider: providerId, models: { ...settings.models, [providerId]: model.trim() } })

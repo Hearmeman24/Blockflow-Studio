@@ -106,7 +106,7 @@ function HumanInTheLoopBlock({ blockId, inputs, setOutput, registerExecute, setS
     <div>
       <div className="space-y-1">
         <p className="text-xs text-muted-foreground">Human decision (runtime)</p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           {isWaiting ? 'Continue pipeline with this item?' : 'Run the pipeline to request a decision.'}
         </p>
         <div className="grid grid-cols-2 gap-2">
@@ -134,29 +134,29 @@ function HumanInTheLoopBlock({ blockId, inputs, setOutput, registerExecute, setS
       </div>
 
       <div className="rounded border border-border/50 p-2 space-y-1">
-        <p className="text-[11px] text-muted-foreground">Detected upstream item</p>
+        <p className="text-2xs text-muted-foreground">Detected upstream item</p>
         {nearestKind && nearestProducer ? (
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant="secondary" className="text-[10px]">
+            <Badge variant="secondary" className="text-3xs">
               {nearestKind}
             </Badge>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               from {nearestProducer.blockIndex + 1}. {nearestProducer.blockLabel}
             </span>
           </div>
         ) : (
-          <p className="text-[11px] text-muted-foreground">No compatible upstream item yet.</p>
+          <p className="text-2xs text-muted-foreground">No compatible upstream item yet.</p>
         )}
       </div>
 
       {lastDecision && !isWaiting && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           Last decision: <span className="font-medium">{lastDecision}</span>
         </p>
       )}
 
       {nearestKind && inputs[nearestKind] !== undefined && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           Current input is ready for runtime review.
         </p>
       )}

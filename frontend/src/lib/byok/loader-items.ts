@@ -8,6 +8,7 @@
  */
 import type { ImageRef } from '@/lib/image-ref'
 import type { VideoRef } from '@/lib/video-ref'
+import type { SoundRef } from '@/lib/media-ref'
 import { kindPlural, referenceFormat } from './check-references'
 import { limitSource, strictestLimit, type DownstreamLimit } from './downstream-limits'
 import { fileLabel } from './references'
@@ -359,15 +360,7 @@ export function moveItem(items: LoaderItem[], id: string, delta: -1 | 1): Loader
   return next
 }
 
-/** A sound reference passed between blocks (`audio` port). */
-export interface SoundRef {
-  kind: 'audio-ref'
-  local: string
-  url?: string
-  label?: string
-  size_bytes?: number
-  duration_s?: number
-}
+export type { SoundRef }
 
 export type LoaderRef = ImageRef | VideoRef | SoundRef
 

@@ -119,15 +119,26 @@ describe('strip thumbnails load lazily', () => {
 })
 
 describe('Audio Viewer strip', () => {
-  const listed = () => screen.queryAllByRole('button').filter((b) => /^#\d/.test(b.textContent ?? ''))
+  const stripItems = () => screen.queryAllByRole('button', { name: /^Select audio / })
 
-  it('lists at most 30 files for 200 outputs, with Show older', () => {
+  it('lists at most 30 numbered files for 200 outputs, with Show older; the count keeps the total', () => {
     mount(audioViewer, 'audio', outputs(200, 'mp3'))
-    expect(listed()).toHaveLength(30)
-    expect(listed()[0].textContent).toBe('#171o170.mp3')
+    expect(screen.getByTestId('viewer-counter')).toHaveTextContent('200 / 200')
+    expect(stripItems()).toHaveLength(30)
+    expect(stripItems()[0]).toHaveAccessibleName('Select audio 171')
+    expect(stripItems()[0]).toHaveAttribute('title', 'o170.mp3')
     fireEvent.click(screen.getByRole('button', { name: /show older/i }))
-    expect(listed()).toHaveLength(60)
-    fireEvent.click(listed()[0])
-    expect(screen.getByTestId('viewer-footer')).toHaveTextContent('/outputs/o140.mp3')
+    expect(stripItems()).toHaveLength(60)
+    fireEvent.click(stripItems()[0])
+    expect(screen.getByTestId('viewer-counter')).toHaveTextContent('141 / 200')
+    expect(within(screen.getByTestId('viewer-footer')).getByRole('link', { name: 'Download o140.mp3' }))
+      .toHaveAttribute('title', '/outputs/o140.mp3')
+  })
+
+  it('plays the selected file, named above the player', () => {
+    const { container } = mount(audioViewer, 'audio', outputs(2, 'mp3'))
+    expect(container.querySelectorAll('audio')).toHaveLength(1)
+    expect(container.querySelector('audio')).toHaveAttribute('src', '/outputs/o1.mp3')
+    expect(screen.getByTestId('media-frame')).toHaveTextContent('o1.mp3')
   })
 })

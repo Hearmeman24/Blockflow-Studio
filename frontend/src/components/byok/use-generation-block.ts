@@ -16,7 +16,6 @@
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { getBlockDef, type BlockComponentProps } from '@/lib/pipeline/registry'
-import { toText } from '@/lib/pipeline/block-utils'
 import { useSessionState } from '@/lib/use-session-state'
 import {
   findModel,
@@ -55,7 +54,8 @@ import {
   type RunEnd,
 } from '@/lib/byok/generation-run-state'
 import { readiness as readinessOf, readinessRefusal, runnableSelection } from '@/lib/byok/generation-readiness'
-import { initialSeenSource, nextUpstreamChoice } from '@/lib/byok/upstream-prompt-choice'
+import { upstreamPromptIssue, useUpstreamPrompt } from '@/lib/pipeline/pieces/use-upstream-prompt'
+import { useMissingOutputWarning } from '@/lib/pipeline/pieces/use-missing-output-warning'
 import type { GenerationIssue, GenerationRequest, MediaKind, ModeSpec } from '@/lib/byok/types'
 import { useProviderCatalog } from '@/lib/byok/use-provider-catalog'
 import { referenceBadges } from '@/lib/byok/mentions'
@@ -182,7 +182,7 @@ export function useGenerationBlock(
   config: GenerationBlockConfig,
   pollIntervalMs?: number,
 ) {
-  const { blockId, inputs, setOutput, registerExecute, setStatusMessage, setExecutionStatus, hasUpstreamProducer } = props
+  const { blockId, inputs, setOutput, registerExecute, setStatusMessage, setExecutionStatus } = props
   const { mode, output } = config
   const blockType = generationBlockType(config)
     || (Object.keys(GENERATION_BLOCK_CONFIGS).find((t) => GENERATION_BLOCK_CONFIGS[t].mode === mode) ?? '')
@@ -193,22 +193,14 @@ export function useGenerationBlock(
 
   const [storedProvider, setStoredProvider] = useSessionState<string | null>(key('provider'), null)
   const [storedModel, setStoredModel] = useSessionState<string | null>(key('model'), null)
-  // A block with a default prompt starts with it (the plain syntax until the catalog has loaded).
-  const [prompt, setPrompt] = useSessionState<string>(
-    key('prompt'),
-    config.defaultPrompt ? defaultPromptText(config.defaultPrompt, null) : '',
-  )
-  // Was a choice stored before this block mounted (a reload, a loaded flow)?
-  // Read in the first render; useSessionState writes its value in an effect,
-  // after the commit, so this never sees that write whatever the hook order.
-  const [hadStoredUpstreamChoice] = useState(() => {
-    try {
-      return sessionStorage.getItem(key('use_upstream_prompt')) !== null
-    } catch {
-      return true
-    }
+  // The own prompt and the upstream switch (the shared piece). A block with a
+  // default prompt starts with it (the plain syntax until the catalog has loaded);
+  // a block that writes its own prompt (Character Swap) never takes one from upstream.
+  const upstreamPrompt = useUpstreamPrompt(props, {
+    accepts: config.upstreamPrompt !== false,
+    initialOwn: config.defaultPrompt ? defaultPromptText(config.defaultPrompt, null) : '',
   })
-  const [useUpstreamPrompt, setUseUpstreamPrompt] = useSessionState<boolean>(key('use_upstream_prompt'), false)
+  const { own: prompt, setOwn: setPrompt } = upstreamPrompt
   const [storedParams, setStoredParams] = useSessionState<ParamState>(key('params'), EMPTY_PARAMS)
   // Not persisted: after a reload the resumed poll repopulates it.
   const [run, dispatchRun] = useReducer(reduceRun, IDLE_RUN)
@@ -381,28 +373,7 @@ export function useGenerationBlock(
   }, [pipeline, blockId, blockType, legacyReferences, legacyKey])
 
   // ---- Missing output block (a warning only; never blocks a run) ----
-  const outputConsumers = pipeline ? pipeline.getDownstreamConsumers(blockId, output) : null
-  const missingOutput = outputConsumers !== null && outputConsumers.length === 0
-  const viewer = output === 'video' ? { type: 'videoViewer', label: 'Video Viewer' } : { type: 'imageViewer', label: 'Image Viewer' }
-  const addViewer = useCallback(() => {
-    pipeline?.insertBlockAdjacent(blockId, 'after', viewer.type)
-  }, [pipeline, blockId, viewer.type])
-
-  // ---- Upstream prompt ----
-  // A block that writes its own prompt (Character Swap) never takes one from upstream.
-  const acceptsUpstreamPrompt = config.upstreamPrompt !== false
-  // A block upstream that outputs text (Prompt Writer, Prompt From Txt, ...).
-  const hasUpstreamText = acceptsUpstreamPrompt
-    && (Boolean(hasUpstreamProducer?.('text')) || Boolean(toText(inputs.text).trim()))
-  // The switch follows the source's edges (`nextUpstreamChoice`); a choice the
-  // user makes in between is kept, also across reloads and in saved flows.
-  const seenUpstreamText = useRef(initialSeenSource(hadStoredUpstreamChoice, hasUpstreamText))
-  useEffect(() => {
-    const hadSource = seenUpstreamText.current
-    if (hasUpstreamText === hadSource) return
-    seenUpstreamText.current = hasUpstreamText
-    setUseUpstreamPrompt((current) => nextUpstreamChoice(current, hadSource, hasUpstreamText))
-  }, [hasUpstreamText, setUseUpstreamPrompt])
+  const missingOutputWarning = useMissingOutputWarning(blockId, output)
 
   // ---- Default prompt (Character Swap) ----
   // The default written for the selected model; null without a default or a spec.
@@ -424,19 +395,11 @@ export function useGenerationBlock(
   /** The block's own prompt as sent: the default in the selected model's syntax, or the user's text. */
   const ownPrompt = defaultPrompt !== null && promptIsDefault ? defaultPrompt : prompt
 
-  const upstreamSources = pipeline?.getPortSources(blockId, 'text') ?? []
-  /** Where the prompt comes from, e.g. "1 · Prompt Writer". */
-  const upstreamSource = upstreamSources.length > 0
-    ? upstreamSources.map((p) => `${p.blockIndex + 1} · ${p.blockLabel}`).join(', ')
-    : null
-  const promptFromUpstream = useUpstreamPrompt && hasUpstreamText
-
   // ---- Run ----
-  /** True when this run takes its prompt from upstream. */
-  const usesUpstream = (fresh: Record<string, unknown>) =>
-    acceptsUpstreamPrompt && useUpstreamPrompt && (Boolean(hasUpstreamProducer?.('text')) || Boolean(toText(fresh.text).trim()))
-  const effectivePrompt = (fresh: Record<string, unknown>) =>
-    usesUpstream(fresh) ? toText(fresh.text).trim() : ownPrompt
+  const effectivePrompt = (fresh: Record<string, unknown>) => {
+    const read = upstreamPrompt.read(fresh)
+    return read.fromUpstream ? read.text : ownPrompt
+  }
 
   /** The request a run would submit for these inputs (null until a model is chosen). */
   const buildRequest = (fresh: Record<string, unknown>): GenerationRequest | null => {
@@ -542,20 +505,16 @@ export function useGenerationBlock(
           }
         }
       }
-      if (usesUpstream(freshInputs)) {
+      const read = upstreamPrompt.read(freshInputs)
+      if (read.fromUpstream) {
         // Say plainly that the problem is in the prompt another block sent.
-        const text = effectivePrompt(freshInputs)
-        const from = upstreamSource ? `"${upstreamSource}"` : 'the upstream block'
-        const max = spec.prompt.max_length
-        if (!text && spec.prompt.requirement === 'required') {
-          throw new Error(`The prompt from ${from} is empty. Check that block, or turn off "Use the upstream prompt" and write one here.`)
-        }
-        if (max !== null && text.length > max) {
-          throw new Error(
-            `The prompt from ${from} is ${text.length.toLocaleString('en-US')} characters; ${where} takes up to ${max.toLocaleString('en-US')}. `
-            + 'Shorten it in that block, or turn off "Use the upstream prompt".',
-          )
-        }
+        const issue = upstreamPromptIssue(read.text, {
+          source: upstreamPrompt.sourceLabel,
+          required: spec.prompt.requirement === 'required',
+          maxLength: spec.prompt.max_length,
+          where,
+        })
+        if (issue) throw new Error(issue)
       }
       const request = buildRequest(freshInputs)!
       setServerIssues([])
@@ -627,11 +586,8 @@ export function useGenerationBlock(
     /** The default prompt for the selected model, for blocks that have one (else null). */
     defaultPrompt,
     resetPrompt,
-    useUpstreamPrompt,
-    setUseUpstreamPrompt,
-    hasUpstreamText,
-    promptFromUpstream,
-    upstreamSource,
+    /** The shared upstream prompt piece; `PromptField` renders it. */
+    upstreamPrompt,
     params,
     updateParams,
     changes,
@@ -651,12 +607,9 @@ export function useGenerationBlock(
     missingLoaders,
     legacyReferences,
     moveLegacyReferences,
-    missingOutput,
-    viewer,
-    addViewer,
+    missingOutputWarning,
     pipelineAttached: Boolean(pipeline),
     run,
-    hasUpstreamProducer,
   }
 }
 

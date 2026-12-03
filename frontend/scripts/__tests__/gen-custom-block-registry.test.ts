@@ -341,3 +341,16 @@ describe('generateRegistrySource (regression with new block shape)', () => {
     expect(generateRegistrySource([])).toContain('export const PRIVATE_BLOCK_TYPES: string[] = []')
   })
 })
+
+describe('block contract validation', () => {
+  test('rejects a block that still declares bindings: the field was removed and would do nothing', async () => {
+    const { validateBlockContract } = await import('../gen-custom-block-registry.mjs')
+    const source = `export const blockDef = {
+      inputs: [{ name: 'text', kind: PORT_TEXT }],
+      outputs: [],
+      bindings: [{ field: 'prompt', input: 'text', mode: 'upstream_or_local' }],
+    }`
+    expect(() => validateBlockContract('old_block', 'old_block/frontend.block.tsx', source))
+      .toThrow(/bindings.*no longer supported/i)
+  })
+})

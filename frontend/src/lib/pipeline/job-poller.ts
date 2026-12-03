@@ -1,5 +1,6 @@
 'use client'
 
+import { abortError, abortableSleep } from '@/lib/abort'
 import { ACTIVE_JOB_STATUSES } from '@/lib/status'
 import type { JobSnapshot } from '@/lib/types'
 import {
@@ -199,17 +200,7 @@ async function runFanoutPoll<TJob, TArtifact>(
     throw new Error('No submitted jobs to poll')
   }
 
-  const sleep = (ms: number) => new Promise<void>((resolve, reject) => {
-    if (abortController.signal.aborted) {
-      reject(new DOMException('Poll cancelled', 'AbortError'))
-      return
-    }
-    const timer = setTimeout(resolve, ms)
-    abortController.signal.addEventListener('abort', () => {
-      clearTimeout(timer)
-      reject(new DOMException('Poll cancelled', 'AbortError'))
-    }, { once: true })
-  })
+  const sleep = (ms: number) => abortableSleep(ms, abortController.signal, 'Poll cancelled')
   const jobMap = new Map<number, TJob>()
   const startedAt = Number.isFinite(Number(pending.startedAt))
     ? Number(pending.startedAt)
@@ -217,7 +208,7 @@ async function runFanoutPoll<TJob, TArtifact>(
 
   while (true) {
     if (abortController.signal.aborted) {
-      throw new DOMException('Poll cancelled', 'AbortError')
+      throw abortError('Poll cancelled')
     }
     if (typeof maxPollMs === 'number' && maxPollMs > 0 && Date.now() - startedAt > maxPollMs) {
       throw new Error('Polling timed out before jobs reached terminal state')

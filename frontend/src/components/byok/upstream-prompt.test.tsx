@@ -118,6 +118,23 @@ describe('upstream prompt switch in a pipeline', () => {
     expect(block.getByRole('switch', { name: SWITCH })).toBeChecked()
   })
 
+  it('a prompt input set to read from no block counts as no source: the own prompt is used and shown', async () => {
+    renderFlow([{ type: 'promptWriter' }, t2i({ prompt: 'my own words' })])
+    const block = await generationBlock()
+    expect(await block.findByText('Uses the prompt from 1 · Prompt Writer')).toBeInTheDocument()
+
+    // Custom source mode with nothing selected: the port reads nothing, so the
+    // block must not claim to use an upstream prompt (it would run with an empty one).
+    act(() => { api().setBlockSourceMode(blockIdOf('textToImage'), 'text', 'custom') })
+    expect(await block.findByRole('textbox', { name: 'Generation Prompt' })).toHaveValue('my own words')
+    expect(block.queryByRole('switch', { name: SWITCH })).toBeNull()
+
+    // Back to the closest source: a new source edge, so the switch turns on again.
+    act(() => { api().setBlockSourceMode(blockIdOf('textToImage'), 'text', 'closest') })
+    expect(await block.findByText('Uses the prompt from 1 · Prompt Writer')).toBeInTheDocument()
+    expect(block.getByRole('switch', { name: SWITCH })).toBeChecked()
+  })
+
   it('a flow saved with the switch off and a source already wired stays off', async () => {
     renderFlow([{ type: 'promptWriter' }, t2i({ prompt: 'kept', use_upstream_prompt: false })])
     const block = await generationBlock()

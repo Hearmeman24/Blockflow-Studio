@@ -41,8 +41,10 @@ import { errorMessage } from '@/lib/resource'
 import { useSessionState } from '@/lib/use-session-state'
 import type { PodState } from './connection-menu'
 import { FieldError } from './field-error'
+import { PromptField } from '@/components/pipeline/pieces/prompt-field'
+import { useUpstreamPrompt, type UpstreamPrompt } from '@/lib/pipeline/pieces/use-upstream-prompt'
+import { useMissingOutputWarning } from '@/lib/pipeline/pieces/use-missing-output-warning'
 import { LoraSection } from './lora-section'
-import { PromptField, usePrompt } from './prompt-field'
 import { useFieldIssues, type FieldValues } from './use-field-issues'
 import { useLoraRows } from './use-lora-rows'
 import { useWorkflows } from './use-workflows'
@@ -80,7 +82,7 @@ export function WorkflowSection({ block, podKey, link, reread, notice, setNotice
   const [workflowId, setWorkflowId] = useSessionState<string | null>(key('workflow_id'), null)
   const [settings, setSettings] = useSessionState<Record<string, ControlDrafts>>(key('settings'), {})
   const { rows, update: updateLoras } = useLoraRows(blockId, workflowId)
-  const prompt = usePrompt(block)
+  const prompt = useUpstreamPrompt(block)
   const pipeline = useOptionalPipeline()
   const workflows = useWorkflows({ podKey, workflowId, reread })
   const { list, refreshState, refresh, readiness, recheck, checkKey, report } = workflows
@@ -105,9 +107,12 @@ export function WorkflowSection({ block, podKey, link, reread, notice, setNotice
     if (known) setOutputHint?.(outputKind)
   }, [known, outputKind, setOutputHint])
 
-  useHeaderWarnings(setHeaderWarnings, loaded
-    ? list.data.skipped.map(({ path, reason }, i) => ({ id: `skipped-${i}`, message: `Skipped ${path}: ${reason}` }))
-    : [])
+  // Which viewer to suggest is known once the workflow is.
+  const missingOutput = useMissingOutputWarning(blockId, workflow ? workflow.output_kind : null)
+  useHeaderWarnings(setHeaderWarnings, [
+    ...(loaded ? list.data.skipped.map(({ path, reason }, i) => ({ id: `skipped-${i}`, message: `Skipped ${path}: ${reason}` })) : []),
+    ...(missingOutput ? [missingOutput] : []),
+  ])
 
   const hasSource = (kind: RemoteInputKind) => inputs[kind] !== undefined || Boolean(hasUpstreamProducer?.(kind))
   // A loader's files are what the run will get. Another block's result is from its last run.
@@ -157,7 +162,7 @@ export function WorkflowSection({ block, podKey, link, reread, notice, setNotice
     setPlan({
       prepare: (fresh) => {
         if (!current) throw new Error('Choose a workflow that is on the connected pod.')
-        const request = buildRunRequest({ ...current.draft, prompt: prompt.read(fresh), inputs: fresh })
+        const request = buildRunRequest({ ...current.draft, prompt: prompt.read(fresh).text, inputs: fresh })
         setNotice(null)
         issues.apply({}, {})
         return { request, refused: (err) => showRefusal(err, current) }
@@ -309,11 +314,24 @@ function MediaNotes({ workflow, inputs, hasSource, errorFor }: {
 function PromptInput({ workflow, blockId, prompt, badges, errorFor }: {
   workflow: RemoteWorkflow
   blockId: string
-  prompt: ReturnType<typeof usePrompt>
+  prompt: UpstreamPrompt
   badges: readonly ReferenceBadge[]
   errorFor: (field: string) => string | null
 }) {
   const input = workflow.inputs.find((i) => i.kind === 'text')
   if (!input) return <ReferenceBadges badges={badges} />
-  return <PromptField blockId={blockId} prompt={prompt} badges={badges} error={errorFor(`inputs.${input.name}`)} />
+  const error = errorFor(`inputs.${input.name}`)
+  const errorId = `${blockId}-prompt-error`
+  return (
+    <PromptField
+      blockId={blockId}
+      prompt={prompt}
+      label="Prompt"
+      badges={badges}
+      upstreamBadges
+      invalid={Boolean(error)}
+      describedBy={error ? errorId : undefined}
+      footer={<FieldError id={errorId} message={error} />}
+    />
+  )
 }
