@@ -28,6 +28,7 @@ import {
   getValidNextTypes,
   getStarterTypes,
 } from './registry'
+import { abortError } from '@/lib/abort'
 import { toast } from 'sonner'
 import {
   exportBlockConfig,
@@ -1651,11 +1652,11 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
           if (executeFn) {
             const cancelRace = new Promise<never>((_, reject) => {
               if (signal.aborted) {
-                reject(new DOMException('Pipeline cancelled', 'AbortError'))
+                reject(abortError('Pipeline cancelled'))
                 return
               }
               signal.addEventListener('abort', () => {
-                reject(new DOMException('Pipeline cancelled', 'AbortError'))
+                reject(abortError('Pipeline cancelled'))
               }, { once: true })
             })
             const execResult = await Promise.race([executeFn(freshInputs, signal), cancelRace])

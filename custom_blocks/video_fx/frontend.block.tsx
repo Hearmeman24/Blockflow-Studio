@@ -8,7 +8,8 @@ import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { useSessionState } from '@/lib/use-session-state'
 import { pickFiles } from '@/lib/file-picker'
-import { toVideoUrls } from '@/lib/video-ref'
+import { abortError } from '@/lib/abort'
+import { toBackendResolvableUrls } from '@/lib/video-ref'
 import { directBackendUrl } from '@/lib/backend-url'
 import {
   PORT_VIDEO,
@@ -34,11 +35,6 @@ interface FxPayload {
   boomerang: boolean
   lut_enabled: boolean
   lut_path: string | null
-}
-
-/** What a cancelled run rejects with; the runner shows the block as cancelled. */
-function cancelled(): DOMException {
-  return new DOMException('Cancelled', 'AbortError')
 }
 
 async function callFx(payload: FxPayload, signal?: AbortSignal) {
@@ -126,7 +122,7 @@ function VideoFxBlock({
       setStatusMessage(`Processing ${videos.length} video${videos.length === 1 ? '' : 's'}…`)
       try {
         const res = await callFx(buildPayload(videos), signal)
-        if (signal?.aborted) throw cancelled()
+        if (signal?.aborted) throw abortError()
         if (!res?.ok) throw new Error(res?.error ?? 'FX failed')
         const out: string[] = Array.isArray(res.videos)
           ? res.videos.filter((v: unknown): v is string => typeof v === 'string')
@@ -137,7 +133,7 @@ function VideoFxBlock({
         setExecutionStatus?.('completed')
         return out
       } catch (err) {
-        if (signal?.aborted) throw cancelled()
+        if (signal?.aborted) throw abortError()
         const msg = err instanceof Error ? err.message : String(err)
         setStatusMessage(msg)
         setExecutionStatus?.('error', msg)
@@ -151,7 +147,7 @@ function VideoFxBlock({
 
   useEffect(() => {
     registerExecute(async (freshInputs, signal) => {
-      const videos = toVideoUrls(freshInputs.video)
+      const videos = toBackendResolvableUrls(freshInputs.video)
       if (videos.length === 0) throw new Error('Video input is required')
       lastInputsRef.current = videos
       setLastInputs(videos)
@@ -162,7 +158,7 @@ function VideoFxBlock({
 
   // Auto-run when upstream videos arrive (e.g. block added after producer finished)
   useEffect(() => {
-    const videos = toVideoUrls(inputs.video)
+    const videos = toBackendResolvableUrls(inputs.video)
     if (videos.length === 0) return
     const key = videos.join('\n')
     if (key === processedKeyRef.current) return
@@ -205,7 +201,7 @@ function VideoFxBlock({
   }, [setLutPath, setLutName, setStatusMessage])
 
   const handleRerun = useCallback(async () => {
-    const videos = lastInputsRef.current.length > 0 ? lastInputsRef.current : toVideoUrls(inputs.video)
+    const videos = lastInputsRef.current.length > 0 ? lastInputsRef.current : toBackendResolvableUrls(inputs.video)
     if (videos.length === 0) {
       setStatusMessage('No cached inputs to re-process')
       return

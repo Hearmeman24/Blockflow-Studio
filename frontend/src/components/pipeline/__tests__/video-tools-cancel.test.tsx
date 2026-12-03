@@ -101,3 +101,27 @@ describe.each(cases)('$name cancel', ({ def, endpoint, ok }) => {
     expect(props.setOutput).toHaveBeenCalledWith('video', expect.anything())
   })
 })
+
+describe.each(cases)('$name inputs', ({ def, ok }) => {
+  it('accepts video-ref objects from Video Loader and generation blocks', async () => {
+    body = ok
+    const props = blockProps('vr')
+    const Comp = def.component
+    render(<Comp {...props} />)
+    let run!: Promise<unknown>
+    act(() => {
+      run = latestExecute(props)({
+        video: [
+          { kind: 'video-ref', local: '/outputs/a.mp4', url: 'https://x.test/a.mp4', label: 'a.mp4' },
+          { kind: 'video-ref', local: '/outputs/b.mp4' },
+        ],
+      }, new AbortController().signal)
+    })
+    await act(async () => { await Promise.resolve() })
+    expect(held).toHaveLength(1)
+    held[0].release()
+    await act(async () => { await run })
+    const sent = JSON.parse(String((fetch as unknown as { mock: { calls: [unknown, RequestInit][] } }).mock.calls[0][1].body))
+    expect(sent.videos).toEqual(['/outputs/a.mp4', '/outputs/b.mp4'])
+  })
+})

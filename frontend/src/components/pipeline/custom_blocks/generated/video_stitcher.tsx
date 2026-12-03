@@ -14,7 +14,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useSessionState } from '@/lib/use-session-state'
-import { toVideoUrls } from '@/lib/video-ref'
+import { abortError } from '@/lib/abort'
+import { toBackendResolvableUrls } from '@/lib/video-ref'
 import {
   PORT_VIDEO,
   type BlockDef,
@@ -31,11 +32,6 @@ const TRANSITIONS = [
   { value: 'circle', label: 'Circle' },
   { value: 'pixelize', label: 'Pixelize' },
 ] as const
-
-/** What a cancelled run rejects with; the runner shows the block as cancelled. */
-function cancelled(): DOMException {
-  return new DOMException('Cancelled', 'AbortError')
-}
 
 async function callStitch(payload: { videos: string[]; transition: string; duration: number }, signal?: AbortSignal) {
   const res = await fetch(RUN_ENDPOINT, {
@@ -78,7 +74,7 @@ function VideoStitcherBlock({
           transition,
           duration: transition === 'none' ? 0 : duration,
         }, signal)
-        if (signal?.aborted) throw cancelled()
+        if (signal?.aborted) throw abortError()
         if (!res?.ok) throw new Error(res?.error ?? 'Stitch failed')
         const url = String(res.local_video_url || res.video_url || '').trim()
         if (!url) throw new Error('No output URL returned')
@@ -88,7 +84,7 @@ function VideoStitcherBlock({
         setExecutionStatus?.('completed')
         return url
       } catch (err) {
-        if (signal?.aborted) throw cancelled()
+        if (signal?.aborted) throw abortError()
         const msg = err instanceof Error ? err.message : String(err)
         setStatusMessage(msg)
         setExecutionStatus?.('error', msg)
@@ -102,7 +98,7 @@ function VideoStitcherBlock({
 
   useEffect(() => {
     registerExecute(async (freshInputs, signal) => {
-      const videos = toVideoUrls(freshInputs.video)
+      const videos = toBackendResolvableUrls(freshInputs.video)
       if (videos.length === 0) throw new Error('Video input is required')
       lastInputsRef.current = videos
       setLastInputs(videos)
@@ -113,7 +109,7 @@ function VideoStitcherBlock({
 
   // Auto-run when upstream videos arrive (e.g. block added after producer finished)
   useEffect(() => {
-    const videos = toVideoUrls(inputs.video)
+    const videos = toBackendResolvableUrls(inputs.video)
     if (videos.length === 0) return
     const key = videos.join('\n')
     if (key === processedKeyRef.current) return
@@ -125,7 +121,7 @@ function VideoStitcherBlock({
   }, [inputs.video, isStitching, runStitch])
 
   const handleRestitch = useCallback(async () => {
-    const videos = lastInputsRef.current.length > 0 ? lastInputsRef.current : toVideoUrls(inputs.video)
+    const videos = lastInputsRef.current.length > 0 ? lastInputsRef.current : toBackendResolvableUrls(inputs.video)
     if (videos.length === 0) {
       setStatusMessage('No cached inputs to re-stitch')
       return

@@ -22,6 +22,7 @@ import {
 } from '@/lib/status'
 import { GenerationRunError, type JobOutcome, type RunUpdate } from './run-generation'
 import type { GenerationIssue } from './types'
+import { isAbortError } from '@/lib/abort'
 
 export type EndedRunStatus = 'completed' | 'failed' | 'cancelled' | 'timed_out'
 export type ActiveRunStatus = Exclude<GenerationRunStatus, EndedRunStatus>
@@ -136,9 +137,7 @@ export function runEndOfJob(outcome: Exclude<JobOutcome, { kind: 'output' }>): R
   }
 }
 
-export function isAbortError(err: unknown): boolean {
-  return err instanceof DOMException && err.name === 'AbortError'
-}
+export { isAbortError }
 
 /** How a run ended that threw before it had a terminal job (validation, submit, poll, cancel). */
 export function runEndOfError(err: unknown): RunEnd {

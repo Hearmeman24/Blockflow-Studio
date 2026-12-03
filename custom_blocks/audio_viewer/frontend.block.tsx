@@ -5,23 +5,13 @@ import {
   type BlockDef,
   type BlockComponentProps,
 } from '@/lib/pipeline/registry'
+import { audioUrls } from '@/lib/media-ref'
 import { useViewerHistory } from '@/lib/use-viewer-history'
 import { BlockFooter } from '@/components/pipeline/block-footer'
 import { DownloadButton } from '@/components/pipeline/download-button'
 import { ShowOlderButton } from '@/components/pipeline/viewer-strip'
 
 const PORT_AUDIO = 'audio'
-
-function toAudioUrls(value: unknown): string[] {
-  if (value == null) return []
-  if (typeof value === 'string') return value.trim() ? [value.trim()] : []
-  if (Array.isArray(value)) {
-    const out: string[] = []
-    for (const v of value) out.push(...toAudioUrls(v))
-    return out
-  }
-  return []
-}
 
 function filenameOf(url: string): string {
   try {
@@ -33,7 +23,7 @@ function filenameOf(url: string): string {
 }
 
 function AudioViewerBlock({ blockId, inputs }: BlockComponentProps) {
-  const currentUrls = toAudioUrls(inputs.audio)
+  const currentUrls = audioUrls.toDisplayUrls(inputs.audio)
   const {
     history: accumulated, displayUrls, selectedIndex, select: setSelectedIndex, clear, stripStart, hiddenOlder, showOlder,
   } = useViewerHistory(currentUrls)

@@ -4,6 +4,7 @@
  * One generation run: validate -> submit -> poll the job store, with
  * cancellation and resume after reload. React-free so blocks and tests share it.
  */
+import { abortError as cancelled } from '@/lib/abort'
 import type { GenerationMeta, ImageRef } from '@/lib/image-ref'
 import { readJobCost, readPriceCheck } from './cost'
 import type { VideoRef } from '@/lib/video-ref'
@@ -39,9 +40,7 @@ export class GenerationRunError extends Error {
 
 const PENDING_KIND = 'generation'
 
-function abortError(): DOMException {
-  return new DOMException('Generation cancelled', 'AbortError')
-}
+const abortError = () => cancelled('Generation cancelled')
 
 function errorsOf(issues: GenerationIssue[]): GenerationIssue[] {
   return issues.filter((i) => i.severity === 'error')
