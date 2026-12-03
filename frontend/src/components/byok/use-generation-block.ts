@@ -55,6 +55,7 @@ import {
 } from '@/lib/byok/generation-run-state'
 import { readiness as readinessOf, readinessRefusal, runnableSelection } from '@/lib/byok/generation-readiness'
 import { upstreamPromptIssue, useUpstreamPrompt } from '@/lib/pipeline/pieces/use-upstream-prompt'
+import { useMissingOutputWarning } from '@/lib/pipeline/pieces/use-missing-output-warning'
 import type { GenerationIssue, GenerationRequest, MediaKind, ModeSpec } from '@/lib/byok/types'
 import { useProviderCatalog } from '@/lib/byok/use-provider-catalog'
 import { referenceBadges } from '@/lib/byok/mentions'
@@ -372,12 +373,7 @@ export function useGenerationBlock(
   }, [pipeline, blockId, blockType, legacyReferences, legacyKey])
 
   // ---- Missing output block (a warning only; never blocks a run) ----
-  const outputConsumers = pipeline ? pipeline.getDownstreamConsumers(blockId, output) : null
-  const missingOutput = outputConsumers !== null && outputConsumers.length === 0
-  const viewer = output === 'video' ? { type: 'videoViewer', label: 'Video Viewer' } : { type: 'imageViewer', label: 'Image Viewer' }
-  const addViewer = useCallback(() => {
-    pipeline?.insertBlockAdjacent(blockId, 'after', viewer.type)
-  }, [pipeline, blockId, viewer.type])
+  const missingOutputWarning = useMissingOutputWarning(blockId, output)
 
   // ---- Default prompt (Character Swap) ----
   // The default written for the selected model; null without a default or a spec.
@@ -611,9 +607,7 @@ export function useGenerationBlock(
     missingLoaders,
     legacyReferences,
     moveLegacyReferences,
-    missingOutput,
-    viewer,
-    addViewer,
+    missingOutputWarning,
     pipelineAttached: Boolean(pipeline),
     run,
   }

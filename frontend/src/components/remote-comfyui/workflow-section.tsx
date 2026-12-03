@@ -43,6 +43,7 @@ import type { PodState } from './connection-menu'
 import { FieldError } from './field-error'
 import { PromptField } from '@/components/pipeline/pieces/prompt-field'
 import { useUpstreamPrompt, type UpstreamPrompt } from '@/lib/pipeline/pieces/use-upstream-prompt'
+import { useMissingOutputWarning } from '@/lib/pipeline/pieces/use-missing-output-warning'
 import { LoraSection } from './lora-section'
 import { useFieldIssues, type FieldValues } from './use-field-issues'
 import { useLoraRows } from './use-lora-rows'
@@ -106,9 +107,12 @@ export function WorkflowSection({ block, podKey, link, reread, notice, setNotice
     if (known) setOutputHint?.(outputKind)
   }, [known, outputKind, setOutputHint])
 
-  useHeaderWarnings(setHeaderWarnings, loaded
-    ? list.data.skipped.map(({ path, reason }, i) => ({ id: `skipped-${i}`, message: `Skipped ${path}: ${reason}` }))
-    : [])
+  // Which viewer to suggest is known once the workflow is.
+  const missingOutput = useMissingOutputWarning(blockId, workflow ? workflow.output_kind : null)
+  useHeaderWarnings(setHeaderWarnings, [
+    ...(loaded ? list.data.skipped.map(({ path, reason }, i) => ({ id: `skipped-${i}`, message: `Skipped ${path}: ${reason}` })) : []),
+    ...(missingOutput ? [missingOutput] : []),
+  ])
 
   const hasSource = (kind: RemoteInputKind) => inputs[kind] !== undefined || Boolean(hasUpstreamProducer?.(kind))
   // A loader's files are what the run will get. Another block's result is from its last run.

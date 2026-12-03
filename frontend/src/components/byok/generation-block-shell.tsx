@@ -126,13 +126,7 @@ function ShellBody({
       action: { label: `Add ${missing.label}`, onClick: () => state.addLoader(missing.type) },
     })
   }
-  if (state.missingOutput) {
-    warnings.push({
-      id: 'missing-output',
-      message: `No output block. Add ${article(state.viewer.label)} ${state.viewer.label} after this block to see the result.`,
-      action: { label: `Add ${state.viewer.label}`, onClick: state.addViewer },
-    })
-  }
+  if (state.missingOutputWarning) warnings.push(state.missingOutputWarning)
   useHeaderWarnings(setHeaderWarnings, warnings)
   // A block that needs a prompt (Character Swap) says so whatever the ledger's rule for the model.
   const promptRule = config.promptRequired ? 'required' : spec?.prompt.requirement ?? 'required'
