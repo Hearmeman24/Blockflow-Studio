@@ -14,7 +14,8 @@ export type { JobStatus, RunStatus, SavedBlockStatus }
 export const TERMINAL_STATUSES: readonly JobStatus[] = TERMINAL_JOB_STATUSES
 export const ACTIVE_STATUSES: readonly JobStatus[] = ACTIVE_JOB_STATUSES
 
-export type JobSource = 'pipeline' | 'mcp'
+/** Where a generation job came from (`backend/job_store.py::JOB_SOURCES`). */
+export type JobSource = 'pipeline' | 'mcp' | 'character_sheet'
 
 export interface JobOutput {
   kind: 'image' | 'video' | 'audio'

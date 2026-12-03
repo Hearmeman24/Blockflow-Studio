@@ -9,6 +9,8 @@
  * from the payload.
  */
 
+import type { JobSource } from '@/lib/types'
+
 export type ProviderId = string
 export type ModelId = string
 
@@ -205,6 +207,7 @@ export interface GenerationRequest {
 }
 
 export interface SubmitRequest extends GenerationRequest {
-  source: 'pipeline'
+  /** A sheet is generated from the Characters page, not from a pipeline or an MCP tool. */
+  source: JobSource
   client_request_id: string
 }

@@ -4,7 +4,7 @@
  * Error with a readable message.
  */
 import { directBackendUrl } from '@/lib/backend-url'
-import type { Character, CharacterCreate, CharacterMedia, CharacterMediaKind, CharacterMediaMeta, CharacterPatch } from './types'
+import type { Character, CharacterCreate, CharacterMedia, CharacterMediaKind, CharacterMediaMeta, CharacterPatch, SheetPrompt } from './types'
 
 /** SWR key and URL of the character list. */
 export const CHARACTERS_URL = '/api/characters'
@@ -124,6 +124,25 @@ export async function uploadCharacterMedia(
 export async function deleteCharacterMedia(id: string, mediaId: string): Promise<Character> {
   const url = `${characterUrl(id)}/media/${encodeURIComponent(mediaId)}`
   return characterOf(await request(url, { method: 'DELETE' }, 'remove the file'), 'remove the file')
+}
+
+/** The prompt the generate-sheet modal starts from, and its cap (backend/character_sheet.py). */
+export async function getSheetPrompt(): Promise<SheetPrompt> {
+  const body = await request(`${CHARACTERS_URL}/sheet/prompt`, { method: 'GET' }, 'load the sheet prompt')
+  if (typeof body.prompt !== 'string' || typeof body.default !== 'string' || typeof body.max_references !== 'number') {
+    throw new Error('Could not load the sheet prompt: the response was malformed.')
+  }
+  return {
+    prompt: body.prompt,
+    default: body.default,
+    saved: typeof body.saved === 'string' ? body.saved : null,
+    max_references: body.max_references,
+  }
+}
+
+/** Save the user's own sheet prompt; an empty text uses the default again. */
+export async function saveSheetPrompt(value: string): Promise<void> {
+  await request('/api/settings/app-prefs/character_sheet_prompt', json('PUT', { value }), 'save the sheet prompt')
 }
 
 export async function reorderCharacterMedia(id: string, kind: CharacterMediaKind, ids: string[]): Promise<Character> {

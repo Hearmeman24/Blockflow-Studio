@@ -25,7 +25,7 @@ const media = (id: string, kind: CharacterMedia['kind'] = 'image'): CharacterMed
   duration_s: null, position: 0, created_at: '',
 })
 const ANA: Character = {
-  id: 'c', name: 'Ana', description: '', created_at: '', updated_at: '', default_face_id: 'face', default_audio_id: null,
+  id: 'c', name: 'Ana', description: '', created_at: '', updated_at: '', default_face_id: 'face', default_audio_id: null, sheet_id: null,
   media: [media('face'), media('side'), media('clip', 'video')],
 }
 const run = (kind: 'image' | 'video'): RunEntry => ({

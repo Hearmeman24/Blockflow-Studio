@@ -159,7 +159,8 @@ backend/
                             (providers/), generation service, pricing, balances, /api/providers/*, /api/generation/*
   job_store.py, job_routes.py         persisted jobs, /api/jobs*
   settings_store.py, settings_routes.py  allow-listed credentials and app prefs
-  characters.py, character_routes.py    Characters
+  characters.py, character_routes.py    Characters (one of a character's images can be its sheet)
+  character_sheet.py            the sheet's default prompt and limits
   prompt_writer/            Prompt Writer LLM adapters (OpenRouter, Ollama, LM Studio, and one custom
                             OpenAI-compatible server: its key is deleted when its URL changes, and its
                             requests never follow redirects)
@@ -578,6 +579,7 @@ changes without asking.
 | Async write (`useMutation`) | `frontend/src/lib/mutation.ts` | `idle`, `pending`, `error` |
 | Updater dialog | `frontend/src/components/app-update/update-view.ts` | `closed`, `confirm`, `progress` |
 | Character wizard | `frontend/src/components/characters/wizard-phase.ts` | `editing`, `creating`, `uploading`, `partial`, `retrying`, `done` |
+| Character sheet run (`nextSheetRun`) | `frontend/src/lib/characters/sheet-state.ts` | `idle`, `running`, `saving`, `failed`; a failure says whether Retry sends again or re-stores the finished image |
 | Character mutation queue | `frontend/src/lib/characters/mutation-queue.ts` | serial queue |
 
 Adding or changing a lifecycle:
@@ -629,6 +631,12 @@ is allowed only when labelled as one, with follow-up work tracked.
   `backend/settings_store.py`, file mode 0600). The API returns only
   "configured" and the last four characters; job records strip secret-named
   fields and errors redact the key.
+- A character sheet is one of the character's own images marked as its sheet
+  (`characters.sheet_id`): no fourth media kind, and the References tab gives it
+  its own section, and the Images grid badges it. Its default prompt lives in `backend/character_sheet.py`
+  (served by `GET /api/characters/sheet/prompt`); a user's edit is the
+  `character_sheet_prompt` preference. A sheet generation is a job with source
+  `character_sheet`.
 - Saved flows carry `schema_version`; removed or unknown block types load as
   unsupported blocks and are never dropped silently.
 - Filters and sort state belong in URL search params.

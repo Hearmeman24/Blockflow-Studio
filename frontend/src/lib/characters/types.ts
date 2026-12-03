@@ -26,6 +26,12 @@ export interface Character {
   default_face_id: string | null
   /** The audio clip a Load Character block pre-selects; the first audio clip added becomes it. */
   default_audio_id: string | null
+  /**
+   * The image the user marked as this character's reference sheet, or null.
+   * It is one of `media` (kind `image`) and nothing more: the References tab
+   * gives it its own section (`sheetOf` in ./sheet.ts).
+   */
+  sheet_id: string | null
   /** Ordered by kind (image, video, audio) then position. */
   media: CharacterMedia[]
 }
@@ -38,7 +44,23 @@ export interface CharacterCreate {
   meta?: Pick<CharacterMediaMeta, 'width' | 'height'>
 }
 
-export type CharacterPatch = Partial<Pick<Character, 'name' | 'description' | 'default_face_id' | 'default_audio_id'>>
+export type CharacterPatch = Partial<
+  Pick<Character, 'name' | 'description' | 'default_face_id' | 'default_audio_id' | 'sheet_id'>
+>
+
+/**
+ * `GET /api/characters/sheet/prompt`: the prompt the generate-sheet modal
+ * starts from. `saved` is the user's own text (null when the default is used),
+ * and `max_references` is how many references one sheet is built from
+ * (backend/character_sheet.py). A user's edit is the `character_sheet_prompt`
+ * app preference; an empty value means the default again.
+ */
+export interface SheetPrompt {
+  prompt: string
+  default: string
+  saved: string | null
+  max_references: number
+}
 
 /** Probed metadata sent with an upload as query params. */
 export interface CharacterMediaMeta {

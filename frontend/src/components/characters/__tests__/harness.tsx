@@ -9,7 +9,7 @@ import { render } from '@testing-library/react'
 import { SWRConfig } from 'swr'
 import type { ReactNode } from 'react'
 import * as api from '@/lib/characters/api'
-import type { Character, CharacterMedia, CharacterMediaKind } from '@/lib/characters/types'
+import type { Character, CharacterMedia, CharacterMediaKind, SheetPrompt } from '@/lib/characters/types'
 import type { RunEntry } from '@/lib/types'
 import { CATALOG_BOTH } from '@/lib/byok/__fixtures__'
 
@@ -19,8 +19,13 @@ export function media(id: string, kind: CharacterMediaKind, position: number, la
   return { id, kind, label, local: `/outputs/characters/${cid}/${id}.${EXT[kind]}`, size_bytes: 10, width: null, height: null, duration_s: null, position, created_at: '' }
 }
 
+/** What GET /api/characters/sheet/prompt answers before the user has edited it. */
+export function sheetPrompt(over: Partial<SheetPrompt> = {}): SheetPrompt {
+  return { prompt: 'Make the reference sheet.', default: 'Make the reference sheet.', saved: null, max_references: 5, ...over }
+}
+
 export function character(id: string, over: Partial<Character> = {}): Character {
-  return { id, name: id, description: '', created_at: '', updated_at: '', default_face_id: null, default_audio_id: null, media: [], ...over }
+  return { id, name: id, description: '', created_at: '', updated_at: '', default_face_id: null, default_audio_id: null, sheet_id: null, media: [], ...over }
 }
 
 export const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
@@ -50,6 +55,8 @@ export function installServer(initial: Character[]) {
   server.db = initial
   server.nextId = 0
   vi.mocked(api.listCharacters).mockImplementation(async () => clone(server.db))
+  vi.mocked(api.getSheetPrompt).mockImplementation(async () => sheetPrompt())
+  vi.mocked(api.saveSheetPrompt).mockImplementation(async () => undefined)
   vi.mocked(api.createCharacter).mockImplementation(async ({ name, face }) => {
     const id = `new${++server.nextId}`
     const m = media(`up${++server.nextId}`, 'image', 0, face.name, id)

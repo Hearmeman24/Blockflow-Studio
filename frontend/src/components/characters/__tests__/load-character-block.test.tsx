@@ -44,7 +44,7 @@ function media(cid: string, id: string, kind: CharacterMediaKind, position: numb
   return { id, kind, label, local: `/outputs/characters/${cid}/${id}.${EXT[kind]}`, size_bytes: 10, width: null, height: null, duration_s: null, position, created_at: '' }
 }
 function character(id: string, name: string, over: Partial<Character> = {}): Character {
-  return { id, name, description: '', created_at: '', updated_at: '', default_face_id: null, default_audio_id: null, media: [], ...over }
+  return { id, name, description: '', created_at: '', updated_at: '', default_face_id: null, default_audio_id: null, sheet_id: null, media: [], ...over }
 }
 const MIA = character('c1', 'Mia Rose', {
   media: [

@@ -12,7 +12,7 @@
  */
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { ArrowLeft, ArrowRight, Loader2, Plus, Star, X, XCircle } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Images, Loader2, Plus, Star, X, XCircle } from 'lucide-react'
 import { AlertPanel } from '@/components/alert-panel'
 import { ChipTooltip } from '@/components/chip-tooltip'
 import { Button } from '@/components/ui/button'
@@ -181,6 +181,7 @@ export function CharacterMediaSection({ source, kinds, title, addLabel, addText,
                 const first = isLocked || index === 0
                 const last = isLocked || index === movable.length - 1
                 const isDefault = m.id === defaultId
+                const isSheet = kind === 'image' && m.sheet === true
                 const onMove = (d: -1 | 1) => move(m, movable, d)
                 return kind === 'image' || kind === 'video' ? (
                   <VisualTile
@@ -191,6 +192,7 @@ export function CharacterMediaSection({ source, kinds, title, addLabel, addText,
                     last={last}
                     locked={isLocked}
                     isDefault={kind === 'image' && isDefault}
+                    isSheet={isSheet}
                     removeBlocked={source.removeBlocked(m)}
                     onRemove={() => remove(m)}
                     onMove={onMove}
@@ -280,6 +282,16 @@ function AddTile({ kind, label, text, dragging, onClick }: { kind: CharacterMedi
   )
 }
 
+/** Marks the image a character uses as its reference sheet; the sheet is an image like any other. */
+export function SheetBadge() {
+  return (
+    <span data-testid="sheet-badge" className="bg-background/85 inline-flex items-center gap-0.5 rounded px-1 py-px text-3xs font-medium shadow-sm">
+      <Images aria-hidden className={cn('size-2.5', kindAccent('image').chip)} />
+      Sheet
+    </span>
+  )
+}
+
 export function DefaultBadge({ children }: { children: string }) {
   return (
     <span data-testid="default-badge" className="bg-background/85 inline-flex items-center gap-0.5 rounded px-1 py-px text-3xs font-medium shadow-sm">
@@ -296,13 +308,15 @@ interface VisualTileProps {
   last: boolean
   locked: boolean
   isDefault: boolean
+  /** The image the character uses as its reference sheet. */
+  isSheet: boolean
   removeBlocked: string | null
   onRemove: () => void
   onMove: (delta: -1 | 1) => void
   onToggleDefault?: () => void
 }
 
-function VisualTile({ item, kind, first, last, locked, isDefault, removeBlocked, onRemove, onMove, onToggleDefault }: VisualTileProps) {
+function VisualTile({ item, kind, first, last, locked, isDefault, isSheet, removeBlocked, onRemove, onMove, onToggleDefault }: VisualTileProps) {
   const label = item.label
   const playback = useThumbPlayback()
   const [duration, setDuration] = useState<number | null>(item.durationS)
@@ -366,6 +380,12 @@ function VisualTile({ item, kind, first, last, locked, isDefault, removeBlocked,
       {isDefault && (
         <div className="pointer-events-none absolute bottom-1 left-1">
           <DefaultBadge>Face</DefaultBadge>
+        </div>
+      )}
+
+      {isSheet && (
+        <div className="pointer-events-none absolute right-1 bottom-1">
+          <SheetBadge />
         </div>
       )}
 

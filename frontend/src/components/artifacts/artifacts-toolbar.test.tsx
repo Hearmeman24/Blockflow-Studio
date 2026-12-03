@@ -20,7 +20,7 @@ const A = `char_${'a'.repeat(32)}`
 const B = `char_${'b'.repeat(32)}`
 const GONE = `char_${'c'.repeat(32)}`
 const character = (id: string, name: string, over: Partial<Character> = {}): Character => ({
-  id, name, description: '', created_at: '', updated_at: '', default_face_id: null, default_audio_id: null, media: [], ...over,
+  id, name, description: '', created_at: '', updated_at: '', default_face_id: null, default_audio_id: null, sheet_id: null, media: [], ...over,
 })
 const withFace = character(A, 'Mira Ñandú 🌙', {
   default_face_id: 'm1',
