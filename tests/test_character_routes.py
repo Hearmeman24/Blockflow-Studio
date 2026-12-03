@@ -501,6 +501,43 @@ def test_reorder_mismatch(client):
     assert [m["id"] for m in got] == [m1["id"], m2["id"]]
 
 
+# ---------------------------------------------------------------------- sheet
+
+
+def test_patch_sets_and_clears_the_sheet(client, out):
+    a = _mk(client)
+    sheet = _up(client, a["id"], name="sheet.png").json()["media"]
+    sound = _up(client, a["id"], kind="audio", name="a.mp3").json()["media"]
+
+    r = client.patch(f"/api/characters/{a['id']}", json={"sheet_id": sheet["id"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["character"]["sheet_id"] == sheet["id"]
+    assert client.get(f"/api/characters/{a['id']}").json()["character"]["sheet_id"] == sheet["id"]
+
+    for bad in ({"sheet_id": sound["id"]}, {"sheet_id": "media_" + "0" * 32}, {"sheet_id": 4}):
+        r = client.patch(f"/api/characters/{a['id']}", json=bad)
+        assert r.status_code == 422 and r.json()["ok"] is False, bad
+
+    r = client.patch(f"/api/characters/{a['id']}", json={"sheet_id": None})
+    assert r.status_code == 200 and r.json()["character"]["sheet_id"] is None
+
+
+def test_the_sheet_survives_the_rest_of_the_references_flow(client, out):
+    a = _mk(client)
+    face = a["media"][0]["id"]
+    sheet = _up(client, a["id"], name="sheet.png").json()["media"]
+    client.patch(f"/api/characters/{a['id']}", json={"sheet_id": sheet["id"]})
+
+    # Reordering and adding references never move the sheet pointer.
+    ids = [m["id"] for m in client.get(f"/api/characters/{a['id']}").json()["character"]["media"]]
+    client.put(f"/api/characters/{a['id']}/media/order", json={"kind": "image", "ids": list(reversed(ids))})
+    assert client.get(f"/api/characters/{a['id']}").json()["character"]["sheet_id"] == sheet["id"]
+
+    # Deleting it clears the pointer and keeps the other image.
+    got = client.delete(f"/api/characters/{a['id']}/media/{sheet['id']}").json()["character"]
+    assert got["sheet_id"] is None and [m["id"] for m in got["media"]] == [face]
+
+
 def test_main_wires_routes_and_cors():
     from backend import main
 

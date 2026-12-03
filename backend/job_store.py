@@ -48,7 +48,9 @@ TABLE = "generation_jobs"
 JOB_STATUSES: tuple[str, ...] = tuple(s.value for s in JobStatus)
 TERMINAL_STATUSES: frozenset[str] = frozenset(s.value for s in TERMINAL_JOB_STATUSES)
 ACTIVE_STATUSES: frozenset[str] = frozenset(s.value for s in ACTIVE_JOB_STATUSES)
-JOB_SOURCES: tuple[str, ...] = ("pipeline", "mcp")
+# "character_sheet" is a sheet generated from the Characters page: a generation
+# like any other, but started outside a pipeline and outside an MCP tool.
+JOB_SOURCES: tuple[str, ...] = ("pipeline", "mcp", "character_sheet")
 OUTPUT_KINDS: frozenset[str] = frozenset({"image", "video", "audio"})
 
 DEFAULT_LIST_LIMIT = 50

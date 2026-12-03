@@ -70,7 +70,7 @@ def test_character_json_has_default_audio_and_no_voice_fields(env):
     assert c["default_audio_id"] is None
     assert not {"voice_name", "default_voice_id"} & set(c)
     assert set(c) == {"id", "name", "description", "created_at", "updated_at", "default_face_id",
-                      "default_audio_id", "media"}
+                      "default_audio_id", "sheet_id", "media"}
 
 
 def test_first_audio_becomes_the_default(env):

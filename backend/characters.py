@@ -7,8 +7,10 @@ them unchanged. Ids are validated against strict patterns before any path is
 built, and stored file names never contain a path separator.
 
 Sound is one kind, audio. A character has a default face (an image) and a
-default audio clip. ``kind=voice`` from old clients is read as audio, and a
-database from before the merge is migrated on first use (``_migrate``).
+default audio clip, and may mark one of its images as its reference sheet
+(``sheet_id``); a sheet is an ordinary image, nothing more. ``kind=voice`` from
+old clients is read as audio, and a database from before the merge is migrated
+on first use (``_migrate``).
 """
 from __future__ import annotations
 
@@ -77,6 +79,7 @@ _SCHEMA = (
         description TEXT NOT NULL DEFAULT '',
         default_face_id TEXT,
         default_audio_id TEXT,
+        sheet_id TEXT,
         created_at TEXT,
         updated_at TEXT
     )
@@ -106,12 +109,16 @@ def _migrate(conn: sqlite3.Connection) -> None:
 
     - ``characters.default_voice_id`` is renamed ``default_audio_id`` (the
       former default voice is the default audio clip).
+    - A database from before the character sheet gets its ``sheet_id`` column
+      (the id of one of the character's own images, or null).
     - Every ``voice`` row becomes ``audio``, placed after the character's
       existing audio clips in its old order (existing audio keeps 0..n-1).
     """
     columns = {r[1] for r in conn.execute("PRAGMA table_info(characters)")}
     if "default_voice_id" in columns and "default_audio_id" not in columns:
         conn.execute("ALTER TABLE characters RENAME COLUMN default_voice_id TO default_audio_id")
+    if "sheet_id" not in columns:
+        conn.execute("ALTER TABLE characters ADD COLUMN sheet_id TEXT")
     rows = conn.execute(
         "SELECT id, character_id FROM character_media WHERE kind = 'voice' ORDER BY character_id, position, rowid"
     ).fetchall()
@@ -265,6 +272,7 @@ def _load(conn: sqlite3.Connection, character_id: str) -> dict[str, Any]:
         "updated_at": row["updated_at"],
         "default_face_id": row["default_face_id"],
         "default_audio_id": row["default_audio_id"],
+        "sheet_id": row["sheet_id"],
         "media": [_media_dict(r) for r in media_rows],
     }
 
@@ -421,6 +429,7 @@ def update_character(
     description: Any = _UNSET,
     default_face_id: Any = _UNSET,
     default_audio_id: Any = _UNSET,
+    sheet_id: Any = _UNSET,
 ) -> dict[str, Any]:
     _check_char_id(character_id)
     with _lock:
@@ -432,9 +441,12 @@ def update_character(
                 sets["name"] = clean_name(name)
             if description is not _UNSET:
                 sets["description"] = clean_description(description)
+            # The sheet is one of the character's images, marked as such: the
+            # same rule as a default, except that no image has to be the sheet.
             for field, value, kind in (
                 ("default_face_id", default_face_id, "image"),
                 ("default_audio_id", default_audio_id, "audio"),
+                ("sheet_id", sheet_id, "image"),
             ):
                 if value is _UNSET:
                     continue
@@ -607,13 +619,15 @@ def delete_media(character_id: str, media_id: str) -> dict[str, Any]:
             remaining = _repack(conn, character_id, kind)
             sets: dict[str, Any] = {"updated_at": _now()}
             char_row = conn.execute(
-                "SELECT default_face_id, default_audio_id FROM characters WHERE id = ?",
+                "SELECT default_face_id, default_audio_id, sheet_id FROM characters WHERE id = ?",
                 (character_id,),
             ).fetchone()
             if kind == "image" and char_row["default_face_id"] == media_id:
                 sets["default_face_id"] = remaining[0] if remaining else None
             if kind == "audio" and char_row["default_audio_id"] == media_id:
                 sets["default_audio_id"] = remaining[0] if remaining else None
+            if char_row["sheet_id"] == media_id:
+                sets["sheet_id"] = None
             cols = ", ".join(f"{k} = ?" for k in sets)
             conn.execute(f"UPDATE characters SET {cols} WHERE id = ?", (*sets.values(), character_id))
             conn.commit()

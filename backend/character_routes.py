@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from backend import characters, upload_stream
+from backend import character_sheet, characters, upload_stream
 
 router = APIRouter()
 
@@ -96,6 +96,20 @@ async def _receive(request: Request, save) -> JSONResponse:
         return _err(f"The file could not be saved: {exc.strerror or 'disk error'}.", 500)
 
 
+@router.get("/api/characters/sheet/prompt")
+def get_sheet_prompt() -> JSONResponse:
+    """The prompt the generate-sheet modal starts from: the user's saved one, or
+    the default. An empty or missing preference means the default."""
+    saved = character_sheet.saved_prompt()
+    return JSONResponse({
+        "ok": True,
+        "prompt": character_sheet.prompt(),
+        "default": character_sheet.DEFAULT_SHEET_PROMPT,
+        "saved": saved,
+        "max_references": character_sheet.MAX_REFERENCES,
+    })
+
+
 @router.get("/api/characters/{character_id}")
 def get_character(character_id: str) -> JSONResponse:
     try:
@@ -111,7 +125,7 @@ async def patch_character(character_id: str, request: Request) -> JSONResponse:
         return _err("Request body must be a JSON object.", 422)
     fields = {
         k: body[k]
-        for k in ("name", "description", "default_face_id", "default_audio_id")
+        for k in ("name", "description", "default_face_id", "default_audio_id", "sheet_id")
         if k in body
     }
     if "description" in fields and fields["description"] is None:
