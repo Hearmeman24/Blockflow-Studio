@@ -345,9 +345,19 @@ def apply(body: object = Body(default=None)) -> JSONResponse:
   `useMissingOutputWarning(blockId, kind)` to its `useHeaderWarnings` list.
 - **Running badge:** a job's status becomes header text through
   `runHeaderText` (`lib/byok/generation-run-state.ts`).
+- **Local video tool:** a block that sends its `video` input to its own
+  sidecar route uses `useVideoTool`; the sidecar uses `backend/video_tools.py`
+  (`resolve_source`, `run_route`).
+- **Run issues, settings, files:** `RunIssues` for "Fix before running",
+  `SwitchRow` for an on/off setting (with children, a section shown while on),
+  `DropTarget` for a drop zone; media inputs are read with the ref helpers in
+  `lib/image-ref.ts`, `lib/video-ref.ts` and `audioUrls` (`lib/media-ref.ts`),
+  never by keeping only strings. Cancels reject with `abortError`
+  (`lib/abort.ts`).
 
 `block-pieces-contract.test.ts` fails when block code copies a piece's
-logic.
+logic, or a block folder uses a raw pixel text size, a raw `<button>`, its own
+AbortError or its own drop zone.
 
 A block that must check something before the pipeline starts (such as a
 pod) uses `useRunPreflight` (`lib/pipeline/run-preflight.ts`): all checks run
@@ -627,7 +637,8 @@ is allowed only when labelled as one, with follow-up work tracked.
   `backend/upload_stream.py` (`receive_upload`), never `await request.body()`,
   and runs blocking work (hashing, folder scans, image processing, uploads)
   with `run_in_threadpool`. The browser sends the `File` itself
-  (`lib/post-file.ts`), not `file.arrayBuffer()`.
+  (`lib/post-file.ts`), not `file.arrayBuffer()`. A loader's `save-local` and
+  file-host `upload` routes use `backend/block_uploads.py`.
 - A route that runs a long child process (ffmpeg, RIFE) or downloads a source
   uses `backend/cancellable.py`: `run_while_connected` stops the work when the
   client goes away, `run_child` terminates (then kills) the child on cancel or
@@ -650,7 +661,8 @@ is allowed only when labelled as one, with follow-up work tracked.
   the block body in `block-card.tsx`; blocks do not set their own on the root
   (a contract test in `block-contracts.test.tsx` enforces it). Tighter gaps
   stay inside a group, such as a field's label and control.
-- **Shared atoms:** the block pieces (`PromptField`, see "Shared pieces"
+- **Shared atoms:** the block pieces (`PromptField`, `RunIssues`, `SwitchRow`,
+  `DropTarget`, see "Shared pieces"
   above), `StatusBadge`, `WarningBadge` with `useHeaderWarnings`,
   `AlertPanel`, `EmptyState`, `PageHeader`, `FavoriteButton`,
   `DeleteIconButton`, `BlockField`, `BlockFooter` (a top-level item of the
