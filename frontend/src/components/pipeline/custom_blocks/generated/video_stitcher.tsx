@@ -2,7 +2,6 @@
 // Source: custom_blocks/video_stitcher/frontend.block.tsx
 'use client'
 
-import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
 import {
   Select,
@@ -78,17 +77,6 @@ function VideoStitcherBlock(props: BlockComponentProps) {
       <p className="text-3xs text-muted-foreground">
         {tool.clipCount > 0 ? `${plural(tool.clipCount, 'clip')} from upstream` : 'Waiting for video input…'}
       </p>
-
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="h-8 w-full text-xs"
-        disabled={tool.running || tool.clipCount === 0}
-        onClick={tool.rerun}
-      >
-        {tool.running ? 'Stitching…' : 'Re-stitch'}
-      </Button>
 
       {stitched && !tool.running && (
         <video

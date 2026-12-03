@@ -97,7 +97,8 @@ describe.each(cases)('$name cancel', ({ def, endpoint, ok }) => {
       await run
     })
     expect(await run).toBe('resolved')
-    expect(props.setExecutionStatus).toHaveBeenLastCalledWith('completed')
+    // The runner sets the status from how execute ends; the block never does.
+    expect(props.setExecutionStatus).not.toHaveBeenCalled()
     expect(props.setOutput).toHaveBeenCalledWith('video', expect.anything())
   })
 })
@@ -123,5 +124,18 @@ describe.each(cases)('$name inputs', ({ def, ok }) => {
     await act(async () => { await run })
     const sent = JSON.parse(String((fetch as unknown as { mock: { calls: [unknown, RequestInit][] } }).mock.calls[0][1].body))
     expect(sent.videos).toEqual(['/outputs/a.mp4', '/outputs/b.mp4'])
+  })
+})
+
+describe.each(cases)('$name runs only from Run Pipeline', ({ def, ok }) => {
+  it('sends nothing when clips arrive on its input, and has no run button of its own', async () => {
+    body = ok
+    const props = blockProps('auto', { video: ['/outputs/a.mp4'] })
+    const Comp = def.component
+    const { rerender, queryByRole } = render(<Comp {...props} />)
+    rerender(<Comp {...props} inputs={{ video: ['/outputs/a.mp4', '/outputs/b.mp4'] }} />)
+    await act(async () => { await Promise.resolve() })
+    expect(held).toHaveLength(0)
+    expect(queryByRole('button', { name: /re-?run|re-?stitch/i })).toBeNull()
   })
 })
