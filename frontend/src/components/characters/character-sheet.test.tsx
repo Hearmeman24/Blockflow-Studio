@@ -7,6 +7,7 @@ import type { JobSnapshot } from '@/lib/types'
 import type { GenerationRequest } from '@/lib/byok/types'
 import { character, installServer, media, mia } from './__tests__/harness'
 import { CharacterSheet, type SheetActions } from './character-sheet'
+import { dropSheetRun } from '@/lib/characters/sheet-runs'
 
 vi.mock('@/lib/characters/api')
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -15,8 +16,14 @@ const mocks = vi.hoisted(() => ({
   runGeneration: vi.fn(),
   resumeGeneration: vi.fn(),
   cancelResumedGeneration: vi.fn(),
+  abortPoll: vi.fn(),
 }))
-const { runGeneration, resumeGeneration, cancelResumedGeneration } = mocks
+const { runGeneration, resumeGeneration, cancelResumedGeneration, abortPoll } = mocks
+
+vi.mock('@/lib/pipeline/job-poller', async (original) => ({
+  ...(await original<typeof import('@/lib/pipeline/job-poller')>()),
+  abortPoll: (blockId: string) => mocks.abortPoll(blockId),
+}))
 
 vi.mock('@/lib/byok/run-generation', async (original) => ({
   ...(await original<typeof import('@/lib/byok/run-generation')>()),
@@ -77,12 +84,23 @@ const sheetActions: SheetActions = {
   uploadMedia: (id, file, kind, meta) => api.uploadCharacterMedia(id, file, kind, meta),
 }
 
+const box = (sheet: Character) => (
+  <SWRConfig value={{ provider: () => new Map() }}>
+    <CharacterSheet character={sheet} actions={sheetActions} />
+  </SWRConfig>
+)
+
+/** Another character to switch to: the page shows one character's box at a time. */
+const nina = () => character('c9', { name: 'Nina', media: [media('n1', 'image', 0, 'nina.png', 'c9')], default_face_id: 'n1' })
+
 function shown(sheet: Character) {
-  return render(
-    <SWRConfig value={{ provider: () => new Map() }}>
-      <CharacterSheet character={sheet} actions={sheetActions} />
-    </SWRConfig>,
-  )
+  return render(box(sheet))
+}
+
+/** Opens the modal the test stands in for and hands back its request. */
+async function startGeneration() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Generate sheet' }))
+  fireEvent.click(screen.getByRole('button', { name: 'send' }))
 }
 
 function withSheet(): Character {
@@ -92,6 +110,9 @@ function withSheet(): Character {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // Runs live outside the component (sheet-runs.ts), so each test starts clean.
+  dropSheetRun('c1')
+  dropSheetRun('c9')
   installServer([mia(), withSheet()])
   vi.mocked(api.getSheetPrompt).mockResolvedValue(PROMPT)
   vi.mocked(api.saveSheetPrompt).mockResolvedValue(undefined)
@@ -226,6 +247,73 @@ describe('making the sheet', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(screen.getByAltText('Mia reference sheet')).toBeTruthy()
+  })
+})
+
+describe('switching characters while a sheet is generating', () => {
+  it('keeps following the same job and stores the sheet once, not twice', async () => {
+    let finish: (job: JobSnapshot) => void = () => undefined
+    const shared = new Promise<JobSnapshot>((resolve) => { finish = resolve })
+    runGeneration.mockReturnValue(shared)
+
+    const view = shown(mia())
+    await startGeneration()
+    expect(screen.getByTestId('sheet-generating')).toBeTruthy()
+
+    // Coming back asks the shared runner for the run, which hands back the same job.
+    resumeGeneration.mockImplementation(({ blockId }: { blockId: string }) =>
+      (blockId === 'character_sheet_c1' ? { jobId: 'job-1', promise: shared } : null))
+
+    view.rerender(box(nina()))
+    expect(screen.getByRole('button', { name: 'Generate sheet' })).toBeTruthy()
+    expect(abortPoll).not.toHaveBeenCalled() // leaving the character does not end the run
+    expect(cancelResumedGeneration).not.toHaveBeenCalled() // nor cancel the job the user paid for
+
+    view.rerender(box(mia()))
+    expect(await screen.findByTestId('sheet-generating')).toBeTruthy() // the same run, taken up again
+
+    finish(DONE)
+    await waitFor(() => expect(api.updateCharacter).toHaveBeenCalledWith('c1', { sheet_id: expect.any(String) }))
+    expect(vi.mocked(api.uploadCharacterMedia)).toHaveBeenCalledTimes(1) // both followers settled on one job
+    expect(runGeneration).toHaveBeenCalledTimes(1) // and nothing was sent again
+  })
+
+  it('stores the sheet on the character it was made for, even when another is on screen', async () => {
+    let finish: (job: JobSnapshot) => void = () => undefined
+    runGeneration.mockReturnValue(new Promise<JobSnapshot>((resolve) => { finish = resolve }))
+
+    const view = shown(mia())
+    await startGeneration()
+    view.rerender(box(nina()))
+    finish(DONE)
+
+    await waitFor(() => expect(api.uploadCharacterMedia).toHaveBeenCalledWith('c1', expect.any(File), 'image', expect.anything()))
+    expect(api.updateCharacter).toHaveBeenCalledWith('c1', { sheet_id: expect.any(String) })
+    expect(vi.mocked(api.uploadCharacterMedia).mock.calls.every((c) => c[0] === 'c1')).toBe(true)
+    expect(vi.mocked(api.updateCharacter).mock.calls.every((c) => c[0] === 'c1')).toBe(true)
+  })
+
+  it('retries with the request that was sent, after the box was built again around a failure', async () => {
+    const AGAIN = job({ status: 'COMPLETED', job_id: 'job-2', outputs: [{ kind: 'image', url: 'https://cdn/s2.png', local_url: '/outputs/jobs/job-2/sheet.png' }] })
+    runGeneration.mockResolvedValue(FAILED)
+    const view = shown(mia())
+    await startGeneration()
+    expect(await screen.findByRole('alert')).toHaveTextContent('The provider refused the image.')
+    view.unmount()
+
+    runGeneration.mockResolvedValue(AGAIN)
+    shown(mia())
+    // The rebuilt box still knows the run ended and what was sent, and does not ask again.
+    expect(await screen.findByRole('alert')).toHaveTextContent('The provider refused the image.')
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(runGeneration).toHaveBeenCalledTimes(2))
+    const [, second] = runGeneration.mock.calls as unknown as Array<[{ blockId: string; request: GenerationRequest }]>
+    expect(second[0].blockId).toBe('character_sheet_c1')
+    expect(second[0].request.params.prompt).toBe('Make the sheet.')
+    expect(second[0].request.references).toHaveLength(1)
+    await waitFor(() => expect(api.updateCharacter).toHaveBeenCalledWith('c1', { sheet_id: expect.any(String) }))
   })
 })
 

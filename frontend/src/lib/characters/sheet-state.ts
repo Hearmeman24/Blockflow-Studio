@@ -1,8 +1,8 @@
 /**
  * The one run that makes a character's sheet: a state, the events it answers,
  * and one table saying which state each event moves each state to.
- * `@/lib/characters/sheet.ts` builds the request; `use-character-sheet` is the
- * only writer.
+ * `@/lib/characters/sheet.ts` builds the request; `sheet-runs.ts` is the only
+ * writer, and it keeps one state per character outside any component.
  *
  * The generation and the storing of its output are separate states on purpose:
  * a job that completed but whose file could not be saved must not be sent

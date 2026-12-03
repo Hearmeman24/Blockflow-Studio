@@ -579,7 +579,7 @@ changes without asking.
 | Async write (`useMutation`) | `frontend/src/lib/mutation.ts` | `idle`, `pending`, `error` |
 | Updater dialog | `frontend/src/components/app-update/update-view.ts` | `closed`, `confirm`, `progress` |
 | Character wizard | `frontend/src/components/characters/wizard-phase.ts` | `editing`, `creating`, `uploading`, `partial`, `retrying`, `done` |
-| Character sheet run (`nextSheetRun`) | `frontend/src/lib/characters/sheet-state.ts` | `idle`, `running`, `saving`, `failed`; a failure says whether Retry sends again or re-stores the finished image |
+| Character sheet run (`nextSheetRun`) | `frontend/src/lib/characters/sheet-state.ts`; one record per character lives in `sheet-runs.ts`, outside any component, so switching characters or leaving the page drops neither the job nor its store-once | `idle`, `running`, `saving`, `failed`; a failure says whether Retry sends again or re-stores the finished image |
 | Character mutation queue | `frontend/src/lib/characters/mutation-queue.ts` | serial queue |
 
 Adding or changing a lifecycle:

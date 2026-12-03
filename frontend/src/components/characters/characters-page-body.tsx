@@ -28,6 +28,7 @@ import { CharacterGenerated, GALLERY_SKELETON } from './character-generated'
 import { CharacterMediaSection } from './character-media-section'
 import { CharacterProfile, CharacterProfileSkeleton } from './character-profile'
 import { CharacterSheet } from './character-sheet'
+import { dropSheetRun } from '@/lib/characters/sheet-runs'
 import { CharacterStrip, CharacterStripSkeleton } from './character-strip'
 import { CharacterWizard } from './character-wizard'
 import { useLiveMediaSource, type CharacterMediaActions } from './media-source'
@@ -110,6 +111,7 @@ export function CharactersPageBody() {
     const next = rest[Math.min(index, rest.length - 1)]
     try {
       await remove(id)
+      dropSheetRun(id) // A character that is gone has no sheet run to keep following.
       replace({ id: next?.id ?? null, edit: null })
       toast.success(`Deleted ${name}`)
     } catch (err) {
