@@ -1,6 +1,5 @@
 import hashlib
 import os
-import subprocess
 import tempfile
 import threading
 import time
@@ -12,7 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from backend import cancellable, config, output_folder, upload_stream
+from backend import cancellable, config, upload_stream, video_tools
 
 router = APIRouter()
 
@@ -40,7 +39,6 @@ _RIFE_LOCK = threading.Semaphore(1)
 PROBE_TIMEOUT_S = 30
 FFMPEG_TIMEOUT_S = 1800
 RIFE_TIMEOUT_S = 7200
-DOWNLOAD_TIMEOUT_S = 300
 
 
 def _sanitize_lut(src: Path) -> Path:
@@ -79,23 +77,6 @@ class FxRequest(BaseModel):
     lut_path: Optional[str] = None
 
 
-def _resolve_to_local(src: str, cancel: threading.Event | None = None) -> Path:
-    src = (src or "").strip()
-    if not src:
-        raise ValueError("Empty video URL")
-    if src.startswith(("http://", "https://")):
-        sha = hashlib.sha1(src.encode()).hexdigest()[:8]
-        ext = Path(src.split("?", 1)[0]).suffix or ".mp4"
-        dst = _fx_dir() / f"_src_{sha}{ext}"
-        if not dst.exists():
-            cancellable.download_to(src, dst, timeout=DOWNLOAD_TIMEOUT_S, cancel=cancel)
-        return dst
-    if src.startswith("/outputs/") or not Path(src).is_absolute():
-        try:
-            return output_folder.locate(src)
-        except output_folder.UnsafeOutputPath as exc:
-            raise ValueError(str(exc)) from None
-    return Path(src)
 
 
 def _build_filter(req: FxRequest, lut_path: Path | None) -> str:
@@ -304,8 +285,8 @@ async def upload_lut(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True, "path": str(dst.resolve()), "name": name})
 
 
-class _Refused(Exception):
-    """A request the route answers with 400 and this message."""
+def _resolve_to_local(src: str, cancel: threading.Event | None = None) -> Path:
+    return video_tools.resolve_source(src, _fx_dir(), cancel)
 
 
 def _run_all(req: FxRequest, *, cancel: threading.Event) -> list[str]:
@@ -315,16 +296,16 @@ def _run_all(req: FxRequest, *, cancel: threading.Event) -> list[str]:
     lut_path: Path | None = None
     if req.lut_enabled:
         if not req.lut_path:
-            raise _Refused("LUT enabled but no path provided")
+            raise video_tools.Refused("LUT enabled but no path provided")
         lut_path = Path(req.lut_path).expanduser()
         if not lut_path.exists():
-            raise _Refused(f"LUT file not found: {lut_path}")
+            raise video_tools.Refused(f"LUT file not found: {lut_path}")
         lut_path = _sanitize_lut(lut_path)
 
     local_paths = [_resolve_to_local(v, cancel) for v in req.videos]
     missing = [str(p) for p in local_paths if not p.exists()]
     if missing:
-        raise _Refused(f"Missing files: {missing}")
+        raise video_tools.Refused(f"Missing files: {missing}")
 
     ts = time.strftime("%Y%m%d_%H%M%S")
     fx_dir = _fx_dir()  # one folder for the whole request, even if the setting changes meanwhile
@@ -343,16 +324,4 @@ def _run_all(req: FxRequest, *, cancel: threading.Event) -> list[str]:
 
 @router.post("/run")
 async def run_fx(req: FxRequest, request: Request) -> JSONResponse:
-    try:
-        urls = await cancellable.run_while_connected(request, _run_all, req)
-        return JSONResponse({"ok": True, "videos": urls})
-    except _Refused as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
-    except cancellable.Cancelled:
-        # The client is gone; nobody reads this.
-        return JSONResponse({"ok": False, "error": "Cancelled"}, status_code=499)
-    except subprocess.CalledProcessError as e:
-        stderr = (e.stderr or b"").decode(errors="replace")[-800:]
-        return JSONResponse({"ok": False, "error": f"ffmpeg failed: {stderr}"}, status_code=500)
-    except Exception as e:  # noqa: BLE001
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    return await video_tools.run_route(request, _run_all, req, lambda urls: {"videos": urls})
