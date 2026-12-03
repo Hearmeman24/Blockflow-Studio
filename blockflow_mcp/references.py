@@ -32,6 +32,7 @@ import re
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import unquote
 
 from blockflow_mcp import character_lookup as lookup
 from blockflow_mcp.client import BackendClient, ToolFailure, checked
@@ -82,6 +83,22 @@ def output_folders(client: BackendClient) -> list[Path]:
             if folder not in folders:
                 folders.append(folder)
     return folders
+
+
+def local_file(app_path: str, roots: list[Path]) -> Path | None:
+    """The file on this computer behind an ``/outputs/...`` app path, looked
+    up in ``roots`` in the order the backend serves them; None when it is not
+    there or the path would leave the output folder."""
+    if not app_path.startswith(OUTPUTS_PREFIX):
+        return None
+    rel = unquote(app_path[len(OUTPUTS_PREFIX):])
+    if not rel or "\x00" in rel or rel.startswith("/") or ".." in PurePosixPath(rel.replace("\\", "/")).parts:
+        return None
+    for root in roots:
+        path = (root / rel).resolve()
+        if path.is_relative_to(root) and path.is_file():
+            return path
+    return None
 
 
 def output_folder(client: BackendClient) -> Path | None:

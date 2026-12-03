@@ -19,11 +19,18 @@ MAX_NAME_LENGTH = 80
 MAX_DESCRIPTION_LENGTH = 4000
 
 
-def _file_ref(file: dict[str, Any]) -> dict[str, Any]:
-    return {"id": file.get("id"), "label": file.get("label"), "path": lookup.app_path(file)}
+def _file_path(file: dict[str, Any], roots: list[Path]) -> str | None:
+    """The file's absolute path on this computer, None when it cannot be found."""
+    found = reference_input.local_file(lookup.app_path(file), roots)
+    return str(found) if found else None
 
 
-def _summary(character: dict[str, Any]) -> dict[str, Any]:
+def _file_ref(file: dict[str, Any], roots: list[Path]) -> dict[str, Any]:
+    return {"id": file.get("id"), "label": file.get("label"), "path": lookup.app_path(file),
+            "file_path": _file_path(file, roots)}
+
+
+def _summary(character: dict[str, Any], roots: list[Path]) -> dict[str, Any]:
     face = lookup.default_media(character, "image")
     audio = lookup.default_media(character, "audio")
     return {
@@ -31,24 +38,24 @@ def _summary(character: dict[str, Any]) -> dict[str, Any]:
         "name": character.get("name"),
         "description": character.get("description") or "",
         "counts": {kind: len(lookup.media_of(character, kind)) for kind in lookup.KINDS},
-        "default_face": _file_ref(face) if face else None,
-        "default_audio": _file_ref(audio) if audio else None,
+        "default_face": _file_ref(face, roots) if face else None,
+        "default_audio": _file_ref(audio, roots) if audio else None,
     }
 
 
-def _file(file: dict[str, Any], default_id: Any) -> dict[str, Any]:
+def _file(file: dict[str, Any], default_id: Any, roots: list[Path]) -> dict[str, Any]:
     return {"id": file.get("id"), "kind": file.get("kind"), "label": file.get("label"),
-            "path": lookup.app_path(file), "size_bytes": file.get("size_bytes"), "width": file.get("width"),
+            "path": lookup.app_path(file), "file_path": _file_path(file, roots), "size_bytes": file.get("size_bytes"), "width": file.get("width"),
             "height": file.get("height"), "duration_s": file.get("duration_s"),
             "is_default": bool(default_id) and file.get("id") == default_id}
 
 
-def _details(found: dict[str, Any]) -> dict[str, Any]:
+def _details(found: dict[str, Any], roots: list[Path]) -> dict[str, Any]:
     references: dict[str, list[dict[str, Any]]] = {}
     for kind in lookup.KINDS:
         field = lookup.DEFAULT_FIELDS.get(kind)
         default_id = found.get(field) if field else None
-        references[kind] = [_file(f, default_id) for f in lookup.media_of(found, kind)]
+        references[kind] = [_file(f, default_id, roots) for f in lookup.media_of(found, kind)]
     return {
         "id": found.get("id"), "name": found.get("name"), "description": found.get("description") or "",
         "created_at": found.get("created_at"), "updated_at": found.get("updated_at"),
@@ -67,7 +74,9 @@ def list_characters() -> dict[str, Any]:
 
     Each entry has `id` (char_...), `name`, `description`, `counts` per kind
     (`image`, `video`, `audio`), and the `default_face` / `default_audio`
-    ({id, label, path}) or null. `path` is the file's /outputs/... app path.
+    ({id, label, path, file_path}) or null. `path` is the file's /outputs/...
+    app path; `file_path` is its absolute path on this computer (null when the
+    file cannot be found), which you can open to look at the file.
 
     Use a character in `generate` references by name or id:
     {kind: "image", character: "Mia"} (default face),
@@ -75,7 +84,10 @@ def list_characters() -> dict[str, Any]:
     {kind: "video" | "audio" | "image", character: "Mia", media: "<label or id>"}.
     Audio is sent to the model as audio; the prompt says what to do with it.
     Next step: `get_character` for every file of one character."""
-    return {"ok": True, "characters": [_summary(c) for c in lookup.fetch_characters(get_client())]}
+    client = get_client()
+    characters = lookup.fetch_characters(client)
+    roots = reference_input.output_folders(client)
+    return {"ok": True, "characters": [_summary(c, roots) for c in characters]}
 
 
 @tool(read_only=True)
@@ -89,8 +101,13 @@ def get_character(character: str) -> dict[str, Any]:
     `updated_at`, `default_face_id`, `default_audio_id` and `references`, the
     files per kind (`image`, `video`, `audio`) in the character's order. Each
     file has `id` (media_...), `kind`, `label`, `path` (its /outputs/... app
-    path), `size_bytes`, `width`, `height`, `duration_s` (null when unknown)
-    and `is_default` (the default face or default audio).
+    path), `file_path` (its absolute path on this computer, null when the
+    file cannot be found), `size_bytes`, `width`, `height`, `duration_s`
+    (null when unknown) and `is_default` (the default face or default audio).
+
+    To see what a reference shows (a face, an outfit, a pose), open its
+    `file_path` with your file or image viewing tool before writing a prompt
+    that relies on it; the /outputs/... `path` is not a file on disk.
 
     Pass a file to `generate` as a reference with the character and the file's
     label or id:
@@ -98,7 +115,9 @@ def get_character(character: str) -> dict[str, Any]:
     {kind: "video", character: "Mia", media: "media_..."}.
     Without `media`, an image is the default face and an audio the default
     audio; video needs `media`."""
-    return {"ok": True, "character": _details(lookup.find_character(get_client(), character))}
+    client = get_client()
+    found = lookup.find_character(client, character)
+    return {"ok": True, "character": _details(found, reference_input.output_folders(client))}
 
 
 def _source(field: str, kind: str, raw: Any, roots: list[Path]) -> Path:
@@ -218,7 +237,7 @@ def create_character(name: str, face: str, description: str = "",
 
     result: dict[str, Any] = {"ok": True, "character_id": character_id, "complete": not failed, "failed": failed}
     try:
-        result["character"] = _details(latest)
+        result["character"] = _details(latest, reference_input.output_folders(client))
     except ToolFailure:
         result["character"] = None  # created, but its record could not be read; get_character shows it
     if failed:
