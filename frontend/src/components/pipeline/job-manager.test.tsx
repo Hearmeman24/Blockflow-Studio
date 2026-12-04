@@ -1,8 +1,9 @@
 /**
- * The floating run-status widget. It appears whenever at least one pipeline
- * runs, stays plastered top right next to the canvas Recenter button with the
- * pipeline name on it, and slides open on hover or keyboard focus to show each
- * running pipeline's current block and its live status.
+ * The floating run-status widget. While at least one pipeline runs it is a
+ * small pill next to the canvas Recenter button counting the running
+ * pipelines; it slides open on hover, keyboard focus or a click that pins it,
+ * showing each running pipeline's name, its current block and the block's
+ * live status.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, act } from '@testing-library/react'
@@ -52,11 +53,13 @@ describe('JobManager', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('shows the running pipeline\'s name plastered on top while a single pipeline runs', () => {
+  it('shows a small pill counting the running pipeline while one runs, closed until opened', () => {
     setup({ tabs: [{ id: 't1', label: 'Car chase' }], runStates: { t1: 'running' } })
-    expect(screen.getByRole('button', { name: 'Car chase' })).toBeInTheDocument()
-    // Closed until hovered or focused.
-    expect(screen.getByRole('button', { name: 'Car chase' })).toHaveAttribute('aria-expanded', 'false')
+    const pill = screen.getByRole('button', { name: '1 pipeline running' })
+    expect(pill).toBeInTheDocument()
+    expect(pill).toHaveAttribute('aria-expanded', 'false')
+    // The pipeline name only becomes reachable in the card that opens on hover.
+    expect(screen.queryByRole('button', { name: /^Car chase\b/ })).toBeNull()
     expect(group()).toBeNull()
   })
 
@@ -68,53 +71,54 @@ describe('JobManager', () => {
     expect(screen.getByRole('button', { name: '2 pipelines running' })).toBeInTheDocument()
   })
 
-  it('slides open on hover with the running block and its status, and closed again on leave', async () => {
+  it('slides open on hover with each pipeline, its running block and status, and closed again on leave', async () => {
     const user = userEvent.setup()
     const { container } = setup({
       tabs: [{ id: 't1', label: 'Car chase' }],
       runStates: { t1: 'running' },
       runtimeInfos: { t1: { runningBlockLabel: 'Text to Image', statusMessage: 'Generating video…' } },
     })
-    const toggle = screen.getByRole('button', { name: 'Car chase' })
+    const pill = screen.getByRole('button', { name: '1 pipeline running' })
 
     await user.hover(container.firstChild as HTMLElement)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(pill).toHaveAttribute('aria-expanded', 'true')
     expect(group()).toBeInTheDocument()
+    expect(screen.getByText('Car chase')).toBeInTheDocument()
     expect(screen.getByText('Text to Image')).toBeInTheDocument()
     expect(screen.getByText('Generating video…')).toBeInTheDocument()
 
     await user.unhover(container.firstChild as HTMLElement)
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(pill).toHaveAttribute('aria-expanded', 'false')
     expect(group()).toBeNull()
   })
 
   it('opens on keyboard focus, not only on hover', async () => {
     const user = userEvent.setup()
     setup({ tabs: [{ id: 't1', label: 'Car chase' }], runStates: { t1: 'running' } })
-    const toggle = screen.getByRole('button', { name: 'Car chase' })
+    const pill = screen.getByRole('button', { name: '1 pipeline running' })
 
     await user.tab()
-    expect(toggle).toHaveFocus()
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(pill).toHaveFocus()
+    expect(pill).toHaveAttribute('aria-expanded', 'true')
     expect(group()).toBeInTheDocument()
   })
 
   it('stays open after a click pins it, and a second click releases it', async () => {
     const user = userEvent.setup()
     const { container } = setup({ tabs: [{ id: 't1', label: 'Car chase' }], runStates: { t1: 'running' } })
-    const toggle = screen.getByRole('button', { name: 'Car chase' })
+    const pill = screen.getByRole('button', { name: '1 pipeline running' })
 
     // The click pins it open; leaving the pointer does not close it.
-    await user.click(toggle)
+    await user.click(pill)
     await user.unhover(container.firstChild as HTMLElement)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(pill).toHaveAttribute('aria-expanded', 'true')
 
-    // A second click unpins. The click re-hovers and re-focuses the toggle, so
+    // A second click unpins. The click re-hovers and re-focuses the pill, so
     // both the pointer and the focus must leave before it closes.
-    await user.click(toggle)
+    await user.click(pill)
     await act(async () => { (document.activeElement as HTMLElement | null)?.blur() })
     await user.unhover(container.firstChild as HTMLElement)
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(pill).toHaveAttribute('aria-expanded', 'false')
     expect(group()).toBeNull()
   })
 
