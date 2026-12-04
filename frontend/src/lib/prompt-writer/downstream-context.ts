@@ -13,7 +13,7 @@
  * The knob set is exactly these two (v1, per the product decision); nothing
  * else about a consumer enters the request.
  */
-import { findModel, getModeSpec, modeName, modelAvailability, providerName } from '@/lib/byok/catalog'
+import { findModel, getModeSpec, modeName, modelAvailability } from '@/lib/byok/catalog'
 import { generationBlockConfig, resolveGenerationSelection } from '@/lib/byok/generation-blocks'
 import { displayValue, type ParamState } from '@/lib/byok/params'
 import type { ProviderCatalog, SettingValue } from '@/lib/byok/types'
@@ -134,21 +134,26 @@ const DURATION_NAME = /duration/i
 const ASPECT_NAME = /aspect/i
 const RATIO_OPTION = /^\d+:\d+$/
 
+/** A control that carries a value: an integer or a select (never a seed). */
+type ValuedControl = Extract<RemoteControl, { default: unknown }>
+
 /**
  * Which of a workflow's controls carries each fact. A control whose name or
  * label says it ("Duration", "aspect ratio") wins; otherwise duration is the
  * first integer control measured in seconds, and aspect ratio the first select
  * offering a "16:9"-style option. First match in the workflow's order.
  */
-export function findDurationControl(controls: readonly RemoteControl[]): RemoteControl | null {
-  return controls.find((c) => DURATION_NAME.test(c.name) || DURATION_NAME.test(c.label))
-    ?? controls.find((c) => c.type === 'integer' && c.unit === 's')
+const named = (re: RegExp) => (c: RemoteControl): c is ValuedControl => c.type !== 'seed' && (re.test(c.name) || re.test(c.label))
+
+export function findDurationControl(controls: readonly RemoteControl[]): ValuedControl | null {
+  return controls.find(named(DURATION_NAME))
+    ?? controls.find((c): c is ValuedControl => c.type === 'integer' && c.unit === 's')
     ?? null
 }
 
-export function findAspectControl(controls: readonly RemoteControl[]): RemoteControl | null {
-  return controls.find((c) => ASPECT_NAME.test(c.name) || ASPECT_NAME.test(c.label))
-    ?? controls.find((c) => c.type === 'select' && c.options.some((o) => RATIO_OPTION.test(o)))
+export function findAspectControl(controls: readonly RemoteControl[]): ValuedControl | null {
+  return controls.find(named(ASPECT_NAME))
+    ?? controls.find((c): c is ValuedControl => c.type === 'select' && c.options.some((o) => RATIO_OPTION.test(o)))
     ?? null
 }
 
@@ -166,7 +171,7 @@ export function computeRemoteFacts(
 ): DownstreamFacts {
   const base = { blockId: consumer.blockId, family: 'remoteComfyui' as const, type: consumer.type, label: consumer.label }
   const { workflowId, settings } = selection
-  const knob = (control: RemoteControl | null, missing: string): KnobState => {
+  const knob = (control: ValuedControl | null, missing: string): KnobState => {
     if (!control) return unavailable(missing)
     const draft = controlDraft(workflowSettings(settings, workflowId ?? ''), control.name)
     const read = readControl(control, draft)

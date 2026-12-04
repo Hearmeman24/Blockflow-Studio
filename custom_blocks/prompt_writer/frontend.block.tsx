@@ -9,6 +9,8 @@ import { PORT_AUDIO, PORT_IMAGE, PORT_TEXT, PORT_VIDEO, type BlockDef } from '@/
 // before the fork restore it (see lib/prompt-writer/config.ts for the mapping).
 // The optional media inputs and `send_media` (lib/prompt-writer/media.ts) were
 // added later; a flow without `send_media` loads with every box unticked.
+// `downstream_context` (lib/prompt-writer/downstream-context.ts) came after
+// that; a flow without it loads with no consumer picked and both facts off.
 export const blockDef: BlockDef = {
   type: 'promptWriter',
   label: 'Prompt Writer',
