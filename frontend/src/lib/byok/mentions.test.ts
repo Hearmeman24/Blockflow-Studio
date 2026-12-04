@@ -187,6 +187,13 @@ describe('mentionSegments', () => {
     expect(out.map((s) => [s.text, s.kind])).toEqual([['Zoë 李 😀 ', null], ['Image1', 'image'], [' ✨ 名前', null]])
   })
 
+  it('marks an in-prompt variable token with its own kind', () => {
+    const mentions = [{ text: '{duration}', kind: 'variable' as const }, { text: 'Image1', kind: 'image' as const }]
+    expect(seg('a {duration} clip with Image1', mentions)).toEqual([
+      ['a ', null], ['{duration}', 'variable'], [' clip with ', null], ['Image1', 'image'],
+    ])
+  })
+
   it('the same text in two badges takes the first kind; empty mention texts are ignored', () => {
     expect(seg('Image1', [m('Image1', 'image'), m('Image1', 'video'), m('')])).toEqual([['Image1', 'image']])
   })

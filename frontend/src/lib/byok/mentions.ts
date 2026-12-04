@@ -95,16 +95,19 @@ export function insertMention(value: string, start: number, end: number, text: s
   return { value: next, caret: before.length + lead.length + text.length }
 }
 
+/** An in-prompt variable token (a downstream fact like `{duration}`), coloured by one fixed accent. */
+export type MentionKind = MediaKind | 'variable'
+
 /** A mention to find in a prompt, and the kind of the reference it names. */
 export interface MentionTarget {
   text: string
-  kind: MediaKind
+  kind: MentionKind
 }
 
 /** One run of a prompt: plain text (`kind` null) or a mention of an attached reference. */
 export interface MentionSegment {
   text: string
-  kind: MediaKind | null
+  kind: MentionKind | null
 }
 
 const WORD_CHAR = /[\p{L}\p{N}_]/u
@@ -125,7 +128,7 @@ function escapeRegExp(text: string): string {
  */
 export function mentionSegments(value: string, mentions: readonly MentionTarget[]): MentionSegment[] {
   if (!value) return []
-  const kinds = new Map<string, MediaKind>()
+  const kinds = new Map<string, MentionKind>()
   for (const m of mentions) if (m.text && !kinds.has(m.text)) kinds.set(m.text, m.kind)
   if (kinds.size === 0) return [{ text: value, kind: null }]
   const alternatives = [...kinds.keys()]

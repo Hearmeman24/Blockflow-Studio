@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type Ref } from 'react'
 import { Textarea } from '@/components/ui/textarea'
 import { kindAccent } from '@/lib/byok/kind-accent'
-import { mentionSegments, type MentionTarget } from '@/lib/byok/mentions'
+import { mentionSegments, type MentionKind, type MentionTarget } from '@/lib/byok/mentions'
 import { cn } from '@/lib/utils'
 
 export interface MentionTextareaProps extends Omit<ComponentProps<'textarea'>, 'value'> {
@@ -36,6 +36,13 @@ const COPIED = [
 ] as const
 
 const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+
+/** The one fixed accent for an in-prompt variable token (`{duration}`), from the semantic `info` token. */
+const VARIABLE_MENTION = 'rounded-sm bg-info/10 text-info'
+
+function mentionClass(kind: MentionKind): string {
+  return kind === 'variable' ? VARIABLE_MENTION : kindAccent(kind).mention
+}
 
 export function MentionTextarea({ value, mentions, className, ref, onScroll, disabled, ...props }: MentionTextareaProps) {
   const area = useRef<HTMLTextAreaElement | null>(null)
@@ -109,7 +116,11 @@ export function MentionTextarea({ value, mentions, className, ref, onScroll, dis
         )}
       >
         {segments.map((segment, i) => (segment.kind
-          ? <span key={i} data-mention-kind={segment.kind} className={kindAccent(segment.kind).mention}>{segment.text}</span>
+          ? (
+            <span key={i} data-mention-kind={segment.kind} className={mentionClass(segment.kind)}>
+              {segment.text}
+            </span>
+          )
           : segment.text))}
         {/* A trailing new line needs something after it to take up its line, as in the textarea. */}
         {value.endsWith('\n') ? ' ' : null}
