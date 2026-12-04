@@ -1,13 +1,16 @@
 /**
  * The two facts the Prompt Writer can learn from its downstream consumers —
  * `{duration}` (video modes) and `{aspect_ratio}` (video and image modes) —
- * resolved from either consumer family:
+ * resolved from one of three consumer families:
  *
  * - a ledger generation block (Text to Video and friends): the catalog's
  *   ModeSpec for the block's saved provider, model and params, exactly like
  *   `lib/byok/downstream-limits.ts` does for media limits;
  * - a Remote ComfyUI block: the labelled workflow's controls, read from the
- *   pod's read-only workflow list, with the user's drafts on top.
+ *   pod's read-only workflow list, with the user's drafts on top;
+ * - any other block that opts in with `contextFacts` on its BlockDef: the two
+ *   facts are read from the block's own session state, with the declared
+ *   defaults when nothing valid is stored.
  *
  * Pure; the hook that finds the consumers is `use-downstream-context.ts`.
  * The knob set is exactly these two (v1, per the product decision); nothing
@@ -17,6 +20,7 @@ import { findModel, getModeSpec, modeName, modelAvailability } from '@/lib/byok/
 import { generationBlockConfig, resolveGenerationSelection } from '@/lib/byok/generation-blocks'
 import { displayValue, type ParamState } from '@/lib/byok/params'
 import type { ProviderCatalog, SettingValue } from '@/lib/byok/types'
+import type { ContextFact } from '@/lib/pipeline/registry'
 import { controlDraft, readControl, workflowSettings } from '@/lib/remote-comfyui/controls'
 import type { RemoteControl, RemoteWorkflow } from '@/lib/remote-comfyui/types'
 
@@ -47,7 +51,7 @@ export interface KnobState {
 
 export interface DownstreamFacts {
   blockId: string
-  family: 'generation' | 'remoteComfyui'
+  family: 'generation' | 'remoteComfyui' | 'declared'
   /** The block type, e.g. "textToVideo" or "remoteComfyui". */
   type: string
   /** The block's own label, or its type's label. */
@@ -200,6 +204,43 @@ export function computeRemoteFacts(
       aspect_ratio: knob(findAspectControl(workflow.controls), `${workflow.title} has no aspect ratio control.`),
     },
   }
+}
+
+// ---- blocks that declare their facts (BlockDef.contextFacts) ----
+
+/**
+ * A consumer that opts in with `contextFacts` on its BlockDef: each knob's
+ * value is read from the block's own session state (`block_<id>_<key>`, then
+ * `path` into the parsed value), falling back to the declared default when
+ * nothing valid is stored. An undeclared knob is unavailable with its reason.
+ */
+export function computeDeclaredFacts(
+  consumer: ContextConsumer,
+  contextFacts: Partial<Record<ContextKnob, ContextFact>>,
+  /** The parsed session value of each declared key, by key name. */
+  stored: Record<string, unknown>,
+): DownstreamFacts {
+  const base = { blockId: consumer.blockId, family: 'declared' as const, type: consumer.type, label: consumer.label }
+  const knob = (name: ContextKnob): KnobState => {
+    const decl = contextFacts[name]
+    const label = CONTEXT_LABELS[name].toLowerCase()
+    if (!decl) return unavailable(`${consumer.label} does not expose ${label}.`)
+    const container = stored[decl.key]
+    const raw = decl.path
+      ? decl.path.split('.').reduce<unknown>(
+        (value, part) => (value && typeof value === 'object' ? (value as Record<string, unknown>)[part] : undefined),
+        container,
+      )
+      : container
+    if (name === 'duration') {
+      if (typeof raw === 'number' && Number.isFinite(raw)) return { available: true, value: raw, auto: false, reason: null }
+    } else if (typeof raw === 'string' && raw !== '') {
+      return { available: true, value: raw, auto: false, reason: null }
+    }
+    if (decl.default !== undefined) return { available: true, value: decl.default, auto: false, reason: null }
+    return unavailable(`${consumer.label} has no ${label} set.`)
+  }
+  return { ...base, summary: null, knobs: { duration: knob('duration'), aspect_ratio: knob('aspect_ratio') } }
 }
 
 // ---- display, substitution and the preamble ----

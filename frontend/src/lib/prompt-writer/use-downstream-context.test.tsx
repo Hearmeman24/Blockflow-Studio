@@ -16,8 +16,39 @@ import { walkBlocks } from '@/lib/pipeline/tree-utils'
 import type { ProviderCatalog } from '@/lib/byok/types'
 import { useSessionState } from '@/lib/use-session-state'
 import type { WorkflowList } from '@/lib/remote-comfyui/types'
+import { PORT_TEXT, PORT_VIDEO, registerBlockDef } from '@/lib/pipeline/registry'
 import { REMOTE_UNREADABLE_REASON, type DownstreamFacts } from './downstream-context'
 import { useDownstreamContext } from './use-downstream-context'
+
+// Two synthetic consumers for the declared-facts family: one declares both
+// knobs (aspect without a default), one declares duration only.
+registerBlockDef({
+  type: 'declaredBlock',
+  label: 'Declared Block',
+  description: '',
+  size: 'md',
+  canStart: false,
+  inputs: [{ name: 'prompt', kind: PORT_TEXT }],
+  outputs: [{ name: 'video', kind: PORT_VIDEO }],
+  configKeys: ['params'],
+  component: () => null,
+  contextFacts: {
+    duration: { key: 'params', path: 'duration', default: 5 },
+    aspect_ratio: { key: 'params', path: 'aspect_ratio' },
+  },
+})
+registerBlockDef({
+  type: 'declaredPartial',
+  label: 'Declared Partial',
+  description: '',
+  size: 'md',
+  canStart: false,
+  inputs: [{ name: 'prompt', kind: PORT_TEXT }],
+  outputs: [{ name: 'video', kind: PORT_VIDEO }],
+  configKeys: ['params'],
+  component: () => null,
+  contextFacts: { duration: { key: 'params', path: 'duration' } },
+})
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -173,5 +204,21 @@ describe('useDownstreamContext', () => {
     await waitFor(() => expect(consumers()).toContain('T2V['))
     const names = consumers()!.split(';').map((s) => s.split('[')[0])
     expect(names).toEqual(['T2V', 'RCC', 'T2I'])
+  })
+
+  it('finds a block that declares its facts and follows its stored params', async () => {
+    renderFlow(
+      [{ type: 'promptWriter' }, { type: 'declaredBlock' }],
+      <Selector index={1} field="params" value={{ duration: 12, resolution: null, aspect_ratio: '4:3', settings: {} }} />,
+    )
+    // Nothing stored yet: the declared default for duration, no default for aspect.
+    await waitFor(() => expect(consumers()).toBe('Declared Block[5|Declared Block has no aspect ratio set.]'))
+    act(() => screen.getByRole('button', { name: 'set params' }).click())
+    await waitFor(() => expect(consumers()).toBe('Declared Block[12|4:3]'))
+  })
+
+  it('an undeclared knob is unavailable with the not-exposed reason', async () => {
+    renderFlow([{ type: 'promptWriter' }, { type: 'declaredPartial' }])
+    await waitFor(() => expect(consumers()).toBe('Declared Partial[Declared Partial has no duration set.|Declared Partial does not expose aspect ratio.]'))
   })
 })

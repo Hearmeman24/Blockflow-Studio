@@ -8,10 +8,12 @@ import { describe, expect, it } from 'vitest'
 import { CATALOG_BOTH, CATALOG_KIE } from '@/lib/byok/__fixtures__'
 import type { ProviderCatalog } from '@/lib/byok/types'
 import type { RemoteControl, RemoteWorkflow } from '@/lib/remote-comfyui/types'
+import type { ContextFact } from '@/lib/pipeline/registry'
 import {
   CONTEXT_KNOBS,
   DEFAULT_DOWNSTREAM_CONTEXT,
   REMOTE_UNREADABLE_REASON,
+  computeDeclaredFacts,
   computeLedgerFacts,
   computeRemoteFacts,
   contextPreamble,
@@ -247,5 +249,50 @@ describe('normalizeDownstreamContext', () => {
 
   it('CONTEXT_KNOBS is exactly the two v1 knobs', () => {
     expect(CONTEXT_KNOBS).toEqual(['duration', 'aspect_ratio'])
+  })
+})
+
+describe('computeDeclaredFacts', () => {
+  const declared = { blockId: 'b3', type: 'vllmOmniH3Video', label: 'vLLM-Omni H3 Video' }
+  const both: Partial<Record<'duration' | 'aspect_ratio', ContextFact>> = {
+    duration: { key: 'params', path: 'duration', default: 5 },
+    aspect_ratio: { key: 'params', path: 'aspect_ratio', default: '16:9' },
+  }
+
+  it('reads the stored values, defaulting what is unset', () => {
+    const facts = computeDeclaredFacts(declared, both, { params: { duration: 12, aspect_ratio: '4:3' } })
+    expect(facts.family).toBe('declared')
+    expect(facts.summary).toBeNull()
+    expect(facts.knobs.duration).toEqual({ available: true, value: 12, auto: false, reason: null })
+    expect(facts.knobs.aspect_ratio).toEqual({ available: true, value: '4:3', auto: false, reason: null })
+    // Nothing stored: the declared defaults.
+    const defaults = computeDeclaredFacts(declared, both, {})
+    expect(defaults.knobs.duration.value).toBe(5)
+    expect(defaults.knobs.aspect_ratio.value).toBe('16:9')
+  })
+
+  it('a fact with no stored value and no declared default is unavailable with its reason', () => {
+    const facts = computeDeclaredFacts(declared, { duration: { key: 'params', path: 'duration' } }, {})
+    expect(facts.knobs.duration.available).toBe(false)
+    expect(facts.knobs.duration.reason).toBe('vLLM-Omni H3 Video has no duration set.')
+  })
+
+  it('an undeclared knob says the block does not expose it', () => {
+    const facts = computeDeclaredFacts(declared, { duration: { key: 'params', path: 'duration', default: 5 } }, {})
+    expect(facts.knobs.duration.value).toBe(5)
+    expect(facts.knobs.aspect_ratio.available).toBe(false)
+    expect(facts.knobs.aspect_ratio.reason).toBe('vLLM-Omni H3 Video does not expose aspect ratio.')
+  })
+
+  it('a stored value of the wrong type falls back to the declared default', () => {
+    const facts = computeDeclaredFacts(declared, both, { params: { duration: 'twelve', aspect_ratio: 16 } })
+    expect(facts.knobs.duration.value).toBe(5)
+    expect(facts.knobs.aspect_ratio.value).toBe('16:9')
+  })
+
+  it('a dotted path walks into the stored value', () => {
+    const facts = computeDeclaredFacts(declared, { duration: { key: 'params', path: 'settings.clip.duration' } },
+      { params: { settings: { clip: { duration: 8 } } } })
+    expect(facts.knobs.duration).toEqual({ available: true, value: 8, auto: false, reason: null })
   })
 })
