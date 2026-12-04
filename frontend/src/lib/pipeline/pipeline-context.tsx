@@ -773,6 +773,9 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     outputHintsRef.current = outputHints
   }, [outputHints])
 
+  // The block the job manager shows for this tab while it runs.
+  const runningInfoRef = useRef<{ blockId: string; label: string } | null>(null)
+
   useEffect(() => {
     savePipelineRuntime(tabId, {
       blockStates: Array.from(blockStates.entries()),
@@ -1158,8 +1161,13 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       blockStatesRef.current = next
       setBlockStates(next)
       persistRuntimeSnapshot(next)
+      // The job manager shows the running block's live status message.
+      const running = runningInfoRef.current
+      if (running?.blockId === blockId) {
+        setTabRuntimeInfo(tabId, { runningBlockLabel: running.label, statusMessage: message })
+      }
     },
-    [persistRuntimeSnapshot],
+    [persistRuntimeSnapshot, setTabRuntimeInfo, tabId],
   )
 
   const setBlockSource = useCallback(
@@ -1312,6 +1320,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     dispatchRun({ type: 'cancel' })
     // A running run marks the blocks it interrupts itself; a resume has no runner.
     if (phase.kind === 'resuming') endLeftoverRunningBlocks('cancelled')
+    runningInfoRef.current = null
     setTabRuntimeInfo(tabId, {})
   }, [dispatchRun, endLeftoverRunningBlocks, setTabRuntimeInfo, tabId])
 
@@ -1642,7 +1651,9 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         dispatchRun({ type: 'blockStarted', runId, blockId: block.id })
         writeStatus(block.id, 'running')
         const blockDef_ = getNodeType(block.type)
-        setTabRuntimeInfo(tabId, { runningBlockLabel: block.label || blockDef_?.label || block.type })
+        const runningLabel = block.label || blockDef_?.label || block.type
+        runningInfoRef.current = { blockId: block.id, label: runningLabel }
+        setTabRuntimeInfo(tabId, { runningBlockLabel: runningLabel })
 
         const executeFn = executeFns.current.get(block.id)
         const freshInputs = resolveRunInputs(block.id, blockStatesRef.current)
@@ -1776,6 +1787,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       // A run cancelled and replaced by a newer one leaves that run's state alone.
       if (ownsStates()) {
         setIterationStates(new Map())
+        runningInfoRef.current = null
         setTabRuntimeInfo(tabId, {})
       }
       dispatchRun({ type: 'finished', runId, outcome: hadError ? 'failed' : 'completed' })

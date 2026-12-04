@@ -173,6 +173,25 @@ describe('one run phase per tab', () => {
     expect(persistedRuntime(tab)).toMatchObject({ isRunning: false, runningBlockId: null })
   })
 
+  it('publishes the running block and its live status message for the job manager', async () => {
+    const [tab] = renderTabs([{ blocks: [{ type: 'lc_gen' }] }])
+    const [gen] = blockIds(tab)
+    const done = startRun(tab)
+    await isWaiting(gen)
+    expect(tabs().tabRuntimeInfos[tab]).toMatchObject({ runningBlockLabel: 'Gen' })
+
+    act(() => { api(tab).setBlockStatusMessage(gen, 'Generating video…') })
+    expect(tabs().tabRuntimeInfos[tab]).toMatchObject({
+      runningBlockLabel: 'Gen',
+      statusMessage: 'Generating video…',
+    })
+
+    await release(gen)
+    await act(async () => { await done })
+    // The run ended: nothing is published for a tab that is not running.
+    expect(tabs().tabRuntimeInfos[tab]).toEqual({})
+  })
+
   it('cancel aborts the signal the running block was given, and the run ends in done', async () => {
     const [tab] = renderTabs([{ blocks: [{ type: 'lc_gen' }] }])
     const [gen] = blockIds(tab)
