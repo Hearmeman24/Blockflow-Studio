@@ -276,19 +276,6 @@ export function substituteContextTokens(
   return next
 }
 
-/**
- * The delimited preamble the run appends to the user prompt for the switched-on
- * facts the consumer can provide; null when there are none.
- */
-export function contextPreamble(facts: DownstreamFacts | null, on: Record<ContextKnob, boolean>): string | null {
-  if (!facts) return null
-  const lines = CONTEXT_KNOBS
-    .filter((knob) => on[knob] && facts.knobs[knob].available)
-    .map((knob) => `- ${CONTEXT_LABELS[knob]}: ${knobSubstitution(knob, facts.knobs[knob])}`)
-  if (lines.length === 0) return null
-  return `\n\n[Downstream generation settings]\n${lines.join('\n')}\nWrite content that fits these limits.`
-}
-
 /** What the saved result was written for: the consumer and both effective values, for the "Out of date" badge. */
 export function contextSignature(facts: DownstreamFacts | null): string {
   if (!facts) return 'none'
@@ -297,28 +284,23 @@ export function contextSignature(facts: DownstreamFacts | null): string {
 
 // ---- the saved state (config key `downstream_context`) ----
 
+/**
+ * The saved `downstream_context` config key: which downstream consumer the
+ * tokens resolve against. No pick is stored until the user makes one (or, with
+ * a single consumer, none is needed).
+ */
 export interface DownstreamContextState {
   /** The picked consumer's block id; null until the user picks one (or with a single consumer, whose knobs show anyway). */
   consumer: string | null
-  /** Which facts the run appends to the request. Default off: nothing enters unless the user switches it on. */
-  facts: Record<ContextKnob, boolean>
 }
 
 export const DEFAULT_DOWNSTREAM_CONTEXT: DownstreamContextState = Object.freeze({
   consumer: null,
-  facts: Object.freeze({ duration: false, aspect_ratio: false }),
 }) as DownstreamContextState
 
-/** Any saved `downstream_context` value (current, missing or garbage) to valid state. */
+/** Any saved `downstream_context` value (current, missing, or a pre-tokens-only shape) to valid state. */
 export function normalizeDownstreamContext(raw: unknown): DownstreamContextState {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_DOWNSTREAM_CONTEXT, facts: { ...DEFAULT_DOWNSTREAM_CONTEXT.facts } }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_DOWNSTREAM_CONTEXT }
   const r = raw as Record<string, unknown>
-  const facts = r.facts && typeof r.facts === 'object' && !Array.isArray(r.facts) ? (r.facts as Record<string, unknown>) : {}
-  return {
-    consumer: typeof r.consumer === 'string' && r.consumer ? r.consumer : null,
-    facts: {
-      duration: facts.duration === true,
-      aspect_ratio: facts.aspect_ratio === true,
-    },
-  }
+  return { consumer: typeof r.consumer === 'string' && r.consumer ? r.consumer : null }
 }

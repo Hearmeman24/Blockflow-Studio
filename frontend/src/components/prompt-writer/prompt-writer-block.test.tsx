@@ -1132,20 +1132,23 @@ function renderBlockInFlow(blocks: unknown[]) {
 const savedContext = (id: string) => JSON.parse(localStorage.getItem(`block_${id}_downstream_context`) ?? 'null')
 
 describe('downstream context', () => {
-  it('shows a one-line empty state with no downstream consumer', async () => {
-    renderBlockInFlow([{ type: 'promptWriter' }])
-    expect(await screen.findByTestId('downstream-context')).toHaveTextContent(/No downstream generation block/)
+  it('a single consumer: badges above the prompt, no picker row, no saved pick', async () => {
+    const { writerId } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToVideo' }])
+    await screen.findByRole('button', { name: 'Insert {duration} in the prompt' })
+    // One consumer needs no pick: the section row is gone entirely (tokens only).
+    expect(screen.queryByTestId('downstream-context')).toBeNull()
+    expect(savedContext(writerId())).toEqual({ consumer: null })
   })
 
-  it('a single consumer: its knob rows show directly, switches default off, and persist with the flow', async () => {
-    const { user, writerId } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToVideo' }])
-    const section = await screen.findByTestId('downstream-context')
-    expect(within(section).getByRole('switch', { name: 'Duration · 5 s' })).not.toBeChecked()
-    expect(within(section).getByRole('switch', { name: 'Aspect ratio · 16:9' })).not.toBeChecked()
-    // Persisted with the defaults from the first render, like every other config key.
-    expect(savedContext(writerId())).toEqual({ consumer: null, facts: { duration: false, aspect_ratio: false } })
-    await user.click(within(section).getByRole('switch', { name: 'Duration · 5 s' }))
-    expect(savedContext(writerId())).toEqual({ consumer: null, facts: { duration: true, aspect_ratio: false } })
+  it('no downstream consumer: no picker row, and a token in the idea warns', async () => {
+    const { warnings } = renderBlockInFlow([{ type: 'promptWriter' }])
+    await screen.findByRole('button', { name: 'Re-check' })
+    fireEvent.change(screen.getByLabelText('User Prompt'), { target: { value: 'a {duration} clip' } })
+    expect(screen.queryByTestId('downstream-context')).toBeNull()
+    await waitFor(() => expect(warnings()).toContainEqual({
+      id: 'context-none',
+      message: 'No downstream generation block: the tokens stay literal.',
+    }))
   })
 
   it('badges for the available knobs sit above the prompt and insert their tokens at the caret', async () => {
@@ -1164,61 +1167,70 @@ describe('downstream context', () => {
     expect(screen.getByTestId('mention-highlight').querySelector('[data-mention-kind="variable"]')).not.toBeNull()
   })
 
-  it('multiple consumers: a picker, and no rows until one is picked', async () => {
+  it('multiple consumers: a picker row, no badges until one is picked, and the pick persists', async () => {
     const { user, writerId, idOf } = renderBlockInFlow([
       { type: 'promptWriter' },
       { type: 'textToVideo', label: 'T2V' },
       { type: 'textToImage', label: 'T2I' },
     ])
-    const section = await screen.findByTestId('downstream-context')
-    expect(within(section).getByText('Pick a downstream block.')).toBeInTheDocument()
-    expect(within(section).queryByRole('switch')).toBeNull()
-    await user.click(within(section).getByRole('button', { name: 'T2I' }))
-    expect(savedContext(writerId())).toMatchObject({ consumer: idOf('textToImage') })
-    // The image model has no duration control: its switch is disabled with the reason.
-    expect(within(section).getByRole('switch', { name: 'Duration' })).toBeDisabled()
-    expect(within(section).getByText('Seedream 5 Pro has no duration control.')).toBeInTheDocument()
-    expect(within(section).getByRole('switch', { name: 'Aspect ratio · 1:1' })).toBeInTheDocument()
+    const picker = await screen.findByTestId('downstream-context')
+    expect(within(picker).getByText('Pick a downstream block.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Insert {duration} in the prompt' })).toBeNull()
+    await user.click(within(picker).getByRole('button', { name: 'T2I' }))
+    expect(savedContext(writerId())).toEqual({ consumer: idOf('textToImage') })
+    // The image model has no duration control: no badge for it, one for the aspect ratio.
+    expect(screen.queryByRole('button', { name: 'Insert {duration} in the prompt' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Insert {aspect_ratio} in the prompt' })).toHaveTextContent('Aspect ratio · 1:1')
   })
 
-  it('execute substitutes the tokens and appends the preamble with only the switched-on facts', async () => {
+  it('an unpicked pair: a token in the idea warns until a consumer is picked', async () => {
+    const { warnings } = renderBlockInFlow([
+      { type: 'promptWriter' },
+      { type: 'textToVideo', label: 'T2V' },
+      { type: 'textToImage', label: 'T2I' },
+    ])
+    await screen.findByRole('button', { name: 'Re-check' })
+    fireEvent.change(screen.getByLabelText('User Prompt'), { target: { value: 'a {duration} clip' } })
+    await waitFor(() => expect(warnings()).toContainEqual({
+      id: 'context-pick',
+      message: 'Pick a downstream block, or the tokens stay literal.',
+    }))
+  })
+
+  it('execute substitutes the tokens; nothing else is appended', async () => {
     const { user, run } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToVideo' }])
     await chooseModel(user, 'Anthropic')
-    const section = await screen.findByTestId('downstream-context')
-    await user.click(within(section).getByRole('switch', { name: 'Duration · 5 s' }))
+    await screen.findByRole('button', { name: 'Insert {duration} in the prompt' })
     // fireEvent, not userEvent.type: `{duration}` is keyboard-command syntax there.
     fireEvent.change(screen.getByLabelText('User Prompt'), { target: { value: 'a {duration} clip in {aspect_ratio} and {steps}' } })
     await run()
-    expect(generateBodies()[0].input).toBe(
-      'a 5 seconds clip in 16:9 and {steps}' +
-      '\n\n[Downstream generation settings]\n- Duration: 5 seconds\nWrite content that fits these limits.',
-    )
+    expect(generateBodies()[0].input).toBe('a 5 seconds clip in 16:9 and {steps}')
   })
 
-  it('a token the consumer cannot provide stays literal and warns in the header', async () => {
+  it('a token the consumer cannot provide stays literal and warns with the reason', async () => {
     const { user, run, warnings } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToImage' }])
     await chooseModel(user, 'Anthropic')
-    await screen.findByTestId('downstream-context')
-    // The image model has no duration: no badge for it, but one for the aspect ratio.
+    await screen.findByRole('button', { name: 'Insert {aspect_ratio} in the prompt' })
     expect(screen.queryByRole('button', { name: 'Insert {duration} in the prompt' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Insert {aspect_ratio} in the prompt' })).toHaveTextContent('Aspect ratio · 1:1')
     fireEvent.change(screen.getByLabelText('User Prompt'), { target: { value: 'a {duration} image' } })
     await run()
     expect(generateBodies()[0].input).toBe('a {duration} image')
-    expect(warnings()).toContainEqual({ id: 'context-duration', message: '{duration} is not available on Text to Image.' })
+    expect(warnings()).toContainEqual({
+      id: 'context-duration',
+      message: '{duration} stays literal: Seedream 5 Pro has no duration control.',
+    })
   })
 
   it('a Remote ComfyUI consumer whose workflow list could not be read warns with that reason', async () => {
     backend.workflows = null
     const { warnings } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'remoteComfyui' }])
-    await screen.findByTestId('downstream-context')
     await waitFor(() => expect(warnings()).toContainEqual({ id: 'context-workflows', message: 'Could not read the workflow list from the pod.' }))
   })
 
   it('a result written before a downstream setting changed is Out of date', async () => {
     const { user, run, idOf } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToVideo' }])
     await chooseModel(user, 'Anthropic')
-    await screen.findByTestId('downstream-context')
+    await screen.findByRole('button', { name: 'Insert {duration} in the prompt' })
     await typeIdea(user, 'a fox')
     await run()
     expect(within(screen.getByTestId('run-status')).getByText('Done')).toBeInTheDocument()
@@ -1232,17 +1244,20 @@ describe('downstream context', () => {
     expect(within(status).getByText('Written for an earlier user prompt or an earlier downstream setting.')).toBeInTheDocument()
   })
 
-  it('round-trips the pick and the switches through flow export and import', async () => {
+  it('round-trips the pick through flow export and import', async () => {
     if (!getBlockDef('promptWriter')) registerBlockDef(blockDef)
-    const { user, writerId } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToVideo', label: 'T2V' }, { type: 'textToImage', label: 'T2I' }])
-    const section = await screen.findByTestId('downstream-context')
-    await user.click(within(section).getByRole('button', { name: 'T2I' }))
-    await user.click(within(section).getByRole('switch', { name: 'Aspect ratio · 1:1' }))
+    const { user, writerId, idOf } = renderBlockInFlow([
+      { type: 'promptWriter' },
+      { type: 'textToVideo', label: 'T2V' },
+      { type: 'textToImage', label: 'T2I' },
+    ])
+    const picker = await screen.findByTestId('downstream-context')
+    await user.click(within(picker).getByRole('button', { name: 'T2I' }))
     const flow = exportFlow({ id: 'p', blocks: [{ id: writerId(), type: 'promptWriter' }] }, 'RT')
     const imported = importFlowWithReport(JSON.parse(JSON.stringify(flow)))
     if (!imported.ok) throw new Error(imported.error)
     expect(imported.pipeline.blocks[0]).toMatchObject({ type: 'promptWriter' })
     const stored = JSON.parse(localStorage.getItem(`block_${imported.pipeline.blocks[0].id}_downstream_context`) ?? 'null')
-    expect(stored).toMatchObject({ facts: { aspect_ratio: true } })
+    expect(stored).toEqual({ consumer: idOf('textToImage') })
   })
 })
