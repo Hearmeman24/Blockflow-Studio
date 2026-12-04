@@ -98,6 +98,12 @@ describe('MentionTextarea', () => {
     expect(coloured()).toEqual([['Image1', 'image'], ['Video1', 'video']])
   })
 
+  it('colours an in-prompt variable token with the one fixed variable accent', () => {
+    render(<Controlled initial="a {duration} clip" mentions={[{ text: '{duration}', kind: 'variable' }]} />)
+    expect(coloured()).toEqual([['{duration}', 'variable']])
+    expect(layer().querySelector('[data-mention-kind]')!.className).toBe('rounded-sm bg-info/10 text-info')
+  })
+
   it('colours nothing when no reference is attached', () => {
     render(<Controlled initial="Image1 and Video1" mentions={[]} />)
     expect(coloured()).toEqual([])

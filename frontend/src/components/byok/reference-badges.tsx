@@ -3,18 +3,17 @@
 /**
  * The files a block receives, as badges above its prompt, and the hook that
  * puts a badge's mention at the prompt's caret. Used by the generation blocks
- * and Remote ComfyUI. A badge without a mention, or in a row without
- * `onInsert`, only shows its file.
+ * and Remote ComfyUI, and by the Prompt Writer for its in-prompt variable
+ * tokens. A badge without a mention, or in a row without `onInsert`, only
+ * shows its file.
  */
 import { useEffect, useRef } from 'react'
-import { Film, Image as ImageIcon, Music } from 'lucide-react'
+import { Braces, Film, Image as ImageIcon, Music } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { BADGE_CHIP, VARIABLE_CHIP } from '@/lib/chips'
 import { kindAccent } from '@/lib/byok/kind-accent'
-import { insertMention, type ReferenceBadge } from '@/lib/byok/mentions'
-import type { MediaKind } from '@/lib/byok/types'
+import { insertMention, type MentionKind, type ReferenceBadge } from '@/lib/byok/mentions'
 import { cn } from '@/lib/utils'
-
-const SHAPE = 'h-6 gap-1 rounded-full pr-2 pl-0.5 text-2xs font-normal'
 
 export function ReferenceBadges({ badges, onInsert }: {
   badges: readonly ReferenceBadge[]
@@ -35,14 +34,14 @@ export function ReferenceBadges({ badges, onInsert }: {
           variant="outline"
           size="xs"
           title={badge.text}
-          aria-label={`Insert reference to ${badge.label}`}
+          aria-label={badge.kind === 'variable' ? `Insert ${badge.text} in the prompt` : `Insert reference to ${badge.label}`}
           onClick={() => onInsert(badge.text)}
-          className={SHAPE}
+          className={BADGE_CHIP}
         >
           <BadgeContent badge={badge} />
         </Button>
       ) : (
-        <span key={badge.key} className={cn('border-border inline-flex items-center border', SHAPE)}>
+        <span key={badge.key} className={cn('border-border inline-flex items-center border', BADGE_CHIP)}>
           <BadgeContent badge={badge} />
         </span>
       )))}
@@ -57,7 +56,10 @@ function BadgeContent({ badge }: { badge: ReferenceBadge }) {
         // eslint-disable-next-line @next/next/no-img-element
         <img src={badge.thumbnail} alt="" className="size-5 rounded-full object-cover" />
       ) : (
-        <span aria-hidden className={cn('flex size-5 items-center justify-center rounded-full', kindAccent(badge.kind).chip)}>
+        <span
+          aria-hidden
+          className={cn('flex size-5 items-center justify-center rounded-full', badge.kind === 'variable' ? VARIABLE_CHIP : kindAccent(badge.kind).chip)}
+        >
           <BadgeIcon kind={badge.kind} />
         </span>
       )}
@@ -66,8 +68,8 @@ function BadgeContent({ badge }: { badge: ReferenceBadge }) {
   )
 }
 
-function BadgeIcon({ kind }: { kind: MediaKind }) {
-  const Icon = kind === 'video' ? Film : kind === 'audio' ? Music : ImageIcon
+function BadgeIcon({ kind }: { kind: MentionKind }) {
+  const Icon = kind === 'video' ? Film : kind === 'audio' ? Music : kind === 'variable' ? Braces : ImageIcon
   return <Icon className="size-3" />
 }
 

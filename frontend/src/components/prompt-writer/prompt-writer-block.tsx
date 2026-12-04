@@ -25,8 +25,26 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { abortError } from '@/lib/abort'
+import { CHIP_CLASS } from '@/lib/chips'
 import { copyText } from '@/lib/clipboard'
+import { MentionTextarea } from '@/components/byok/mention-textarea'
+import { ReferenceBadges, useMentionInsert } from '@/components/byok/reference-badges'
+import type { MentionTarget, ReferenceBadge } from '@/lib/byok/mentions'
 import { generateWithWriter } from '@/lib/prompt-writer/api'
+import {
+  CONTEXT_KNOBS,
+  CONTEXT_LABELS,
+  CONTEXT_TOKENS,
+  DEFAULT_DOWNSTREAM_CONTEXT,
+  REMOTE_UNREADABLE_REASON,
+  contextPreamble,
+  contextSignature,
+  knobDisplay,
+  normalizeDownstreamContext,
+  substituteContextTokens,
+  type ContextKnob,
+} from '@/lib/prompt-writer/downstream-context'
+import { useDownstreamContext } from '@/lib/prompt-writer/use-downstream-context'
 import {
   MAX_TOKENS_RANGE,
   MODE_LABELS,
@@ -56,10 +74,12 @@ import {
 } from '@/lib/prompt-writer/types'
 import { matchingTemplate, templatesForMode } from '@/lib/prompt-writer/templates'
 import { useWriterProviders } from '@/lib/prompt-writer/use-writer-providers'
-import type { BlockComponentProps } from '@/lib/pipeline/registry'
+import { useHeaderWarnings } from '@/lib/pipeline/use-header-warnings'
+import type { BlockComponentProps, BlockWarning } from '@/lib/pipeline/registry'
 import type { BlockStatus } from '@/lib/status'
 import { useSessionState } from '@/lib/use-session-state'
 import { cn } from '@/lib/utils'
+import { DownstreamContextSection } from './downstream-context-section'
 import { WriterModelField } from './writer-model-field'
 import { WriterProviderSelect } from './writer-provider-select'
 
@@ -68,8 +88,8 @@ export const PROMPT_OUTPUT_PORT = 'prompt'
 type RunState =
   | { status: 'idle' }
   | { status: 'running'; provider: string }
-  /** `idea` is the user prompt the result was written for. */
-  | { status: 'success'; message: string; idea: string }
+  /** `idea` is the user prompt the result was written for; `context` the downstream facts it was written with. */
+  | { status: 'success'; message: string; idea: string; context: string }
   | { status: 'cancelled' }
   | { status: 'error'; kind: WriterErrorKind; message: string }
 
@@ -129,11 +149,13 @@ export function PromptWriterBlock({
   setOutput,
   registerExecute,
   setStatusMessage,
+  setHeaderWarnings,
   hasUpstreamProducer,
 }: BlockComponentProps) {
   const prefix = `block_${blockId}_`
   const [rawSettings, setRawSettings] = useSessionState<unknown>(`${prefix}local_settings`, null)
   const [rawSend, setRawSend] = useSessionState<unknown>(`${prefix}${SEND_MEDIA_KEY}`, DEFAULT_SEND_MEDIA)
+  const [rawContext, setRawContext] = useSessionState<unknown>(`${prefix}downstream_context`, DEFAULT_DOWNSTREAM_CONTEXT)
   const [idea, setIdea] = useSessionState<string>(`${prefix}user_prompt`, '')
   const [result, setResult] = useSessionState<string>(`${prefix}output`, '')
   const [run, setRun] = useState<RunState>({ status: 'idle' })
@@ -169,6 +191,59 @@ export function PromptWriterBlock({
   const toggleKind = (kind: WriterMediaKind, on: boolean) =>
     setRawSend((prev: unknown) => ({ ...normalizeSendMedia(prev), [kind]: on }))
 
+  // ---- Downstream context: the two facts the writer's consumers would use ----
+  const context = useMemo(() => normalizeDownstreamContext(rawContext), [rawContext])
+  const downstream = useDownstreamContext(blockId)
+  /** The consumer the facts come from: the picked one, or the only one (never auto-picked among several). */
+  const picked = context.consumer
+    ? downstream.consumers.find((c) => c.blockId === context.consumer) ?? null
+    : downstream.consumers.length === 1 ? downstream.consumers[0] : null
+  const contextSig = contextSignature(picked)
+  const updateContext = (patch: { consumer?: string | null; facts?: Partial<Record<ContextKnob, boolean>> }) =>
+    setRawContext((prev: unknown) => {
+      const base = normalizeDownstreamContext(prev)
+      return {
+        consumer: patch.consumer !== undefined ? patch.consumer : base.consumer,
+        facts: { ...base.facts, ...patch.facts },
+      }
+    })
+
+  // Tokens the picked consumer cannot provide warn in the header; a pod whose
+  // workflow list could not be read gets that one reason instead of two.
+  const warnings: BlockWarning[] = []
+  if (picked) {
+    if (picked.family === 'remoteComfyui' && downstream.workflows?.kind === 'error') {
+      warnings.push({ id: 'context-workflows', message: REMOTE_UNREADABLE_REASON })
+    } else {
+      for (const knob of CONTEXT_KNOBS) {
+        if (ideaText.includes(CONTEXT_TOKENS[knob]) && !picked.knobs[knob].available) {
+          warnings.push({ id: `context-${knob}`, message: `${CONTEXT_TOKENS[knob]} is not available on ${picked.label}.` })
+        }
+      }
+    }
+  }
+  useHeaderWarnings(setHeaderWarnings, warnings)
+
+  // The user prompt is a MentionTextarea so inserted tokens ({duration},
+  // {aspect_ratio}) are coloured; the badges above it insert at its caret.
+  const { area: ideaArea, insert: insertToken, onFocus: onIdeaFocus } = useMentionInsert(ideaText, setIdea)
+  const variableMentions = useMemo<MentionTarget[]>(
+    () => CONTEXT_KNOBS.map((knob) => ({ text: CONTEXT_TOKENS[knob], kind: 'variable' })),
+    [],
+  )
+  // One badge per available knob of the picked consumer, labelled with its
+  // effective value; unavailable knobs get no badge (the section's disabled
+  // switch row keeps their reason).
+  const contextBadges = useMemo<ReferenceBadge[]>(() => {
+    if (!picked) return []
+    return CONTEXT_KNOBS.filter((knob) => picked.knobs[knob].available).map((knob) => ({
+      key: `variable-${knob}`,
+      kind: 'variable',
+      label: `${CONTEXT_LABELS[knob]} · ${knobDisplay(knob, picked.knobs[knob])}`,
+      text: CONTEXT_TOKENS[knob],
+    }))
+  }, [picked])
+
   useEffect(() => {
     /** End the run: show `next`, and settle the way the runner's status for it says. */
     const settle = (next: RunState, err?: unknown) => {
@@ -178,7 +253,7 @@ export function PromptWriterBlock({
     registerExecute(async (freshInputs, signal) => {
       if (settings.keep_result && resultText.trim()) {
         setOutput(PROMPT_OUTPUT_PORT, resultText)
-        settle({ status: 'success', message: 'Kept the existing result.', idea: ideaText })
+        settle({ status: 'success', message: 'Kept the existing result.', idea: ideaText, context: contextSig })
         return
       }
       try {
@@ -205,10 +280,13 @@ export function PromptWriterBlock({
         }
         setRun({ status: 'running', provider: current?.label ?? providerId })
         setStatusMessage('Writing the prompt…')
+        // The idea with its downstream tokens substituted (unknown tokens stay
+        // literal), plus the preamble for the switched-on facts only.
+        const preamble = contextPreamble(picked, context.facts)
         const res = await generateWithWriter({
           provider: providerId,
           model: model.trim(),
-          input: ideaText,
+          input: substituteContextTokens(ideaText, picked?.knobs ?? {}) + (preamble ?? ''),
           system_prompt: activeSystemPrompt(settings),
           // The backend drops these for servers with their own sampling settings too.
           ...(ownSampling ? {} : { temperature: settings.temperature, max_tokens: settings.max_tokens }),
@@ -217,7 +295,7 @@ export function PromptWriterBlock({
         if (!res.ok) throw new WriterRunError(res.kind, res.message)
         setResult(res.text)
         setOutput(PROMPT_OUTPUT_PORT, res.text)
-        settle({ status: 'success', message: `Written by ${current?.label ?? providerId}.`, idea: ideaText })
+        settle({ status: 'success', message: `Written by ${current?.label ?? providerId}.`, idea: ideaText, context: contextSig })
       } catch (err) {
         if (isAbort(err, signal)) settle({ status: 'cancelled' }, err)
         const kind = err instanceof WriterRunError ? err.kind : 'provider_failure'
@@ -310,9 +388,13 @@ export function PromptWriterBlock({
         htmlFor={ideaId}
         action={<PromptLibraryButton type="user" value={ideaText} onChange={setIdea} />}
       >
-        <Textarea
+        <ReferenceBadges badges={contextBadges} onInsert={insertToken} />
+        <MentionTextarea
+          ref={ideaArea}
           id={ideaId}
           value={ideaText}
+          mentions={variableMentions}
+          onFocus={onIdeaFocus}
           onChange={(e) => setIdea(e.target.value)}
           placeholder={settings.mode === 'image'
             ? 'A short idea for the image, e.g. a lighthouse keeper at dawn, 1970s film look'
@@ -320,6 +402,15 @@ export function PromptWriterBlock({
           className="min-h-16 resize-y text-xs"
         />
       </BlockField>
+
+      <DownstreamContextSection
+        consumers={downstream.consumers}
+        loading={downstream.loading}
+        workflows={downstream.workflows}
+        context={context}
+        onPick={(consumerId) => updateContext({ consumer: consumerId })}
+        onFact={(knob, on) => updateContext({ facts: { [knob]: on } })}
+      />
 
       {!nothingAvailable && (
         <StyleSettings
@@ -338,7 +429,7 @@ export function PromptWriterBlock({
         onKeepChange={(keep) => update({ keep_result: keep })}
       />
 
-      <RunStatus run={run} idea={ideaText} onRecheck={() => void state.recheck()} />
+      <RunStatus run={run} idea={ideaText} context={contextSig} onRecheck={() => void state.recheck()} />
     </div>
   )
 }
@@ -434,8 +525,6 @@ function SendMediaGroup({ blockId, kinds, counts, send, onToggle }: {
   )
 }
 
-const CHIP = 'h-6 gap-1 rounded-full px-2 text-2xs font-normal'
-
 function StyleSettings({ settings, onChange, onSystemChange, samplingPlace }: {
   settings: WriterSettings
   onChange: (patch: Partial<WriterSettings>) => void
@@ -461,7 +550,7 @@ function StyleSettings({ settings, onChange, onSystemChange, samplingPlace }: {
       <div role="toolbar" aria-label="Writer settings" className="flex min-w-0 flex-wrap gap-1">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" size="xs" className={CHIP} aria-label={`Style: ${MODE_LABELS[settings.mode]}`}>
+            <Button type="button" variant="outline" size="xs" className={CHIP_CLASS} aria-label={`Style: ${MODE_LABELS[settings.mode]}`}>
               <SlidersHorizontal aria-hidden className="size-3" />
               {MODE_LABELS[settings.mode]}
             </Button>
@@ -545,7 +634,7 @@ function NumberChip({ label, icon, value, step, whole, range, onChange }: {
   return (
     <Popover onOpenChange={(o) => { if (o) { setDraft(String(value)); setInvalid(false) } }}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="xs" className={CHIP} aria-label={`${label}: ${value}`}>
+        <Button type="button" variant="outline" size="xs" className={CHIP_CLASS} aria-label={`${label}: ${value}`}>
           {icon}
           {value}
         </Button>
@@ -618,10 +707,10 @@ function ResultField({ id, value, onChange, keep, onKeepChange }: {
   )
 }
 
-function RunStatus({ run, idea, onRecheck }: { run: RunState; idea: string; onRecheck: () => void }) {
+function RunStatus({ run, idea, context, onRecheck }: { run: RunState; idea: string; context: string; onRecheck: () => void }) {
   if (run.status === 'idle') return null
-  // The user prompt changed since: the result shown was written for another one.
-  const stale = run.status === 'success' && run.idea !== idea
+  // The user prompt or a downstream setting changed since: the result shown was written for another.
+  const stale = run.status === 'success' && (run.idea !== idea || run.context !== context)
   return (
     <div role="status" aria-live="polite" className="space-y-1.5" data-testid="run-status">
       {run.status === 'running' && (
@@ -639,7 +728,7 @@ function RunStatus({ run, idea, onRecheck }: { run: RunState; idea: string; onRe
       {stale && (
         <div className="flex items-center gap-2">
           <StatusBadge variant="neutral">Out of date</StatusBadge>
-          <span className="text-muted-foreground truncate text-3xs">Written for an earlier user prompt.</span>
+          <span className="text-muted-foreground truncate text-3xs">Written for an earlier user prompt or an earlier downstream setting.</span>
         </div>
       )}
       {run.status === 'cancelled' && <StatusBadge variant="neutral">Cancelled</StatusBadge>}

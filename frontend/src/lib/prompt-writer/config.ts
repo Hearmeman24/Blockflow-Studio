@@ -25,8 +25,12 @@ export interface WriterSettings {
   keep_result: boolean
 }
 
-/** `send_media`: which upstream media kinds go to the model (lib/prompt-writer/media.ts). */
-export const WRITER_CONFIG_KEYS = ['local_settings', 'user_prompt', 'output', 'send_media'] as const
+/**
+ * `send_media`: which upstream media kinds go to the model (lib/prompt-writer/media.ts).
+ * `downstream_context`: the picked downstream consumer and the two facts the run
+ * appends to the request (lib/prompt-writer/downstream-context.ts).
+ */
+export const WRITER_CONFIG_KEYS = ['local_settings', 'user_prompt', 'output', 'send_media', 'downstream_context'] as const
 
 export const TEMPERATURE_RANGE = { min: 0, max: 2 } as const
 export const MAX_TOKENS_RANGE = { min: 1, max: 200_000 } as const

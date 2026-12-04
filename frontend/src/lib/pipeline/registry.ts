@@ -125,6 +125,18 @@ export interface NodeTypeDef {
   suggestedDownstream?: string[]
 }
 
+/** One declared in-prompt context fact (see BlockDef.contextFacts). */
+export interface ContextFact {
+  /** The config-key suffix the value is stored under: `block_<id>_<key>`. */
+  key: string
+  /** Dotted path into the parsed session value (e.g. 'duration' inside a
+   *  stored params object, or 'settings.clip.duration' deeper). */
+  path?: string
+  /** The value the block uses when nothing valid is stored; absent means the
+   *  fact is unavailable until the user sets one. */
+  default?: string | number
+}
+
 // ---- Block Definition (self-contained: metadata + component) ----
 
 export interface BlockDef extends NodeTypeDef {
@@ -159,6 +171,11 @@ export interface BlockDef extends NodeTypeDef {
   /** Which output port contains the array of items to iterate over.
    *  Defaults to the first output port name. */
   iteratorOutput?: string
+  /** Where this block's in-prompt context facts live, for the Prompt Writer's
+   *  downstream context section (opt-in). A block with no `contextFacts` is
+   *  never a downstream-context consumer; ledger generation blocks and Remote
+   *  ComfyUI blocks are read by their own adapters instead. */
+  contextFacts?: Partial<Record<'duration' | 'aspect_ratio', ContextFact>>
 }
 
 // ---- Registries ----

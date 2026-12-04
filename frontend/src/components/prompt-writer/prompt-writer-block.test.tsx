@@ -1,6 +1,7 @@
 import '@/test-utils/ui-sdk-jsdom'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SWRConfig } from 'swr'
 
@@ -9,12 +10,19 @@ const toastMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 const toastFn = vi.hoisted(() => vi.fn())
 vi.mock('sonner', () => ({ toast: Object.assign(toastFn, toastMocks) }))
 
+import '@/components/pipeline/custom_blocks/_register'
+import { CATALOG_BOTH } from '@/lib/byok/__fixtures__'
 import { blockDef } from '@/components/pipeline/custom_blocks/generated/prompt_writer'
 import { exportFlow, importFlowWithReport } from '@/lib/pipeline/flow-io'
 import { getBlockPickerGroups } from '@/components/pipeline/block-picker-groups'
+import { PipelineProvider, usePipeline } from '@/lib/pipeline/pipeline-context'
+import { PipelineTabsProvider } from '@/lib/pipeline/tabs-context'
+import { walkBlocks } from '@/lib/pipeline/tree-utils'
 import { getBlockDef, getStarterTypes, registerBlockDef, type BlockComponentProps } from '@/lib/pipeline/registry'
 import { DEFAULT_VIDEO_SYSTEM_PROMPT } from '@/lib/prompt-writer/config'
 import type { WriterProviderStatus } from '@/lib/prompt-writer/types'
+import type { WorkflowList } from '@/lib/remote-comfyui/types'
+import { notifySessionKey } from '@/lib/use-session-state'
 import { PromptWriterBlock, RUNNER_STATUS } from './prompt-writer-block'
 
 // ---- fixtures --------------------------------------------------------------
@@ -57,11 +65,27 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
+/** The pod's labelled workflows for the Remote ComfyUI downstream-context tests. */
+const WORKFLOWS: WorkflowList = {
+  pod: 'pod-1',
+  incomplete: false,
+  workflows: [{
+    id: 'wf1', version: 1, title: 'My Wan workflow', inputs: [], min_files: 0, output_kind: 'video', loras: null, digest: 'd1',
+    controls: [
+      { name: 'num_frames', type: 'integer', label: 'Frames', unit: 's', min: 1, max: 120, default: 24 },
+      { name: 'size', type: 'select', label: 'Size', options: ['16:9', '4:3', '1:1'], default: '16:9' },
+    ],
+  }],
+  skipped: [],
+}
+
 interface Backend {
   providers: WriterProviderStatus[]
   /** Answer for `?refresh=1`; defaults to `providers`. */
   recheck?: WriterProviderStatus[]
   generate?: (body: Record<string, unknown>, init: RequestInit | undefined) => Response | Promise<Response>
+  /** The pod's answer for GET /api/remote-comfyui/workflows; null = the request fails. */
+  workflows?: WorkflowList | null
 }
 
 let backend: Backend
@@ -81,6 +105,7 @@ beforeEach(() => {
   backend = { providers: [OPENROUTER_UP, OLLAMA_DOWN, LMSTUDIO_EMPTY] }
   fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
+    if (url === '/api/providers/catalog') return json(CATALOG_BOTH)
     if (url === '/api/blocks/prompt_writer/providers') return json({ providers: backend.providers })
     if (url === '/api/blocks/prompt_writer/providers?refresh=1') {
       return json({ providers: backend.recheck ?? backend.providers })
@@ -88,6 +113,10 @@ beforeEach(() => {
     if (url === '/api/blocks/prompt_writer/generate') {
       const body = JSON.parse(String(init?.body))
       return backend.generate ? backend.generate(body, init) : json({ ok: true, text: 'A red fox crosses a frozen lake at dawn.', provider: body.provider, model: body.model })
+    }
+    if (url === '/api/remote-comfyui/workflows') {
+      const list = backend.workflows === undefined ? WORKFLOWS : backend.workflows
+      return list ? json({ ok: true, ...list }) : json({ ok: false, error: 'The pod is not reachable.', kind: 'network' }, 503)
     }
     return json({ detail: `unexpected ${url}` }, 500)
   })
@@ -111,6 +140,7 @@ function renderBlock(blockId = 'pw1', initialInputs: Record<string, unknown> = {
     setOutput: vi.fn(),
     registerExecute: vi.fn((fn) => { execute = fn as Execute }),
     setStatusMessage: vi.fn(),
+    setHeaderWarnings: vi.fn(),
   }
   const user = userEvent.setup()
   const tree = (p: BlockComponentProps) => (
@@ -169,7 +199,7 @@ describe('Prompt Writer block definition', () => {
       { name: 'audio', kind: 'audio', required: false },
     ])
     expect(blockDef.outputs).toEqual([{ name: 'prompt', kind: 'text' }])
-    expect(blockDef.configKeys).toEqual(['local_settings', 'user_prompt', 'output', 'send_media'])
+    expect(blockDef.configKeys).toEqual(['local_settings', 'user_prompt', 'output', 'send_media', 'downstream_context'])
     expect(blockDef.starterPrereqs).toBeUndefined()
   })
 
@@ -345,7 +375,7 @@ describe('running', () => {
     const status = screen.getByTestId('run-status')
     expect(within(status).queryByText('Done')).toBeNull()
     expect(within(status).getByText('Out of date')).toBeInTheDocument()
-    expect(within(status).getByText('Written for an earlier user prompt.')).toBeInTheDocument()
+    expect(within(status).getByText('Written for an earlier user prompt or an earlier downstream setting.')).toBeInTheDocument()
     // The result itself is kept; going back to the same prompt is Done again.
     expect(screen.getByLabelText('Result')).toHaveValue('A red fox crosses a frozen lake at dawn.')
     await typeIdea(user, 'a fox')
@@ -1035,5 +1065,184 @@ describe('custom server', () => {
     renderBlock()
     expect(await screen.findByText(/any OpenAI-compatible server/)).toBeInTheDocument()
     expect(screen.getByText('No custom server is saved.')).toBeInTheDocument()
+  })
+})
+
+// ---- downstream context (in-prompt variables) ---------------------------------
+
+let flowTab = 0
+
+/**
+ * Render the block inside a pipeline whose flow holds `blocks`. The import
+ * reassigns every block id, so the writer's real id is captured on render and
+ * `idOf(type)` reads any block's after the fact.
+ */
+function renderBlockInFlow(blocks: unknown[]) {
+  let execute: Execute | null = null
+  const ids = new Map<string, string>()
+  const props: BlockComponentProps = {
+    blockId: 'pending',
+    inputs: {},
+    setOutput: vi.fn(),
+    registerExecute: vi.fn((fn) => { execute = fn as Execute }),
+    setStatusMessage: vi.fn(),
+    setHeaderWarnings: vi.fn(),
+  }
+  const flowJson = JSON.stringify({ name: 't', version: 2, schema_version: 3, created_at: '', blocks })
+  const Inner = () => {
+    const { pipeline } = usePipeline()
+    const walked = [...walkBlocks(pipeline.blocks)]
+    for (const block of walked) ids.set(block.type, block.id)
+    const writer = walked.find((b) => b.type === 'promptWriter')
+    if (!writer) return null
+    return <PromptWriterBlock {...props} blockId={writer.id} />
+  }
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <PipelineTabsProvider>
+      <PipelineProvider tabId={`pw-flow-${++flowTab}`} flowJson={flowJson}>
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, focusThrottleInterval: 0 }}>
+          {children}
+        </SWRConfig>
+      </PipelineProvider>
+    </PipelineTabsProvider>
+  )
+  const view = render(<Inner />, { wrapper })
+  const user = userEvent.setup()
+  const run = async (signal = new AbortController().signal) => {
+    let failure: unknown = null
+    let failed = false
+    await act(async () => {
+      try {
+        await execute!(props.inputs, signal)
+      } catch (err) {
+        failed = true
+        failure = err
+      }
+    })
+    if (failed) throw failure
+  }
+  const warnings = () => {
+    const calls = (props.setHeaderWarnings as ReturnType<typeof vi.fn>).mock.calls
+    return calls.length ? (calls[calls.length - 1][0] as Array<{ id: string; message: string }>) : []
+  }
+  const idOf = (type: string) => ids.get(type) ?? ''
+  return { ...view, user, props, run, warnings, idOf, writerId: () => idOf('promptWriter') }
+}
+
+const savedContext = (id: string) => JSON.parse(localStorage.getItem(`block_${id}_downstream_context`) ?? 'null')
+
+describe('downstream context', () => {
+  it('shows a one-line empty state with no downstream consumer', async () => {
+    renderBlockInFlow([{ type: 'promptWriter' }])
+    expect(await screen.findByTestId('downstream-context')).toHaveTextContent(/No downstream generation block/)
+  })
+
+  it('a single consumer: its knob rows show directly, switches default off, and persist with the flow', async () => {
+    const { user, writerId } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToVideo' }])
+    const section = await screen.findByTestId('downstream-context')
+    expect(within(section).getByRole('switch', { name: 'Duration · 5 s' })).not.toBeChecked()
+    expect(within(section).getByRole('switch', { name: 'Aspect ratio · 16:9' })).not.toBeChecked()
+    // Persisted with the defaults from the first render, like every other config key.
+    expect(savedContext(writerId())).toEqual({ consumer: null, facts: { duration: false, aspect_ratio: false } })
+    await user.click(within(section).getByRole('switch', { name: 'Duration · 5 s' }))
+    expect(savedContext(writerId())).toEqual({ consumer: null, facts: { duration: true, aspect_ratio: false } })
+  })
+
+  it('badges for the available knobs sit above the prompt and insert their tokens at the caret', async () => {
+    const { user } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToVideo' }])
+    const prompt = await screen.findByLabelText('User Prompt')
+    const duration = await screen.findByRole('button', { name: 'Insert {duration} in the prompt' })
+    expect(duration).toHaveTextContent('Duration · 5 s')
+    expect(screen.getByRole('button', { name: 'Insert {aspect_ratio} in the prompt' })).toHaveTextContent('Aspect ratio · 16:9')
+    // The badge row sits above the prompt box, like the generation blocks'.
+    const row = screen.getByTestId('reference-badges')
+    expect(row.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await typeIdea(user, 'a fox')
+    await user.click(duration)
+    expect(prompt).toHaveValue('a fox {duration}')
+    // The token is coloured as a variable by the mention layer.
+    expect(screen.getByTestId('mention-highlight').querySelector('[data-mention-kind="variable"]')).not.toBeNull()
+  })
+
+  it('multiple consumers: a picker, and no rows until one is picked', async () => {
+    const { user, writerId, idOf } = renderBlockInFlow([
+      { type: 'promptWriter' },
+      { type: 'textToVideo', label: 'T2V' },
+      { type: 'textToImage', label: 'T2I' },
+    ])
+    const section = await screen.findByTestId('downstream-context')
+    expect(within(section).getByText('Pick a downstream block.')).toBeInTheDocument()
+    expect(within(section).queryByRole('switch')).toBeNull()
+    await user.click(within(section).getByRole('button', { name: 'T2I' }))
+    expect(savedContext(writerId())).toMatchObject({ consumer: idOf('textToImage') })
+    // The image model has no duration control: its switch is disabled with the reason.
+    expect(within(section).getByRole('switch', { name: 'Duration' })).toBeDisabled()
+    expect(within(section).getByText('Seedream 5 Pro has no duration control.')).toBeInTheDocument()
+    expect(within(section).getByRole('switch', { name: 'Aspect ratio · 1:1' })).toBeInTheDocument()
+  })
+
+  it('execute substitutes the tokens and appends the preamble with only the switched-on facts', async () => {
+    const { user, run } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToVideo' }])
+    await chooseModel(user, 'Anthropic')
+    const section = await screen.findByTestId('downstream-context')
+    await user.click(within(section).getByRole('switch', { name: 'Duration · 5 s' }))
+    // fireEvent, not userEvent.type: `{duration}` is keyboard-command syntax there.
+    fireEvent.change(screen.getByLabelText('User Prompt'), { target: { value: 'a {duration} clip in {aspect_ratio} and {steps}' } })
+    await run()
+    expect(generateBodies()[0].input).toBe(
+      'a 5 seconds clip in 16:9 and {steps}' +
+      '\n\n[Downstream generation settings]\n- Duration: 5 seconds\nWrite content that fits these limits.',
+    )
+  })
+
+  it('a token the consumer cannot provide stays literal and warns in the header', async () => {
+    const { user, run, warnings } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToImage' }])
+    await chooseModel(user, 'Anthropic')
+    await screen.findByTestId('downstream-context')
+    // The image model has no duration: no badge for it, but one for the aspect ratio.
+    expect(screen.queryByRole('button', { name: 'Insert {duration} in the prompt' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Insert {aspect_ratio} in the prompt' })).toHaveTextContent('Aspect ratio · 1:1')
+    fireEvent.change(screen.getByLabelText('User Prompt'), { target: { value: 'a {duration} image' } })
+    await run()
+    expect(generateBodies()[0].input).toBe('a {duration} image')
+    expect(warnings()).toContainEqual({ id: 'context-duration', message: '{duration} is not available on Text to Image.' })
+  })
+
+  it('a Remote ComfyUI consumer whose workflow list could not be read warns with that reason', async () => {
+    backend.workflows = null
+    const { warnings } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'remoteComfyui' }])
+    await screen.findByTestId('downstream-context')
+    await waitFor(() => expect(warnings()).toContainEqual({ id: 'context-workflows', message: 'Could not read the workflow list from the pod.' }))
+  })
+
+  it('a result written before a downstream setting changed is Out of date', async () => {
+    const { user, run, idOf } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToVideo' }])
+    await chooseModel(user, 'Anthropic')
+    await screen.findByTestId('downstream-context')
+    await typeIdea(user, 'a fox')
+    await run()
+    expect(within(screen.getByTestId('run-status')).getByText('Done')).toBeInTheDocument()
+    const paramsKey = `block_${idOf('textToVideo')}_params`
+    act(() => {
+      localStorage.setItem(paramsKey, JSON.stringify({ duration: 10, resolution: null, aspect_ratio: null, settings: {} }))
+      notifySessionKey(paramsKey)
+    })
+    const status = screen.getByTestId('run-status')
+    expect(within(status).getByText('Out of date')).toBeInTheDocument()
+    expect(within(status).getByText('Written for an earlier user prompt or an earlier downstream setting.')).toBeInTheDocument()
+  })
+
+  it('round-trips the pick and the switches through flow export and import', async () => {
+    if (!getBlockDef('promptWriter')) registerBlockDef(blockDef)
+    const { user, writerId } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToVideo', label: 'T2V' }, { type: 'textToImage', label: 'T2I' }])
+    const section = await screen.findByTestId('downstream-context')
+    await user.click(within(section).getByRole('button', { name: 'T2I' }))
+    await user.click(within(section).getByRole('switch', { name: 'Aspect ratio · 1:1' }))
+    const flow = exportFlow({ id: 'p', blocks: [{ id: writerId(), type: 'promptWriter' }] }, 'RT')
+    const imported = importFlowWithReport(JSON.parse(JSON.stringify(flow)))
+    if (!imported.ok) throw new Error(imported.error)
+    expect(imported.pipeline.blocks[0]).toMatchObject({ type: 'promptWriter' })
+    const stored = JSON.parse(localStorage.getItem(`block_${imported.pipeline.blocks[0].id}_downstream_context`) ?? 'null')
+    expect(stored).toMatchObject({ facts: { aspect_ratio: true } })
   })
 })
