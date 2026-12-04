@@ -52,7 +52,7 @@ function renderFlow(blocks: unknown[]) {
 const writeText = vi.fn()
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   toastMock.success.mockReset()
   toastMock.error.mockReset()

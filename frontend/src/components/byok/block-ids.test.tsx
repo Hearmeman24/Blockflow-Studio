@@ -10,7 +10,7 @@ import { GenerationBlockShell, type GenerationBlockConfig } from './generation-b
 const T2I: GenerationBlockConfig = { mode: 'text_to_image', output: 'image', referenceKinds: [] }
 const OMNI: GenerationBlockConfig = { mode: 'omni_reference_to_video', output: 'video', referenceKinds: ['video', 'image', 'audio'] }
 
-beforeEach(() => sessionStorage.clear())
+beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 function Pair({ a, b }: { a: GenerationBlockConfig; b: GenerationBlockConfig }) {

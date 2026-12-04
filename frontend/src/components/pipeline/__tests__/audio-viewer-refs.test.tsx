@@ -7,7 +7,7 @@ import { PipelineProvider } from '@/lib/pipeline/pipeline-context'
 import { PipelineTabsProvider } from '@/lib/pipeline/tabs-context'
 import { blockProps } from '@/test-utils/byok-harness'
 
-beforeEach(() => sessionStorage.clear())
+beforeEach(() => localStorage.clear())
 
 it('plays an audio-ref from Audio Loader', () => {
   const Comp = audioViewer.component

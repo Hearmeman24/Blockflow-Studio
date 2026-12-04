@@ -69,7 +69,7 @@ async function mount() {
       <Harness />
     </PipelineTabsProvider>,
   )
-  // Wait for sessionStorage hydration to replace the SSR placeholder tab.
+  // Wait for localStorage hydration to replace the SSR placeholder tab.
   await waitFor(() => expect(latest.tabs.tabs[0].id).not.toBe('__ssr__'))
 }
 
@@ -86,7 +86,7 @@ function pipelineOf(index: number): Pipeline {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   for (const key of Object.keys(pipelines)) delete pipelines[key]
   toastMock.warning.mockReset()

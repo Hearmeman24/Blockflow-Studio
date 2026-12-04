@@ -92,7 +92,7 @@ function renderContractBlock(def: BlockDef) {
 
 describe('custom block contracts', () => {
   beforeEach(() => {
-    sessionStorage.clear()
+    localStorage.clear()
     localStorage.clear()
     settingsMocks.getCredential.mockResolvedValue({ value: 'mock-secret' })
     mockFetch()

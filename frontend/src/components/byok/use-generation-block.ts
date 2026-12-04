@@ -4,7 +4,7 @@
  * State and execute logic shared by the generation blocks. The layout
  * lives in `generation-block-shell.tsx`.
  *
- * Persisted per block (sessionStorage `block_<id>_<key>`, listed in the
+ * Persisted per block (localStorage `block_<id>_<key>`, listed in the
  * blocks' `configKeys` so flow save/restore round-trips them):
  *   provider, model, prompt, use_upstream_prompt, params
  *
@@ -355,7 +355,7 @@ export function useGenerationBlock(
   const [legacyReferences, setLegacyReferences] = useState<GenerationReference[]>(() => {
     if (inputKinds.length === 0 || typeof window === 'undefined') return []
     try {
-      return restoreReferences(JSON.parse(sessionStorage.getItem(legacyKey) ?? '[]'))
+      return restoreReferences(JSON.parse(localStorage.getItem(legacyKey) ?? '[]'))
     } catch {
       return []
     }
@@ -365,7 +365,7 @@ export function useGenerationBlock(
     if (!block || !pipeline) return
     if (pipeline.insertBlockAdjacent(blockId, 'before', block.type, block.config) === null) return
     try {
-      sessionStorage.removeItem(legacyKey)
+      localStorage.removeItem(legacyKey)
     } catch {
       // nothing to clean up
     }

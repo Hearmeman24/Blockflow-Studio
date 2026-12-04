@@ -19,7 +19,7 @@ function def(type: string): BlockDef {
 }
 
 function seed(blockId: string, values: Record<string, unknown>) {
-  for (const [k, v] of Object.entries(values)) sessionStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
+  for (const [k, v] of Object.entries(values)) localStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
 }
 
 const ref = (id: string, kind: string, extra: Record<string, unknown> = {}) => ({
@@ -44,7 +44,7 @@ async function submitOnce(type: string, blockId: string, freshInputs: Record<str
   return { submitted, props }
 }
 
-beforeEach(() => sessionStorage.clear())
+beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('generation block definitions', () => {
@@ -212,7 +212,7 @@ describe('references come only from upstream', () => {
       }),
     ]))
     // Not dropped: the saved value is untouched until the user moves it.
-    expect(JSON.parse(sessionStorage.getItem('block_legacy_references')!)).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem('block_legacy_references')!)).toHaveLength(1)
   })
 })
 
@@ -298,7 +298,7 @@ describe('reference badges above the prompt', () => {
     expect(screen.getByText(/^17 \/ \d+ characters$/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Insert reference to Image 1' }))
     expect(prompt).toHaveValue('a street at night <Picture 1>')
-    expect(JSON.parse(sessionStorage.getItem('block_b5_prompt')!)).toBe('a street at night <Picture 1>')
+    expect(JSON.parse(localStorage.getItem('block_b5_prompt')!)).toBe('a street at night <Picture 1>')
   })
 
   const coloured = () => Array.from(screen.getByTestId('mention-highlight').querySelectorAll('[data-mention-kind]'))
@@ -384,7 +384,7 @@ describe('config round-trip', () => {
     expect(config).not.toHaveProperty('references')
     first.unmount()
 
-    sessionStorage.clear()
+    localStorage.clear()
     const pipeline = importFlow(JSON.stringify(flow))
     const restoredId = pipeline.blocks[0].id
     renderGenerationBlock(def('omniReferenceToVideo').component, blockProps(restoredId))

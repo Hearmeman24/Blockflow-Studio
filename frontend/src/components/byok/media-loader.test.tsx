@@ -31,7 +31,7 @@ const mp4 = (name: string, size = 1000, type = 'video/mp4') => new File([new Uin
 
 let harness: Harness
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   vi.mocked(pickFiles).mockReset().mockResolvedValue(null)
   vi.mocked(probeMedia).mockReset().mockResolvedValue({})
@@ -42,7 +42,7 @@ afterEach(() => vi.unstubAllGlobals())
 const items = () => screen.queryAllByTestId('loader-item').map((li) => li.getAttribute('title'))
 
 function seed(blockId: string, list: unknown[]) {
-  sessionStorage.setItem(`block_${blockId}_items`, JSON.stringify(list))
+  localStorage.setItem(`block_${blockId}_items`, JSON.stringify(list))
 }
 const saved = (id: string, label: string, extra: Record<string, unknown> = {}) => ({
   id, label, local: `/outputs/${label}`, status: 'ready', ...extra,
@@ -192,7 +192,7 @@ describe('tiles: hover and focus controls', () => {
     expect(items()).toEqual(['c.png', 'a.png', 'b.png'])
     fireEvent.keyDown(screen.getByRole('button', { name: 'Remove b.png' }), { key: 'ArrowUp', altKey: true })
     expect(items()).toEqual(['c.png', 'b.png', 'a.png'])
-    expect(JSON.parse(sessionStorage.getItem('block_T3_items')!).map((i: { id: string }) => i.id)).toEqual(['c', 'b', 'a'])
+    expect(JSON.parse(localStorage.getItem('block_T3_items')!).map((i: { id: string }) => i.id)).toEqual(['c', 'b', 'a'])
   })
 
   it('labels the first and last frame on the tiles when feeding Image to Video', async () => {
@@ -273,8 +273,8 @@ describe('Video Loader', () => {
   })
 
   it('restores the old single-video session keys as one item and re-emits it from execute', async () => {
-    sessionStorage.setItem('block_V2_local_url', JSON.stringify('/outputs/clip.mp4'))
-    sessionStorage.setItem('block_V2_remote_url', JSON.stringify('https://tmpfiles.org/dl/abc/clip.mp4'))
+    localStorage.setItem('block_V2_local_url', JSON.stringify('/outputs/clip.mp4'))
+    localStorage.setItem('block_V2_remote_url', JSON.stringify('https://tmpfiles.org/dl/abc/clip.mp4'))
     const props = renderStandalone(videoLoader, 'V2')
     expect(items()).toEqual(['clip.mp4'])
     props.setOutput.mockClear()
@@ -285,7 +285,7 @@ describe('Video Loader', () => {
   })
 
   it('restores the oldest uploaded_video_url key too', () => {
-    sessionStorage.setItem('block_V3_uploaded_video_url', JSON.stringify('/outputs/legacy-clip.mp4'))
+    localStorage.setItem('block_V3_uploaded_video_url', JSON.stringify('/outputs/legacy-clip.mp4'))
     renderStandalone(videoLoader, 'V3')
     expect(items()).toEqual(['legacy-clip.mp4'])
   })
@@ -456,19 +456,19 @@ describe('Omni Reference Loader', () => {
     const audio = await screen.findByRole('region', { name: 'Audio' })
     await waitFor(() => expect(within(audio).getAllByTestId('loader-item').map((li) => li.getAttribute('title'))).toEqual(['song.mp3', 'narrator.mp3']))
     const id = captured.ids[0]
-    expect(sessionStorage.getItem(`block_${id}_voice_items`)).toBeNull()
+    expect(localStorage.getItem(`block_${id}_voice_items`)).toBeNull()
   })
 })
 
 describe('Omni Reference Loader restored from an open tab', () => {
   it('folds a session voice list into Audio once, after the audio, without names', async () => {
-    sessionStorage.setItem('block_O1_audio_items', JSON.stringify([saved('s', 'song.mp3')]))
-    sessionStorage.setItem('block_O1_voice_items', JSON.stringify([saved('n', 'narrator.mp3', { name: 'Narrator' }), saved('s', 'song.mp3')]))
+    localStorage.setItem('block_O1_audio_items', JSON.stringify([saved('s', 'song.mp3')]))
+    localStorage.setItem('block_O1_voice_items', JSON.stringify([saved('n', 'narrator.mp3', { name: 'Narrator' }), saved('s', 'song.mp3')]))
     const props = renderStandalone(omniLoader, 'O1')
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('block_O1_audio_items')!)).toEqual([
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('block_O1_audio_items')!)).toEqual([
       saved('s', 'song.mp3'), saved('n', 'narrator.mp3'),
     ]))
-    expect(sessionStorage.getItem('block_O1_voice_items')).toBeNull()
+    expect(localStorage.getItem('block_O1_voice_items')).toBeNull()
     await waitFor(() => expect(props.setOutput).toHaveBeenLastCalledWith('audio', [
       expect.objectContaining({ local: '/outputs/song.mp3' }),
       { kind: 'audio-ref', local: '/outputs/narrator.mp3', label: 'narrator.mp3' },
@@ -476,19 +476,19 @@ describe('Omni Reference Loader restored from an open tab', () => {
   })
 
   it('folds voices into an audio list that was never saved', async () => {
-    sessionStorage.setItem('block_O2_voice_items', JSON.stringify([saved('n', 'narrator.mp3', { name: 'Narrator' })]))
+    localStorage.setItem('block_O2_voice_items', JSON.stringify([saved('n', 'narrator.mp3', { name: 'Narrator' })]))
     renderStandalone(omniLoader, 'O2')
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('block_O2_audio_items')!)).toEqual([saved('n', 'narrator.mp3')]))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('block_O2_audio_items')!)).toEqual([saved('n', 'narrator.mp3')]))
     expect(screen.getAllByTestId('loader-item').map((li) => li.getAttribute('title'))).toEqual(['narrator.mp3'])
   })
 
   it('leaves the audio alone when there is no voice list, or an empty or malformed one', async () => {
-    sessionStorage.setItem('block_O3_audio_items', JSON.stringify([saved('s', 'song.mp3')]))
-    sessionStorage.setItem('block_O3_voice_items', 'not json')
+    localStorage.setItem('block_O3_audio_items', JSON.stringify([saved('s', 'song.mp3')]))
+    localStorage.setItem('block_O3_voice_items', 'not json')
     renderStandalone(omniLoader, 'O3')
     await screen.findByRole('region', { name: 'Audio' })
-    expect(JSON.parse(sessionStorage.getItem('block_O3_audio_items')!)).toEqual([saved('s', 'song.mp3')])
-    expect(sessionStorage.getItem('block_O3_voice_items')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('block_O3_audio_items')!)).toEqual([saved('s', 'song.mp3')])
+    expect(localStorage.getItem('block_O3_voice_items')).toBeNull()
   })
 })
 

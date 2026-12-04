@@ -52,7 +52,7 @@ function flow(blocks: unknown[], extra: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   executed.length = 0
   toastMock.warning.mockReset()

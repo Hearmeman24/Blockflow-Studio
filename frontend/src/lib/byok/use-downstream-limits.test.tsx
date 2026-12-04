@@ -57,7 +57,7 @@ const consumers = () => screen.getByTestId('consumers').textContent
 const strictest = () => screen.getByTestId('strictest').textContent
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   stubGenerationFetch({ catalog: CATALOG_BOTH })
 })

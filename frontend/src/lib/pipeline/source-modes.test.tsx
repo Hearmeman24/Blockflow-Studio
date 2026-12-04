@@ -102,7 +102,7 @@ function seedMixedMediaPipeline() {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
 })
 

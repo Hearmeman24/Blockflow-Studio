@@ -24,7 +24,7 @@ import { blockProps, stubGenerationFetch } from '@/test-utils/byok-harness'
 
 let tab = 0
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   stubGenerationFetch({ catalog: CATALOG_BOTH })
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
 })

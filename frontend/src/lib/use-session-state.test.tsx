@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { act, render, renderHook, screen } from '@testing-library/react'
 import { useSessionState, useSessionValues } from './use-session-state'
 
-beforeEach(() => sessionStorage.clear())
+beforeEach(() => localStorage.clear())
 
 describe('useSessionState', () => {
   it('persists the value as JSON', () => {
     const { result } = renderHook(() => useSessionState('k1', 'a'))
     act(() => result.current[1]('b'))
-    expect(sessionStorage.getItem('k1')).toBe('"b"')
+    expect(localStorage.getItem('k1')).toBe('"b"')
   })
 })
 
@@ -23,7 +23,7 @@ describe('useSessionValues', () => {
   }
 
   it('reads parsed values, null when unset', () => {
-    sessionStorage.setItem('block_x_provider', JSON.stringify('kie'))
+    localStorage.setItem('block_x_provider', JSON.stringify('kie'))
     render(<Reader />)
     expect(screen.getByTestId('read')).toHaveTextContent('null|kie')
   })
@@ -35,7 +35,7 @@ describe('useSessionValues', () => {
   })
 
   it('treats unparsable stored values as null', () => {
-    sessionStorage.setItem('block_x_model', '{oops')
+    localStorage.setItem('block_x_model', '{oops')
     render(<Reader />)
     expect(screen.getByTestId('read')).toHaveTextContent('null|null')
   })

@@ -13,7 +13,7 @@ const runningRuntime = (isRunning: boolean): PersistedPipelineRuntime => ({
 
 describe('normalizeRecoveredRuntime after a reload', () => {
   beforeEach(() => {
-    sessionStorage.clear()
+    localStorage.clear()
   })
 
   test('keeps the tab running when one of its blocks has pending jobs', () => {

@@ -21,7 +21,7 @@ const pending: PendingJobRun = {
 
 describe('job-pending', () => {
   beforeEach(() => {
-    sessionStorage.clear()
+    localStorage.clear()
   })
 
   test('keys are block-scoped and use the generic job suffix', () => {
@@ -32,7 +32,7 @@ describe('job-pending', () => {
   test('save then load round-trips the pending run', () => {
     savePendingJobRun('b1', pending)
 
-    expect(JSON.parse(sessionStorage.getItem(getPendingJobRunKey('b1'))!)).toEqual(pending)
+    expect(JSON.parse(localStorage.getItem(getPendingJobRunKey('b1'))!)).toEqual(pending)
     expect(loadPendingJobRun('b1')).toEqual(pending)
     expect(hasPendingJobRunForBlock('b1')).toBe(true)
     expect(hasPendingJobRunForBlock('other')).toBe(false)
@@ -43,14 +43,14 @@ describe('job-pending', () => {
     savePendingJobRun('b1', pending)
     clearPendingJobRun('b1')
 
-    expect(sessionStorage.getItem(getPendingJobRunKey('b1'))).toBeNull()
+    expect(localStorage.getItem(getPendingJobRunKey('b1'))).toBeNull()
     expect(loadPendingJobRun('b1')).toBeNull()
     expect(hasAnyPendingJobRuns()).toBe(false)
   })
 
   test('malformed or empty stored values are ignored', () => {
-    sessionStorage.setItem(getPendingJobRunKey('bad'), '{not json')
-    sessionStorage.setItem(getPendingJobRunKey('empty'), JSON.stringify({ ...pending, submitted: [] }))
+    localStorage.setItem(getPendingJobRunKey('bad'), '{not json')
+    localStorage.setItem(getPendingJobRunKey('empty'), JSON.stringify({ ...pending, submitted: [] }))
 
     expect(loadPendingJobRun('bad')).toBeNull()
     expect(loadPendingJobRun('empty')).toBeNull()

@@ -57,7 +57,7 @@ function stubRoutes(routes: Routes) {
 const calls = (fetchMock: ReturnType<typeof stubRoutes>, url: string) =>
   fetchMock.mock.calls.filter(([u]) => String(u) === url)
 
-beforeEach(() => sessionStorage.clear())
+beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('runGeneration', () => {
@@ -74,7 +74,7 @@ describe('runGeneration', () => {
     expect(submitted).toEqual({ ...request, source: 'pipeline', client_request_id: expect.stringMatching(/^blk-/) })
     expect(updates.map((u) => u.status)).toEqual(['validating', 'submitting', 'queued', 'running', 'completed'])
     expect(updates[3]).toMatchObject({ progress: 0.4, message: 'Rendering', jobId: 'job-1' })
-    expect(sessionStorage.getItem(getPendingJobRunKey('b1'))).toBeNull()
+    expect(localStorage.getItem(getPendingJobRunKey('b1'))).toBeNull()
   })
 
   it('carries the name and character of a run the backend records', async () => {

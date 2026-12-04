@@ -35,7 +35,7 @@ class FakeObserver {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   observers.length = 0
   vi.stubGlobal('IntersectionObserver', FakeObserver)
 })

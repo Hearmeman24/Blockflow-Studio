@@ -45,7 +45,7 @@ function requestKey(characterId: string): string {
 function loadSheetRequest(characterId: string): GenerationRequest | null {
   if (typeof window === 'undefined') return null
   try {
-    const raw = sessionStorage.getItem(requestKey(characterId))
+    const raw = localStorage.getItem(requestKey(characterId))
     return raw ? (JSON.parse(raw) as GenerationRequest) : null
   } catch {
     return null
@@ -54,7 +54,7 @@ function loadSheetRequest(characterId: string): GenerationRequest | null {
 
 function saveSheetRequest(characterId: string, request: GenerationRequest): void {
   try {
-    sessionStorage.setItem(requestKey(characterId), JSON.stringify(request))
+    localStorage.setItem(requestKey(characterId), JSON.stringify(request))
   } catch {
     // A run that cannot remember its request can still make a new one.
   }
@@ -62,7 +62,7 @@ function saveSheetRequest(characterId: string, request: GenerationRequest): void
 
 function clearSheetRequest(characterId: string): void {
   try {
-    sessionStorage.removeItem(requestKey(characterId))
+    localStorage.removeItem(requestKey(characterId))
   } catch {
     // Nothing to do.
   }

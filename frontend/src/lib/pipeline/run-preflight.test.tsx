@@ -142,7 +142,7 @@ const flowJson = (blocks: unknown[]) => JSON.stringify({ name: 'pf', version: 1,
 
 let counter = 0
 function renderTabs(flows: Array<unknown[] | null>, ids = flows.map(() => `pf-${++counter}`)) {
-  sessionStorage.setItem('pipeline_tabs_v2', JSON.stringify({ tabs: ids.map((id) => ({ id, label: id })), activeTabId: ids[0] }))
+  localStorage.setItem('pipeline_tabs_v2', JSON.stringify({ tabs: ids.map((id) => ({ id, label: id })), activeTabId: ids[0] }))
   const tree = (shown: string[]) => (
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <PipelineTabsProvider>
@@ -171,7 +171,7 @@ function renderFlow(blocks: unknown[]): [string, string[]] {
 const api = (tabId: string) => apis.get(tabId)!
 const tabs = () => tabsApi.current!
 const blockIds = (tabId: string) => [...walkBlocks(api(tabId).pipeline.blocks)].map((b) => b.id)
-const runtime = (tabId: string) => JSON.parse(sessionStorage.getItem(`pipeline_runtime_v2_${tabId}`) ?? 'null')
+const runtime = (tabId: string) => JSON.parse(localStorage.getItem(`pipeline_runtime_v2_${tabId}`) ?? 'null')
 const isWaiting = (id: string) => waitFor(() => expect(waiting.has(id)).toBe(true))
 const isChecking = (id: string) => waitFor(() => expect(open.has(id)).toBe(true))
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)) })
@@ -204,7 +204,7 @@ function leftByLastRun(tab: string) {
 const tabRun = (tab: string) => ({ state: tabs().tabRunStates[tab], outcome: tabs().tabRunOutcomes[tab] })
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   for (const map of [inputsOf, waiting, itemsFor, open, instant, edit, writeResult, setHasCheck, apis]) map.clear()
   holding.clear()
@@ -563,10 +563,10 @@ describe('while checking', () => {
     expect(runtime(tab)).toMatchObject({ isRunning: false, runningBlockId: null })
     const late = open.get(pod)!
     // A reload drops the page, so nothing it held may matter: only session storage stays.
-    const stored = Object.entries({ ...sessionStorage })
+    const stored = Object.entries({ ...localStorage })
     first.unmount()
-    sessionStorage.clear()
-    for (const [key, value] of stored) sessionStorage.setItem(key, value)
+    localStorage.clear()
+    for (const [key, value] of stored) localStorage.setItem(key, value)
 
     executed.length = 0
     renderTabs([null], [tab])
@@ -641,10 +641,10 @@ describe('a check that starts while a cancelled run unwinds', () => {
 
 it('blocks left running by a stopped resume are still ended when a check starts at once', async () => {
   const tab = `pf-${++counter}`
-  sessionStorage.setItem(`pipeline_v2_${tab}`, JSON.stringify({
+  localStorage.setItem(`pipeline_v2_${tab}`, JSON.stringify({
     id: 'default', blocks: [{ id: 'left-running', type: 'pf_plain' }, { id: 'left-pod', type: 'pf_checked' }],
   }))
-  sessionStorage.setItem(`pipeline_runtime_v2_${tab}`, JSON.stringify({
+  localStorage.setItem(`pipeline_runtime_v2_${tab}`, JSON.stringify({
     blockStates: [['left-running', { status: 'running', outputs: {} }]], isRunning: true, runningBlockId: 'left-running',
   }))
   savePendingJobRun('left-running', { kind: 'generation', total: 1, submissionFailures: 0, submitted: [{ idx: 0, jobId: 'j' }], startedAt: 1 })

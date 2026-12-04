@@ -26,22 +26,22 @@ function subscribeKeys(keys: readonly string[], fn: () => void): () => void {
 
 function readRaw(key: string): string | null {
   try {
-    return sessionStorage.getItem(key)
+    return localStorage.getItem(key)
   } catch {
     return null
   }
 }
 
 /**
- * Like useState, but persists to sessionStorage so state survives
- * client-side navigation (component unmount/remount) without
- * persisting across tab closes.
+ * Like useState, but persists to localStorage so state survives
+ * navigation, a page reload and a browser restart (the name predates the move
+ * from sessionStorage).
  */
 export function useSessionState<T>(key: string, defaultValue: T): [T, (v: T | ((prev: T) => T)) => void] {
   const [value, setValue] = useState<T>(() => {
     if (typeof window === 'undefined') return defaultValue
     try {
-      const stored = sessionStorage.getItem(key)
+      const stored = localStorage.getItem(key)
       return stored ? JSON.parse(stored) : defaultValue
     } catch {
       return defaultValue
@@ -50,7 +50,7 @@ export function useSessionState<T>(key: string, defaultValue: T): [T, (v: T | ((
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(key, JSON.stringify(value))
+      localStorage.setItem(key, JSON.stringify(value))
     } catch {
       // quota exceeded or unavailable — ignore
     }

@@ -25,10 +25,10 @@ function mount(config: GenerationBlockConfig, props: TestBlockProps) {
 }
 
 function seed(blockId: string, values: Record<string, unknown>) {
-  for (const [k, v] of Object.entries(values)) sessionStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
+  for (const [k, v] of Object.entries(values)) localStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
 }
 
-beforeEach(() => sessionStorage.clear())
+beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('GenerationBlockShell states', () => {
@@ -94,8 +94,8 @@ describe('GenerationBlockShell states', () => {
     expect(await screen.findByText('Kling 4.0 is not available on PiAPI')).toBeInTheDocument()
     expect(screen.getByText(/PiAPI does not run Kling 4\.0 Omni generation yet\. Use Kie/)).toBeInTheDocument()
     // The saved values are kept, not silently replaced.
-    expect(JSON.parse(sessionStorage.getItem('block_s6_provider')!)).toBe('piapi')
-    expect(JSON.parse(sessionStorage.getItem('block_s6_model')!)).toBe('kling-4.0')
+    expect(JSON.parse(localStorage.getItem('block_s6_provider')!)).toBe('piapi')
+    expect(JSON.parse(localStorage.getItem('block_s6_model')!)).toBe('kling-4.0')
     await expect(latestExecute(props)({}, new AbortController().signal)).rejects.toThrow(/PiAPI does not run Kling 4\.0 Omni/)
     expect(harness.requests('/api/generation/validate')).toHaveLength(0)
     expect(harness.requests('/api/generation/submit')).toHaveLength(0)
@@ -199,7 +199,7 @@ describe('GenerationBlockShell run', () => {
   })
 
   it('resumes a job that was running before a reload', async () => {
-    sessionStorage.setItem('block_r5_pending_jobs_v1', JSON.stringify({
+    localStorage.setItem('block_r5_pending_jobs_v1', JSON.stringify({
       kind: 'generation', total: 1, submissionFailures: 0, submitted: [{ idx: 0, jobId: 'job-7' }], startedAt: Date.now(),
     }))
     stubGenerationFetch({
@@ -214,7 +214,7 @@ describe('GenerationBlockShell run', () => {
   })
 
   it('a resumed job stopped by the user leaves the block cancelled, not running or idle', async () => {
-    sessionStorage.setItem('block_r6_pending_jobs_v1', JSON.stringify({
+    localStorage.setItem('block_r6_pending_jobs_v1', JSON.stringify({
       kind: 'generation', total: 1, submissionFailures: 0, submitted: [{ idx: 0, jobId: 'job-8' }], startedAt: Date.now(),
     }))
     stubGenerationFetch({ catalog: CATALOG_BOTH, jobs: [jobSnapshot({ job_id: 'job-8', status: 'RUNNING' })] })
@@ -228,7 +228,7 @@ describe('GenerationBlockShell run', () => {
 
 describe('GenerationBlockShell run outcomes after a reload', () => {
   function pending(blockId: string, jobId: string) {
-    sessionStorage.setItem(`block_${blockId}_pending_jobs_v1`, JSON.stringify({
+    localStorage.setItem(`block_${blockId}_pending_jobs_v1`, JSON.stringify({
       kind: 'generation', total: 1, submissionFailures: 0, submitted: [{ idx: 0, jobId }], startedAt: Date.now(),
     }))
   }
@@ -355,7 +355,7 @@ describe('GenerationBlockShell model switching', () => {
     await user.click(await screen.findByRole('combobox', { name: 'Provider' }))
     await user.click(screen.getAllByRole('option').find((o) => o.textContent?.startsWith('PiAPI'))!)
     expect(screen.getByText('Resolution 4k is not available for Seedance 2 on PiAPI; reset to 480p.')).toBeInTheDocument()
-    expect(JSON.parse(sessionStorage.getItem('block_m3_params')!).resolution).toBeNull()
+    expect(JSON.parse(localStorage.getItem('block_m3_params')!).resolution).toBeNull()
   })
 
   it('a model switch keeps a resolution that only differs in letter case, stored in the new spelling, with no notice', async () => {
@@ -367,7 +367,7 @@ describe('GenerationBlockShell model switching', () => {
     await user.click(await screen.findByRole('combobox', { name: 'Model' }))
     await user.click(screen.getAllByRole('option').find((o) => o.textContent?.startsWith('Wan 3.0 Prime'))!)
     expect(screen.queryByText(/is not available for/)).toBeNull()
-    expect(JSON.parse(sessionStorage.getItem('block_m7_params')!).resolution).toBe('720P')
+    expect(JSON.parse(localStorage.getItem('block_m7_params')!).resolution).toBe('720P')
   })
 
   it('a reset notice goes away once the user picks a value for that setting', async () => {
@@ -391,8 +391,8 @@ describe('GenerationBlockShell model switching', () => {
     mount(T2V, props)
     await user.click(await screen.findByRole('combobox', { name: 'Provider' }))
     await user.click(screen.getAllByRole('option').find((o) => o.textContent?.startsWith('PiAPI'))!)
-    expect(JSON.parse(sessionStorage.getItem('block_m6_provider')!)).toBe('piapi')
-    expect(JSON.parse(sessionStorage.getItem('block_m6_model')!)).toBe('wan-3.0')
+    expect(JSON.parse(localStorage.getItem('block_m6_provider')!)).toBe('piapi')
+    expect(JSON.parse(localStorage.getItem('block_m6_model')!)).toBe('wan-3.0')
     expect(await screen.findByText('Wan 3.0 is not available on PiAPI')).toBeInTheDocument()
     await expect(latestExecute(props)({}, new AbortController().signal)).rejects.toThrow(/PiAPI/)
     expect(harness.requests('/api/generation/validate')).toHaveLength(0)
@@ -403,8 +403,8 @@ describe('GenerationBlockShell model switching', () => {
     mount(T2V, blockProps('m7'))
     expect(await screen.findByRole('combobox', { name: 'Model' })).toHaveTextContent('Seedance 2')
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
-    expect(sessionStorage.getItem('block_m7_provider')).toBe('null')
-    expect(sessionStorage.getItem('block_m7_model')).toBe('null')
+    expect(localStorage.getItem('block_m7_provider')).toBe('null')
+    expect(localStorage.getItem('block_m7_model')).toBe('null')
   })
 
   it('says "needs at least 1 image" in the singular', async () => {

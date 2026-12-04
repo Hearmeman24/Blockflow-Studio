@@ -19,7 +19,7 @@ function legacyItems(blockId: string): LoaderItem[] {
   const config: Record<string, unknown> = {}
   for (const key of ['local_url', 'remote_url', 'uploaded_video_url']) {
     try {
-      const raw = sessionStorage.getItem(`block_${blockId}_${key}`)
+      const raw = localStorage.getItem(`block_${blockId}_${key}`)
       if (raw) config[key] = JSON.parse(raw)
     } catch {
       // unreadable legacy value: ignore it

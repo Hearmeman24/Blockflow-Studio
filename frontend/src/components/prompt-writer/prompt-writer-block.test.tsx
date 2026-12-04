@@ -76,7 +76,7 @@ function generateBodies() {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   Object.values(toastMocks).forEach((m) => m.mockReset())
   backend = { providers: [OPENROUTER_UP, OLLAMA_DOWN, LMSTUDIO_EMPTY] }
   fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -216,7 +216,7 @@ describe('provider list', () => {
     }
     await user.keyboard('{Enter}')
     expect(trigger).toHaveTextContent('OpenRouter')
-    expect(JSON.parse(sessionStorage.getItem('block_pw1_local_settings') ?? 'null')?.provider ?? null).toBeNull()
+    expect(JSON.parse(localStorage.getItem('block_pw1_local_settings') ?? 'null')?.provider ?? null).toBeNull()
   })
 
   it('makes a provider selectable after Re-check finds it running', async () => {
@@ -282,7 +282,7 @@ describe('models', () => {
     await user.click(model)
     await user.click(screen.getAllByRole('option').find((o) => o.textContent?.startsWith('xAI: Grok'))!)
     expect(model).toHaveTextContent('xAI: Grok 4.1 Fast')
-    const saved = JSON.parse(sessionStorage.getItem('block_pw1_local_settings')!)
+    const saved = JSON.parse(localStorage.getItem('block_pw1_local_settings')!)
     expect(saved.models).toEqual({ openrouter: 'x-ai/grok-4.1-fast' })
   })
 
@@ -318,7 +318,7 @@ describe('running', () => {
     expect(within(screen.getByTestId('run-status')).getByText('Done')).toBeInTheDocument()
     expect(props.setStatusMessage).toHaveBeenCalledWith('Writing the prompt…')
     // The automatically chosen model is remembered with the flow.
-    expect(JSON.parse(sessionStorage.getItem('block_pw1_local_settings')!)).toMatchObject({
+    expect(JSON.parse(localStorage.getItem('block_pw1_local_settings')!)).toMatchObject({
       provider: 'ollama', models: { ollama: 'llama3.2:latest' },
     })
   })
@@ -505,7 +505,7 @@ describe('running', () => {
   })
 
   it('copies the result', async () => {
-    sessionStorage.setItem('block_pw1_output', JSON.stringify('Copy me'))
+    localStorage.setItem('block_pw1_output', JSON.stringify('Copy me'))
     const { user } = renderBlock()
     await user.click(await screen.findByRole('button', { name: 'Copy' }))
     expect(await navigator.clipboard.readText()).toBe('Copy me')
@@ -525,7 +525,7 @@ describe('saved flows', () => {
     await typeIdea(first.user, 'round trip idea')
     const flow = exportFlow({ id: 'p', blocks: [{ id: 'src1', type: 'promptWriter' }] }, 'RT')
     first.unmount()
-    sessionStorage.clear()
+    localStorage.clear()
 
     const imported = importFlowWithReport(JSON.parse(JSON.stringify(flow)))
     if (!imported.ok) throw new Error(imported.error)
@@ -612,7 +612,7 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     })
   })
 
-  const settingsOf = (id = 'pw1') => JSON.parse(sessionStorage.getItem(`block_${id}_local_settings`) ?? 'null')
+  const settingsOf = (id = 'pw1') => JSON.parse(localStorage.getItem(`block_${id}_local_settings`) ?? 'null')
   const IMAGE_DEFAULT = /^You are writing a concise visual description for AI image generation/
 
   it('names the fields User Prompt, System Prompt and Result; Result has no library', async () => {
@@ -636,7 +636,7 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Saved user prompts' })
     await user.click(await within(dialog).findByRole('button', { name: /^Use Fox idea/ }))
     expect(screen.getByLabelText('User Prompt')).toHaveValue('a fox on a frozen lake')
-    expect(JSON.parse(sessionStorage.getItem('block_pw1_user_prompt')!)).toBe('a fox on a frozen lake')
+    expect(JSON.parse(localStorage.getItem('block_pw1_user_prompt')!)).toBe('a fox on a frozen lake')
     await user.click(screen.getByRole('button', { name: 'Saved user prompts' }))
     const again = await screen.findByRole('dialog', { name: 'Saved user prompts' })
     expect(within(again).queryByRole('button', { name: /^Use Noir/ })).toBeNull()
@@ -776,7 +776,7 @@ describe('sending upstream media to the model', () => {
     const { user, run } = renderBlock('pw1', { image: IMG_A, video: VID })
     await chooseModel(user, 'Anthropic')
     await user.click(screen.getByRole('checkbox', { name: 'Images (1)' }))
-    expect(JSON.parse(sessionStorage.getItem('block_pw1_send_media')!)).toEqual({ image: true, video: false, audio: false })
+    expect(JSON.parse(localStorage.getItem('block_pw1_send_media')!)).toEqual({ image: true, video: false, audio: false })
     await typeIdea(user, 'describe it')
     // The runner resolves fresh inputs: two images now, plus a video that is not ticked.
     await run(undefined, { image: [IMG_A, IMG_B], video: VID })
@@ -787,8 +787,8 @@ describe('sending upstream media to the model', () => {
   })
 
   it('a flow saved before the boxes existed loads with them unticked and sends nothing', async () => {
-    sessionStorage.setItem('block_pw1_local_settings', JSON.stringify({ provider: 'openrouter', models: { openrouter: 'anthropic/claude-sonnet' } }))
-    sessionStorage.setItem('block_pw1_user_prompt', JSON.stringify('old idea'))
+    localStorage.setItem('block_pw1_local_settings', JSON.stringify({ provider: 'openrouter', models: { openrouter: 'anthropic/claude-sonnet' } }))
+    localStorage.setItem('block_pw1_user_prompt', JSON.stringify('old idea'))
     const { run } = renderBlock('pw1', { image: IMG_A })
     expect(await screen.findByRole('checkbox', { name: 'Images (1)' })).not.toBeChecked()
     await run()
@@ -801,7 +801,7 @@ describe('sending upstream media to the model', () => {
     await first.user.click(await screen.findByRole('checkbox', { name: 'Videos (1)' }))
     const flow = exportFlow({ id: 'p', blocks: [{ id: 'src1', type: 'promptWriter' }] }, 'RT')
     first.unmount()
-    sessionStorage.clear()
+    localStorage.clear()
     const imported = importFlowWithReport(JSON.parse(JSON.stringify(flow)))
     if (!imported.ok) throw new Error(imported.error)
     renderBlock(imported.pipeline.blocks[0].id, { video: VID })
@@ -913,7 +913,7 @@ describe('temperature and max tokens', () => {
 
   it('shows them for OpenRouter, hides them for local providers at once, and keeps the saved values', async () => {
     backend.providers = [OPENROUTER_UP, OLLAMA_UP, LMSTUDIO_EMPTY]
-    sessionStorage.setItem('block_pw1_local_settings', JSON.stringify({ temperature: 1.2, max_tokens: 900 }))
+    localStorage.setItem('block_pw1_local_settings', JSON.stringify({ temperature: 1.2, max_tokens: 900 }))
     const { user } = renderBlock()
     expect(await screen.findByRole('button', { name: 'Temperature: 1.2' })).toBeInTheDocument()
     expect(chip(/^Max tokens/)).toBeInTheDocument()
@@ -931,10 +931,10 @@ describe('temperature and max tokens', () => {
 
   it('an old flow with saved values and a local provider runs without sending them', async () => {
     backend.providers = [OPENROUTER_UP, OLLAMA_UP, LMSTUDIO_EMPTY]
-    sessionStorage.setItem('block_pw1_local_settings', JSON.stringify({
+    localStorage.setItem('block_pw1_local_settings', JSON.stringify({
       provider: 'ollama', models: { ollama: 'qwen3:8b' }, temperature: 1.4, max_tokens: 5000,
     }))
-    sessionStorage.setItem('block_pw1_user_prompt', JSON.stringify('old idea'))
+    localStorage.setItem('block_pw1_user_prompt', JSON.stringify('old idea'))
     const { run } = renderBlock()
     expect(await screen.findByRole('combobox', { name: 'Provider' })).toHaveTextContent('Ollama')
     await run()
@@ -942,7 +942,7 @@ describe('temperature and max tokens', () => {
     expect(body).not.toHaveProperty('temperature')
     expect(body).not.toHaveProperty('max_tokens')
     expect(body).toMatchObject({ provider: 'ollama', model: 'qwen3:8b', input: 'old idea' })
-    expect(JSON.parse(sessionStorage.getItem('block_pw1_local_settings')!)).toMatchObject({ temperature: 1.4, max_tokens: 5000 })
+    expect(JSON.parse(localStorage.getItem('block_pw1_local_settings')!)).toMatchObject({ temperature: 1.4, max_tokens: 5000 })
   })
 })
 
@@ -954,7 +954,7 @@ describe('custom server', () => {
   }
   const UNAVAILABLE = [OPENROUTER_NO_KEY, OLLAMA_DOWN, LMSTUDIO_DOWN]
   const IMAGE = { image: [{ kind: 'image', role: 'reference', local: '/outputs/a.png', url: '/outputs/a.png', label: 'a.png' }] }
-  const saved = () => JSON.parse(sessionStorage.getItem('block_pw1_local_settings') ?? 'null')
+  const saved = () => JSON.parse(localStorage.getItem('block_pw1_local_settings') ?? 'null')
 
   it('is not chosen over an available provider', async () => {
     backend.providers = [OPENROUTER_UP, OLLAMA_DOWN, LMSTUDIO_DOWN, CUSTOM]
@@ -1021,7 +1021,7 @@ describe('custom server', () => {
   })
 
   it('when unavailable, a saved choice is kept and the block says what to fix', async () => {
-    sessionStorage.setItem('block_pw1_local_settings', JSON.stringify({ provider: 'custom', models: { custom: 'writer' } }))
+    localStorage.setItem('block_pw1_local_settings', JSON.stringify({ provider: 'custom', models: { custom: 'writer' } }))
     backend.providers = [OPENROUTER_UP, OLLAMA_DOWN, LMSTUDIO_DOWN,
       { ...CUSTOM, available: false, reason: 'No custom server is saved', models: [] }]
     renderBlock()

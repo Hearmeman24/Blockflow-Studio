@@ -93,7 +93,7 @@ function renderScenario(scenario: Scenario) {
 describe('pipeline source-mode resolution', () => {
   beforeEach(() => {
     localStorage.clear()
-    sessionStorage.clear()
+    localStorage.clear()
   })
 
   it('defaults to the closest upstream producer', async () => {

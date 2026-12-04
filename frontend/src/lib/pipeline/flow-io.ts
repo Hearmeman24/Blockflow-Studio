@@ -40,7 +40,7 @@ export interface SavedFlow {
 
 /**
  * A block's saveable config as it is now: its `configKeys` (or only the ones
- * in `only`) read from sessionStorage; for a block with no registered type,
+ * in `only`) read from localStorage; for a block with no registered type,
  * the config it was imported with. Undefined when there is nothing to save.
  */
 export function exportBlockConfig(block: PipelineBlock, only?: readonly string[]): Record<string, unknown> | undefined {
@@ -49,7 +49,7 @@ export function exportBlockConfig(block: PipelineBlock, only?: readonly string[]
   const config: Record<string, unknown> = {}
   for (const key of keys) {
     if (only && !only.includes(key)) continue
-    const raw = sessionStorage.getItem(`block_${block.id}_${key}`)
+    const raw = localStorage.getItem(`block_${block.id}_${key}`)
     if (raw === null) continue
     try {
       config[key] = JSON.parse(raw)
@@ -61,11 +61,11 @@ export function exportBlockConfig(block: PipelineBlock, only?: readonly string[]
 }
 
 export interface ExportFlowOptions {
-  /** Where a block's config comes from; by default sessionStorage as it is now (`exportBlockConfig`). */
+  /** Where a block's config comes from; by default localStorage as it is now (`exportBlockConfig`). */
   configFor?: (block: PipelineBlock) => Record<string, unknown> | undefined
 }
 
-/** Build a SavedFlow from the current pipeline + sessionStorage configs. */
+/** Build a SavedFlow from the current pipeline + localStorage configs. */
 export function exportFlow(pipeline: Pipeline, name: string, options: ExportFlowOptions = {}): SavedFlow {
   const configFor = options.configFor ?? exportBlockConfig
   // Build a global index map (block ID → sequential index via depth-first walk)
@@ -103,7 +103,7 @@ export function exportFlow(pipeline: Pipeline, name: string, options: ExportFlow
       if (Object.keys(sourceSelections).length > 0) saved.source_selections = sourceSelections
     }
 
-    // Saveable config from sessionStorage; an unsupported block writes back
+    // Saveable config from localStorage; an unsupported block writes back
     // the config it was imported with.
     const config = configFor(block)
     if (config) saved.config = config
@@ -146,7 +146,7 @@ export type FlowImportOutcome =
  * Import a saved flow (JSON string or parsed object): migrate it to the current
  * schema and validate its block types (see `migrateSavedFlow`), then build a
  * Pipeline with fresh block IDs and write supported blocks' config to
- * sessionStorage. Never throws; on failure nothing is written.
+ * localStorage. Never throws; on failure nothing is written.
  */
 export function importFlowWithReport(input: unknown): FlowImportOutcome {
   const migrated = migrateSavedFlow(input)
@@ -162,7 +162,7 @@ export function importFlow(json: string): Pipeline {
   return result.pipeline
 }
 
-/** Build a Pipeline from an already-migrated SavedFlow and write configs to sessionStorage. */
+/** Build a Pipeline from an already-migrated SavedFlow and write configs to localStorage. */
 function buildPipeline(flow: SavedFlow): Pipeline {
   // Count all SavedBlocks in depth-first order to generate sequential IDs
   let total = 0
@@ -226,10 +226,10 @@ function buildPipeline(flow: SavedFlow): Pipeline {
         if (extra) preserved.extra = extra
         if (preserved.config || preserved.extra) block.preserved = preserved
       } else if (saved.config) {
-        // Write config values to sessionStorage
+        // Write config values to localStorage
         for (const [key, value] of Object.entries(saved.config)) {
           try {
-            sessionStorage.setItem(
+            localStorage.setItem(
               `block_${newIds[myIdx]}_${key}`,
               JSON.stringify(value),
             )

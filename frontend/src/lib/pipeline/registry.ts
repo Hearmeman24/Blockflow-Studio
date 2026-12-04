@@ -131,7 +131,7 @@ export interface BlockDef extends NodeTypeDef {
   component: ComponentType<BlockComponentProps>
   /** Explicit forwarding from input ports to output ports. */
   forwards?: BlockForwardRule[]
-  /** sessionStorage keys to save/restore (without the `block_${id}_` prefix).
+  /** localStorage keys to save/restore (without the `block_${id}_` prefix).
    *  Omit runtime-only keys like status or output. */
   configKeys?: string[]
   /** The `configKeys` this block writes itself while it runs (its own result,

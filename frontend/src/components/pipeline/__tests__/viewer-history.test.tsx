@@ -15,7 +15,7 @@ import { PipelineTabsProvider } from '@/lib/pipeline/tabs-context'
 import { blockProps } from '@/test-utils/byok-harness'
 
 let tab = 0
-beforeEach(() => sessionStorage.clear())
+beforeEach(() => localStorage.clear())
 
 function mount(def: typeof imageViewer, port: string, first: string[]) {
   const tabId = `vh-${++tab}`

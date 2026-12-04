@@ -11,8 +11,8 @@ import {
 } from '@/test-utils/remote-comfyui-harness'
 
 const def = () => getBlockDef('remoteComfyui')!
-const save = (key: string, value: unknown) => sessionStorage.setItem(`block_rc_${key}`, JSON.stringify(value))
-const saved = (key: string) => JSON.parse(sessionStorage.getItem(`block_rc_${key}`) ?? 'null')
+const save = (key: string, value: unknown) => localStorage.setItem(`block_rc_${key}`, JSON.stringify(value))
+const saved = (key: string) => JSON.parse(localStorage.getItem(`block_rc_${key}`) ?? 'null')
 const refreshButton = () => screen.getByRole('button', { name: 'Refresh workflows' })
 const readinessLine = () => screen.getByTestId('remote-readiness')
 
@@ -31,7 +31,7 @@ describe('Remote ComfyUI block', () => {
   let api: RemoteBackend
 
   beforeEach(() => {
-    sessionStorage.clear()
+    localStorage.clear()
     api = remoteBackend()
   })
 
@@ -68,7 +68,7 @@ describe('Remote ComfyUI block', () => {
     openConnection()
     expect(await screen.findByText(CONFIGURED.label!)).toBeInTheDocument()
     expect(api.calls).toContain('GET /api/remote-comfyui/workflows')
-    expect(JSON.stringify({ ...sessionStorage, ...localStorage })).not.toContain('proxy.runpod.net')
+    expect(JSON.stringify({ ...localStorage })).not.toContain('proxy.runpod.net')
     expect(document.body.innerHTML).not.toContain('abc123def456gh')
   })
 
@@ -538,7 +538,7 @@ describe('Remote ComfyUI run blockers', () => {
   let api: RemoteBackend
 
   beforeEach(() => {
-    sessionStorage.clear()
+    localStorage.clear()
     api = remoteBackend()
     save('workflow_id', 'i2v')
     save('prompt', 'A fox')
@@ -590,7 +590,7 @@ describe('Remote ComfyUI pod and workflow changes', () => {
   let api: RemoteBackend
 
   beforeEach(() => {
-    sessionStorage.clear()
+    localStorage.clear()
     api = remoteBackend()
     save('workflow_id', 'i2v')
   })
@@ -735,7 +735,7 @@ describe('Remote ComfyUI pod and workflow changes', () => {
   })
 
   it('an incomplete first list that nothing was chosen from is not an empty pod either', async () => {
-    sessionStorage.clear()
+    localStorage.clear()
     api.incomplete = true
     api.workflows = []
     renderBlock()
