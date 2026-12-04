@@ -173,23 +173,34 @@ describe('one run phase per tab', () => {
     expect(persistedRuntime(tab)).toMatchObject({ isRunning: false, runningBlockId: null })
   })
 
-  it('publishes the running block and its live status message for the job manager', async () => {
+  it('publishes the running block and its live status message for the status pill', async () => {
     const [tab] = renderTabs([{ blocks: [{ type: 'lc_gen' }] }])
     const [gen] = blockIds(tab)
     const done = startRun(tab)
     await isWaiting(gen)
-    expect(tabs().tabRuntimeInfos[tab]).toMatchObject({ runningBlockLabel: 'Gen' })
+    expect(tabs().tabRuntimeInfos[tab]).toMatchObject({ blockLabel: 'Gen' })
 
     act(() => { api(tab).setBlockStatusMessage(gen, 'Generating video…') })
     expect(tabs().tabRuntimeInfos[tab]).toMatchObject({
-      runningBlockLabel: 'Gen',
-      statusMessage: 'Generating video…',
+      blockLabel: 'Gen',
+      blockDetail: 'Generating video…',
     })
 
     await release(gen)
     await act(async () => { await done })
     // The run ended: nothing is published for a tab that is not running.
     expect(tabs().tabRuntimeInfos[tab]).toEqual({})
+  })
+
+  it('keeps the failed block and its error on the pill after a failed run', async () => {
+    const [tab] = renderTabs([{ blocks: [{ type: 'lc_gen' }] }])
+    const [gen] = blockIds(tab)
+    failing.add(gen)
+    const done = startRun(tab)
+    await isWaiting(gen)
+    await release(gen)
+    await act(async () => { await done })
+    expect(tabs().tabRuntimeInfos[tab]).toEqual({ blockLabel: 'Gen', blockDetail: 'Error: provider said no' })
   })
 
   it('cancel aborts the signal the running block was given, and the run ends in done', async () => {

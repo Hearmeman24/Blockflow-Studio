@@ -311,6 +311,20 @@ function planPreflights(blocks: PipelineBlock[]): PlannedPreflight[] {
   return planned
 }
 
+/** The first block the states mark `error`, as the pill's blocked detail. */
+function firstErroredBlock(
+  states: ReadonlyMap<string, BlockState>,
+  blocks: PipelineBlock[],
+): { label: string; error?: string } | null {
+  for (const block of walkBlocks(blocks)) {
+    const state = states.get(block.id)
+    if (state?.status === 'error') {
+      return { label: block.label || getNodeType(block.type)?.label || block.type, error: state.error }
+    }
+  }
+  return null
+}
+
 /** What stops a run from starting right now, as the message to show, or null. `refusals` are the preflights'. */
 function startProblem(blocks: PipelineBlock[], refusals: readonly FoundRunBlocker[] = []): string | null {
   // A block with no registered type has no execute function; the runner
@@ -1146,8 +1160,13 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       blockStatesRef.current = next
       setBlockStates(next)
       persistRuntimeSnapshot(next)
+      // The pill shows the error of the block the run stopped on.
+      const running = runningInfoRef.current
+      if (status === 'error' && running?.blockId === blockId) {
+        setTabRuntimeInfo(tabId, { blockLabel: running.label, blockDetail: nextError })
+      }
     },
-    [persistRuntimeSnapshot],
+    [persistRuntimeSnapshot, setTabRuntimeInfo, tabId],
   )
 
   const setBlockStatusMessage = useCallback(
@@ -1161,10 +1180,10 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       blockStatesRef.current = next
       setBlockStates(next)
       persistRuntimeSnapshot(next)
-      // The job manager shows the running block's live status message.
+      // The pill shows the running block's live status message.
       const running = runningInfoRef.current
       if (running?.blockId === blockId) {
-        setTabRuntimeInfo(tabId, { runningBlockLabel: running.label, statusMessage: message })
+        setTabRuntimeInfo(tabId, { blockLabel: running.label, blockDetail: message })
       }
     },
     [persistRuntimeSnapshot, setTabRuntimeInfo, tabId],
@@ -1653,7 +1672,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         const blockDef_ = getNodeType(block.type)
         const runningLabel = block.label || blockDef_?.label || block.type
         runningInfoRef.current = { blockId: block.id, label: runningLabel }
-        setTabRuntimeInfo(tabId, { runningBlockLabel: runningLabel })
+        setTabRuntimeInfo(tabId, { blockLabel: runningLabel })
 
         const executeFn = executeFns.current.get(block.id)
         const freshInputs = resolveRunInputs(block.id, blockStatesRef.current)
@@ -1788,7 +1807,8 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       if (ownsStates()) {
         setIterationStates(new Map())
         runningInfoRef.current = null
-        setTabRuntimeInfo(tabId, {})
+        const failed = hadError ? firstErroredBlock(blockStatesRef.current, pipelineRef.current.blocks) : null
+        setTabRuntimeInfo(tabId, failed ? { blockLabel: failed.label, blockDetail: failed.error } : {})
       }
       dispatchRun({ type: 'finished', runId, outcome: hadError ? 'failed' : 'completed' })
     }
