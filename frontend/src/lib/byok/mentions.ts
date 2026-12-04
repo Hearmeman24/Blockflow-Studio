@@ -21,7 +21,8 @@ const LABEL: Record<MediaKind, string> = { image: 'Image', video: 'Video', audio
 
 export interface ReferenceBadge {
   key: string
-  kind: MediaKind
+  /** A media kind for a reference badge, or `'variable'` for an in-prompt token. */
+  kind: MentionKind
   /** Shown on the chip: "Image 1", "First frame", "Audio 1"; "Mia · Audio 1" for a character's file. */
   label: string
   /** Inserted into the prompt. */

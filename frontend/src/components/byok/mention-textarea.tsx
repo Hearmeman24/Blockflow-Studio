@@ -15,6 +15,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type Ref } from 'react'
 import { Textarea } from '@/components/ui/textarea'
+import { VARIABLE_MENTION } from '@/lib/chips'
 import { kindAccent } from '@/lib/byok/kind-accent'
 import { mentionSegments, type MentionKind, type MentionTarget } from '@/lib/byok/mentions'
 import { cn } from '@/lib/utils'
@@ -36,9 +37,6 @@ const COPIED = [
 ] as const
 
 const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
-
-/** The one fixed accent for an in-prompt variable token (`{duration}`), from the semantic `info` token. */
-const VARIABLE_MENTION = 'rounded-sm bg-info/10 text-info'
 
 function mentionClass(kind: MentionKind): string {
   return kind === 'variable' ? VARIABLE_MENTION : kindAccent(kind).mention
