@@ -49,9 +49,11 @@ export function BlockStatusBadge({ status, statusMessage }: BlockStatusBadgeProp
       variant="outline"
       data-testid="block-status-badge"
       data-status={status}
+      title={label}
       className={`text-[10px] px-1.5 py-0 ${cfg.className}`}
     >
-      {label}
+      {/* A long message is cut to one line so the block's title keeps its room. */}
+      <span className="block max-w-28 truncate">{label}</span>
     </Badge>
   )
 }

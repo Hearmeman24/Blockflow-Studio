@@ -56,3 +56,16 @@ describe('BlockStatusBadge', () => {
     expect(badge.dataset.status).toBe('cancelled')
   })
 })
+
+describe('BlockStatusBadge width', () => {
+  it('caps a long message to one truncated line and keeps the full text as its tooltip', () => {
+    const message = 'Waiting for the upstream block to finish its very long step…'
+    render(<BlockStatusBadge status="running" statusMessage={message} />)
+    const badge = screen.getByTestId('block-status-badge')
+    expect(badge).toHaveTextContent(message)
+    expect(badge).toHaveAttribute('title', message)
+    const text = screen.getByText(message)
+    expect(text.className).toMatch(/\btruncate\b/)
+    expect(text.className).toMatch(/\bmax-w-/)
+  })
+})

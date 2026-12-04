@@ -65,7 +65,7 @@ function HumanInTheLoopBlock({ blockId, inputs, setOutput, registerExecute, setS
         throw new Error(`Missing "${selectedKind}" input`)
       }
 
-      setStatusMessage('Waiting for human decision…')
+      setStatusMessage('Awaiting decision')
       setIsWaiting(true)
 
       const decision = await new Promise<PassDecision>((resolve) => {
@@ -102,11 +102,13 @@ function HumanInTheLoopBlock({ blockId, inputs, setOutput, registerExecute, setS
 
   return (
     <div>
-      <div className="space-y-1">
-        <p className="text-xs text-muted-foreground">Human decision (runtime)</p>
-        <p className="text-2xs text-muted-foreground">
-          {isWaiting ? 'Continue pipeline with this item?' : 'Run the pipeline to request a decision.'}
-        </p>
+      <div className="flex flex-col gap-2">
+        <div className="space-y-0.5">
+          <p className="text-xs font-medium">Human decision</p>
+          <p className="text-2xs text-muted-foreground">
+            {isWaiting ? 'Continue the pipeline with this item?' : 'Run the pipeline to request a decision.'}
+          </p>
+        </div>
         <div className="grid grid-cols-2 gap-2">
           <Button
             type="button"
@@ -131,7 +133,7 @@ function HumanInTheLoopBlock({ blockId, inputs, setOutput, registerExecute, setS
         </div>
       </div>
 
-      <div className="rounded border border-border/50 p-2 space-y-1">
+      <div className="rounded-md border border-border/50 px-3 py-2 space-y-1.5">
         <p className="text-2xs text-muted-foreground">Detected upstream item</p>
         {nearestKind && nearestProducer ? (
           <div className="flex flex-wrap items-center gap-1.5">
