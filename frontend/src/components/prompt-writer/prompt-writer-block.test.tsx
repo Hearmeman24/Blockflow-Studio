@@ -169,7 +169,7 @@ describe('Prompt Writer block definition', () => {
       { name: 'audio', kind: 'audio', required: false },
     ])
     expect(blockDef.outputs).toEqual([{ name: 'prompt', kind: 'text' }])
-    expect(blockDef.configKeys).toEqual(['local_settings', 'user_prompt', 'output', 'send_media'])
+    expect(blockDef.configKeys).toEqual(['local_settings', 'user_prompt', 'output', 'send_media', 'downstream_context'])
     expect(blockDef.starterPrereqs).toBeUndefined()
   })
 
