@@ -16,7 +16,6 @@ import {
   computeDeclaredFacts,
   computeLedgerFacts,
   computeRemoteFacts,
-  contextPreamble,
   contextSignature,
   knobDisplay,
   knobSubstitution,
@@ -197,31 +196,6 @@ describe('knob display and substitution', () => {
   })
 })
 
-describe('contextPreamble', () => {
-  const facts = computeLedgerFacts(CATALOG_BOTH, t2v, { provider: 'kie', model: 'seedance-2', params: null })
-  const t2iFacts = computeLedgerFacts(CATALOG_BOTH, t2i, { provider: 'kie', model: 'seedream-5-pro', params: null })
-
-  it('lists only the switched-on available facts, delimited for the model', () => {
-    expect(contextPreamble(facts, { duration: true, aspect_ratio: true })).toBe(
-      '\n\n[Downstream generation settings]\n- Duration: 5 seconds\n- Aspect ratio: 16:9\nWrite content that fits these limits.',
-    )
-    expect(contextPreamble(facts, { duration: false, aspect_ratio: true })).toBe(
-      '\n\n[Downstream generation settings]\n- Aspect ratio: 16:9\nWrite content that fits these limits.',
-    )
-  })
-
-  it('a fact the consumer cannot provide never enters the preamble', () => {
-    expect(contextPreamble(t2iFacts, { duration: true, aspect_ratio: true })).toBe(
-      '\n\n[Downstream generation settings]\n- Aspect ratio: 1:1\nWrite content that fits these limits.',
-    )
-  })
-
-  it('nothing switched on, or no consumer: no preamble', () => {
-    expect(contextPreamble(facts, { duration: false, aspect_ratio: false })).toBeNull()
-    expect(contextPreamble(null, { duration: true, aspect_ratio: true })).toBeNull()
-  })
-})
-
 describe('contextSignature', () => {
   it('keys on the consumer and both effective values, and is stable without a consumer', () => {
     const a = computeLedgerFacts(CATALOG_BOTH, t2v, { provider: 'kie', model: 'seedance-2', params: null })
@@ -235,15 +209,16 @@ describe('contextSignature', () => {
 })
 
 describe('normalizeDownstreamContext', () => {
-  it('defaults to no consumer and both facts off', () => {
-    expect(DEFAULT_DOWNSTREAM_CONTEXT).toEqual({ consumer: null, facts: { duration: false, aspect_ratio: false } })
+  it('defaults to no consumer', () => {
+    expect(DEFAULT_DOWNSTREAM_CONTEXT).toEqual({ consumer: null })
     expect(normalizeDownstreamContext(undefined)).toEqual(DEFAULT_DOWNSTREAM_CONTEXT)
     expect(normalizeDownstreamContext('garbage')).toEqual(DEFAULT_DOWNSTREAM_CONTEXT)
   })
 
-  it('keeps a picked consumer id and only boolean-true facts', () => {
+  it('keeps a picked consumer id and drops a saved facts half', () => {
+    // The facts half belonged to the preamble switches, which tokens-only removed.
     expect(normalizeDownstreamContext({ consumer: 'b1', facts: { duration: true, aspect_ratio: 'yes' } }))
-      .toEqual({ consumer: 'b1', facts: { duration: true, aspect_ratio: false } })
+      .toEqual({ consumer: 'b1' })
     expect(normalizeDownstreamContext({ consumer: 42 })).toEqual(DEFAULT_DOWNSTREAM_CONTEXT)
   })
 
