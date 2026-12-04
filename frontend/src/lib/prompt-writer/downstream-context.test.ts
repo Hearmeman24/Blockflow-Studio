@@ -253,7 +253,7 @@ describe('normalizeDownstreamContext', () => {
 })
 
 describe('computeDeclaredFacts', () => {
-  const declared = { blockId: 'b3', type: 'vllmOmniH3Video', label: 'vLLM-Omni H3 Video' }
+  const declared = { blockId: 'b3', type: 'exampleVideo', label: 'Example Video' }
   const both: Partial<Record<'duration' | 'aspect_ratio', ContextFact>> = {
     duration: { key: 'params', path: 'duration', default: 5 },
     aspect_ratio: { key: 'params', path: 'aspect_ratio', default: '16:9' },
@@ -274,14 +274,14 @@ describe('computeDeclaredFacts', () => {
   it('a fact with no stored value and no declared default is unavailable with its reason', () => {
     const facts = computeDeclaredFacts(declared, { duration: { key: 'params', path: 'duration' } }, {})
     expect(facts.knobs.duration.available).toBe(false)
-    expect(facts.knobs.duration.reason).toBe('vLLM-Omni H3 Video has no duration set.')
+    expect(facts.knobs.duration.reason).toBe('Example Video has no duration set.')
   })
 
   it('an undeclared knob says the block does not expose it', () => {
     const facts = computeDeclaredFacts(declared, { duration: { key: 'params', path: 'duration', default: 5 } }, {})
     expect(facts.knobs.duration.value).toBe(5)
     expect(facts.knobs.aspect_ratio.available).toBe(false)
-    expect(facts.knobs.aspect_ratio.reason).toBe('vLLM-Omni H3 Video does not expose aspect ratio.')
+    expect(facts.knobs.aspect_ratio.reason).toBe('Example Video does not expose aspect ratio.')
   })
 
   it('a stored value of the wrong type falls back to the declared default', () => {
