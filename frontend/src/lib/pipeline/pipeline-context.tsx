@@ -311,6 +311,20 @@ function planPreflights(blocks: PipelineBlock[]): PlannedPreflight[] {
   return planned
 }
 
+/** The first block the states mark `error`, as the pill's blocked detail. */
+function firstErroredBlock(
+  states: ReadonlyMap<string, BlockState>,
+  blocks: PipelineBlock[],
+): { label: string; error?: string } | null {
+  for (const block of walkBlocks(blocks)) {
+    const state = states.get(block.id)
+    if (state?.status === 'error') {
+      return { label: block.label || getNodeType(block.type)?.label || block.type, error: state.error }
+    }
+  }
+  return null
+}
+
 /** What stops a run from starting right now, as the message to show, or null. `refusals` are the preflights'. */
 function startProblem(blocks: PipelineBlock[], refusals: readonly FoundRunBlocker[] = []): string | null {
   // A block with no registered type has no execute function; the runner
@@ -773,6 +787,9 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     outputHintsRef.current = outputHints
   }, [outputHints])
 
+  // The block the job manager shows for this tab while it runs.
+  const runningInfoRef = useRef<{ blockId: string; label: string } | null>(null)
+
   useEffect(() => {
     savePipelineRuntime(tabId, {
       blockStates: Array.from(blockStates.entries()),
@@ -1143,8 +1160,13 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       blockStatesRef.current = next
       setBlockStates(next)
       persistRuntimeSnapshot(next)
+      // The pill shows the error of the block the run stopped on.
+      const running = runningInfoRef.current
+      if (status === 'error' && running?.blockId === blockId) {
+        setTabRuntimeInfo(tabId, { blockLabel: running.label, blockDetail: nextError })
+      }
     },
-    [persistRuntimeSnapshot],
+    [persistRuntimeSnapshot, setTabRuntimeInfo, tabId],
   )
 
   const setBlockStatusMessage = useCallback(
@@ -1158,8 +1180,13 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       blockStatesRef.current = next
       setBlockStates(next)
       persistRuntimeSnapshot(next)
+      // The pill shows the running block's live status message.
+      const running = runningInfoRef.current
+      if (running?.blockId === blockId) {
+        setTabRuntimeInfo(tabId, { blockLabel: running.label, blockDetail: message })
+      }
     },
-    [persistRuntimeSnapshot],
+    [persistRuntimeSnapshot, setTabRuntimeInfo, tabId],
   )
 
   const setBlockSource = useCallback(
@@ -1312,6 +1339,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     dispatchRun({ type: 'cancel' })
     // A running run marks the blocks it interrupts itself; a resume has no runner.
     if (phase.kind === 'resuming') endLeftoverRunningBlocks('cancelled')
+    runningInfoRef.current = null
     setTabRuntimeInfo(tabId, {})
   }, [dispatchRun, endLeftoverRunningBlocks, setTabRuntimeInfo, tabId])
 
@@ -1642,7 +1670,9 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         dispatchRun({ type: 'blockStarted', runId, blockId: block.id })
         writeStatus(block.id, 'running')
         const blockDef_ = getNodeType(block.type)
-        setTabRuntimeInfo(tabId, { runningBlockLabel: block.label || blockDef_?.label || block.type })
+        const runningLabel = block.label || blockDef_?.label || block.type
+        runningInfoRef.current = { blockId: block.id, label: runningLabel }
+        setTabRuntimeInfo(tabId, { blockLabel: runningLabel })
 
         const executeFn = executeFns.current.get(block.id)
         const freshInputs = resolveRunInputs(block.id, blockStatesRef.current)
@@ -1776,7 +1806,9 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       // A run cancelled and replaced by a newer one leaves that run's state alone.
       if (ownsStates()) {
         setIterationStates(new Map())
-        setTabRuntimeInfo(tabId, {})
+        runningInfoRef.current = null
+        const failed = hadError ? firstErroredBlock(blockStatesRef.current, pipelineRef.current.blocks) : null
+        setTabRuntimeInfo(tabId, failed ? { blockLabel: failed.label, blockDetail: failed.error } : {})
       }
       dispatchRun({ type: 'finished', runId, outcome: hadError ? 'failed' : 'completed' })
     }

@@ -100,10 +100,9 @@ function PipelineTabsContent() {
             </div>
           )
         })}
+        {/* Floating run status (visible while 1+ pipelines run), beside Recenter */}
+        <JobManager />
       </div>
-
-      {/* Floating job manager (visible when 2+ pipelines running) */}
-      <JobManager />
 
       {/* Floating run pill */}
       <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40">
