@@ -14,7 +14,7 @@ describe('the compatible template link', () => {
   let api: RemoteBackend
 
   beforeEach(() => {
-    sessionStorage.clear()
+    localStorage.clear()
     api = remoteBackend()
   })
 
@@ -52,7 +52,7 @@ describe('the compatible template link', () => {
     ['nothing chosen', null, 'No labelled workflows on this pod'],
     ['a workflow chosen in the flow', 'i2v', 'BlockFlow found no workflows it can use on this pod.'],
   ])('is in the block when the pod has no workflows, with %s', async (_, chosen, text) => {
-    if (chosen) sessionStorage.setItem('block_rc_workflow_id', JSON.stringify(chosen))
+    if (chosen) localStorage.setItem('block_rc_workflow_id', JSON.stringify(chosen))
     api.workflows = []
     renderBlock()
     expect(await screen.findByText(text)).toBeInTheDocument()
@@ -61,7 +61,7 @@ describe('the compatible template link', () => {
   })
 
   it('is the only warning about a chosen workflow on a pod with none', async () => {
-    sessionStorage.setItem('block_rc_workflow_id', JSON.stringify('i2v'))
+    localStorage.setItem('block_rc_workflow_id', JSON.stringify('i2v'))
     api.workflows = []
     api.readiness = { status: 'unavailable', missing: [], message: 'This workflow is not on the connected pod.' }
     renderBlock()
@@ -77,7 +77,7 @@ describe('the compatible template link', () => {
     }],
     ['a check that fails', (b: RemoteBackend) => { b.checkError = 'No answer.' }],
   ])('gives way to %s, also after the list was read', async (_, fail) => {
-    sessionStorage.setItem('block_rc_workflow_id', JSON.stringify('i2v'))
+    localStorage.setItem('block_rc_workflow_id', JSON.stringify('i2v'))
     api.workflows = []
     fail(api)
     renderBlock()
@@ -86,7 +86,7 @@ describe('the compatible template link', () => {
   })
 
   it.each([null, 'i2v'])('says nothing about the template while the list is incomplete (chosen: %s)', async (chosen) => {
-    if (chosen) sessionStorage.setItem('block_rc_workflow_id', JSON.stringify(chosen))
+    if (chosen) localStorage.setItem('block_rc_workflow_id', JSON.stringify(chosen))
     api.workflows = []
     api.incomplete = true
     renderBlock()
@@ -102,7 +102,7 @@ describe('the compatible template link', () => {
   })
 
   it.each([null, 'i2v'])('goes away when reading an empty pod again fails (chosen: %s)', async (chosen) => {
-    if (chosen) sessionStorage.setItem('block_rc_workflow_id', JSON.stringify(chosen))
+    if (chosen) localStorage.setItem('block_rc_workflow_id', JSON.stringify(chosen))
     api.workflows = []
     renderBlock()
     await waitFor(() => expect(links()).toHaveLength(1))

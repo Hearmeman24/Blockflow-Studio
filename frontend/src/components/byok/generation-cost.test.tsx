@@ -14,10 +14,10 @@ import { blockProps, jobSnapshot, latestExecute, renderGenerationBlock, stubGene
 const ESTIMATE = { amount: 205, unit: 'credits', usd_equivalent: 1.03, basis: '5 s × 41 credits/s', source: 'kie pricing', as_of: '2026-11-15', confidence: 'listed' }
 
 function seed(blockId: string, values: Record<string, unknown>) {
-  for (const [k, v] of Object.entries(values)) sessionStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
+  for (const [k, v] of Object.entries(values)) localStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
 }
 
-beforeEach(() => sessionStorage.clear())
+beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('cost estimate chip', () => {
@@ -55,7 +55,7 @@ describe('cost estimate chip', () => {
     await new Promise((r) => setTimeout(r, 600))
     expect(none.requests('/api/generation/estimate')).toHaveLength(0)
 
-    sessionStorage.clear()
+    localStorage.clear()
     const unavailable = stubGenerationFetch({ catalog: CATALOG_BOTH, estimate: () => ({ body: { ok: true, estimate: ESTIMATE } }) })
     seed('c3', { provider: 'piapi', model: 'wan-3.0' })
     renderGenerationBlock(getBlockDef('textToVideo')!.component, blockProps('c3'))

@@ -33,7 +33,7 @@ export function BlockLayoutProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      const raw = sessionStorage.getItem(STORAGE_KEY)
+      const raw = localStorage.getItem(STORAGE_KEY)
       if (isLayoutMode(raw)) setMode(raw)
     } catch {
       // ignore storage access failures
@@ -42,7 +42,7 @@ export function BlockLayoutProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(STORAGE_KEY, mode)
+      localStorage.setItem(STORAGE_KEY, mode)
     } catch {
       // ignore storage access failures
     }

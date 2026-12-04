@@ -61,7 +61,7 @@ function Harness({ onValues }: { onValues: (v: UpstreamProducerValue[]) => void 
 describe('getUpstreamProducerValues', () => {
   beforeEach(() => {
     localStorage.clear()
-    sessionStorage.clear()
+    localStorage.clear()
   })
 
   it('returns every upstream producer value tagged with its blockId, in upstream order', async () => {

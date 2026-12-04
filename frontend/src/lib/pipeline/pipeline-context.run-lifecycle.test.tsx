@@ -111,7 +111,7 @@ let tabCounter = 0
 /** Render one provider per entry inside one tab bar; the first tab is active. */
 function renderTabs(tabs: Array<{ blocks?: unknown[]; stored?: true }>): string[] {
   const ids = tabs.map(() => `lc-${++tabCounter}`)
-  sessionStorage.setItem('pipeline_tabs_v2', JSON.stringify({ tabs: ids.map((id) => ({ id, label: id })), activeTabId: ids[0] }))
+  localStorage.setItem('pipeline_tabs_v2', JSON.stringify({ tabs: ids.map((id) => ({ id, label: id })), activeTabId: ids[0] }))
   const providers: ReactNode[] = tabs.map((tab, i) => (
     <PipelineProvider key={ids[i]} tabId={ids[i]} flowJson={tab.blocks ? flowJson(tab.blocks) : undefined}>
       <BlockLayoutProvider><Canvas tabId={ids[i]} /></BlockLayoutProvider>
@@ -134,7 +134,7 @@ const blockIds = (tabId: string) => [...walkBlocks(api(tabId).pipeline.blocks)].
 const tabState = (tabId: string) => tabs().tabRunStates[tabId]
 const isWaiting = (blockId: string) => waitFor(() => expect(waiting.has(blockId)).toBe(true))
 const release = (blockId: string) => act(async () => { waiting.get(blockId)!() })
-const persistedRuntime = (tabId: string) => JSON.parse(sessionStorage.getItem(`pipeline_runtime_v2_${tabId}`) ?? 'null')
+const persistedRuntime = (tabId: string) => JSON.parse(localStorage.getItem(`pipeline_runtime_v2_${tabId}`) ?? 'null')
 
 function startRun(tabId: string) {
   let done!: Promise<{ hadError: boolean }>
@@ -143,7 +143,7 @@ function startRun(tabId: string) {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   waiting.clear()
   signals.clear()
@@ -317,8 +317,8 @@ function stubJobStore() {
 /** Store a tab as a reload finds it: its pipeline, its runtime, and the pending job of each listed block. */
 function storeReloadedTab(blocks: Array<{ id: string; type: string }>, pendingJobs: Record<string, string>): void {
   const tabId = `lc-${tabCounter + 1}`
-  sessionStorage.setItem(`pipeline_v2_${tabId}`, JSON.stringify({ id: 'default', blocks }))
-  sessionStorage.setItem(`pipeline_runtime_v2_${tabId}`, JSON.stringify({
+  localStorage.setItem(`pipeline_v2_${tabId}`, JSON.stringify({ id: 'default', blocks }))
+  localStorage.setItem(`pipeline_runtime_v2_${tabId}`, JSON.stringify({
     blockStates: blocks.map((b) => [b.id, { status: b.id in pendingJobs ? 'running' : 'idle', outputs: {} }]),
     isRunning: false,
     runningBlockId: null,
@@ -385,7 +385,7 @@ describe('after a reload with jobs in flight', () => {
     storeReloadedTab([{ id: 'r1', type: 'lc_resume' }, { id: 'p', type: 'lc_gen' }], { r1: 'job-1' })
     const runtime = persistedRuntime(`lc-${tabCounter + 1}`)
     runtime.blockStates[1][1].status = 'running'
-    sessionStorage.setItem(`pipeline_runtime_v2_lc-${tabCounter + 1}`, JSON.stringify(runtime))
+    localStorage.setItem(`pipeline_runtime_v2_lc-${tabCounter + 1}`, JSON.stringify(runtime))
     const [tab] = renderTabs([{ stored: true }])
     await waitFor(() => expect(tabState(tab)).toBe('running'))
     expect(api(tab).blockStates.get('p')?.status).toBe('running')
@@ -401,7 +401,7 @@ describe('after a reload with jobs in flight', () => {
     storeReloadedTab([{ id: 'r1', type: 'lc_resume' }, { id: 'p', type: 'lc_gen' }], { r1: 'job-1' })
     const runtime = persistedRuntime(`lc-${tabCounter + 1}`)
     runtime.blockStates[1][1].status = 'running'
-    sessionStorage.setItem(`pipeline_runtime_v2_lc-${tabCounter + 1}`, JSON.stringify(runtime))
+    localStorage.setItem(`pipeline_runtime_v2_lc-${tabCounter + 1}`, JSON.stringify(runtime))
     const [tab] = renderTabs([{ stored: true }])
     await waitFor(() => expect(tabState(tab)).toBe('running'))
 

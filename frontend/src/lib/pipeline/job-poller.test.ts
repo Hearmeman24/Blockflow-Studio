@@ -79,7 +79,7 @@ describe('fetchJobStatus', () => {
 
 describe('job polling', () => {
   beforeEach(() => {
-    sessionStorage.clear()
+    localStorage.clear()
   })
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -112,7 +112,7 @@ describe('job polling', () => {
     expect(result.errors).toEqual([])
     expect(onProgress).toHaveBeenCalledTimes(2)
     expect(fetchMock).toHaveBeenCalledWith('/api/jobs/job-a', expect.anything())
-    expect(sessionStorage.getItem(getPendingJobRunKey('b1'))).toBeNull()
+    expect(localStorage.getItem(getPendingJobRunKey('b1'))).toBeNull()
   })
 
   test('resume after reload picks up the stored run and polls the job store', async () => {
@@ -173,7 +173,7 @@ describe('job polling', () => {
 
 describe('poll registry', () => {
   beforeEach(() => {
-    sessionStorage.clear()
+    localStorage.clear()
   })
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -262,5 +262,53 @@ describe('poll registry', () => {
     await startNewPollingRun(params('job-b'))
 
     expect(seen).toEqual([true, false])
+  })
+})
+
+describe('resume after a long absence', () => {
+  beforeEach(() => localStorage.clear())
+
+  test('a job that completed while the browser was closed resolves instead of timing out', async () => {
+    const old = { ...pending, startedAt: Date.now() - 2 * 60 * 60 * 1000 }
+    savePendingJobRun('blk-old', old)
+    const done = snapshot({ status: 'COMPLETED', outputs: [{ url: '/out/a.png' } as JobSnapshot['outputs'][number]] })
+    const result = await resumePollingRun({
+      blockId: 'blk-old',
+      ...JOB_SNAPSHOT_POLLING,
+      fetchStatus: async () => done,
+      getArtifact,
+    })
+    expect(result?.artifacts).toEqual(['/out/a.png'])
+  })
+
+  test('a job still active past the limit times out after one check', async () => {
+    const old = { ...pending, startedAt: Date.now() - 2 * 60 * 60 * 1000 }
+    savePendingJobRun('blk-stuck', old)
+    const fetchStatus = vi.fn(async () => snapshot({ status: 'RUNNING' }))
+    await expect(resumePollingRun({ blockId: 'blk-stuck', ...JOB_SNAPSHOT_POLLING, fetchStatus, getArtifact }))
+      .rejects.toThrow(/timed out/)
+    expect(fetchStatus).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('poll interval', () => {
+  beforeEach(() => localStorage.clear())
+  afterEach(() => vi.useRealTimers())
+
+  test('can depend on the last progress (faster while a job runs)', async () => {
+    vi.useFakeTimers()
+    const states = ['QUEUED', 'RUNNING', 'COMPLETED']
+    const fetchStatus = vi.fn(async () => snapshot({ status: states.shift() as JobSnapshot['status'] }))
+    const interval = (progress: { status: string }[]) => (progress[0]?.status === 'RUNNING' ? 1000 : 4000)
+    const done = startNewPollingRun({ blockId: 'blk-iv', pending, ...JOB_SNAPSHOT_POLLING, fetchStatus, getArtifact, pollIntervalMs: interval })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchStatus).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(3999)
+    expect(fetchStatus).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetchStatus).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fetchStatus).toHaveBeenCalledTimes(3)
+    await expect(done).resolves.toMatchObject({ stats: { completed: 1 } })
   })
 })

@@ -52,7 +52,7 @@ function renderFlow(blocks: unknown[]) {
 const t2v = { type: 'textToVideo', config: { provider: 'kie', model: 'seedance-2', prompt: 'a lighthouse' } }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   toastMock.error.mockReset()
   stubGenerationFetch({ catalog: CATALOG_BOTH, jobs: [jobSnapshot({ status: 'COMPLETED', outputs: [{ kind: 'video', url: 'https://cdn/o.mp4' }] })] })

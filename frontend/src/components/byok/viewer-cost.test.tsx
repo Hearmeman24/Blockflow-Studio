@@ -29,7 +29,7 @@ function wrap(children: ReactNode) {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   stubGenerationFetch({ catalog: CATALOG_BOTH })
 })
 afterEach(() => vi.unstubAllGlobals())

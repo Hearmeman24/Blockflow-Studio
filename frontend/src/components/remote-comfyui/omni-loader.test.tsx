@@ -56,7 +56,7 @@ async function choose(title: string) {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   remoteBackend().workflows = [T2V, I2V, R2V]
 })

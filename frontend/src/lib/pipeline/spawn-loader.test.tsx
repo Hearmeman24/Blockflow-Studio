@@ -26,7 +26,7 @@ function setup(flow?: unknown[]) {
 const types = (chain: PipelineBlock[]) => chain.map((b) => b.type)
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
 })
 
@@ -139,7 +139,7 @@ describe('spawning the loader with the generation block', () => {
     )
     const api = renderHook(() => usePipeline(), { wrapper }).result
     act(() => { api.current.addBlock('imageToImage') })
-    const stored = Object.entries(sessionStorage)
+    const stored = Object.entries(localStorage)
       .filter(([k]) => k.endsWith(tabId))
       .map(([, v]) => JSON.parse(v) as { blocks?: PipelineBlock[] })
       .find((p) => Array.isArray(p.blocks))
@@ -204,7 +204,7 @@ describe('insertBlockAdjacent', () => {
     act(() => { loader = api.current.insertBlockAdjacent(i2i.id, 'before', 'uploadImageToTmpfiles', { items: [{ id: 'x', label: 'x.png', local: '/outputs/x.png', status: 'ready' }] }) })
     expect(types(api.current.pipeline.blocks[0].branches![0])).toEqual(['uploadImageToTmpfiles', 'imageToImage', 'imageViewer'])
     expect(api.current.pipeline.blocks[0].branches![0][2].id).toBe(viewer)
-    expect(JSON.parse(sessionStorage.getItem(`block_${loader}_items`)!)).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem(`block_${loader}_items`)!)).toHaveLength(1)
     expect(api.current.insertBlockAdjacent('missing', 'after', 'imageViewer')).toBeNull()
   })
 })

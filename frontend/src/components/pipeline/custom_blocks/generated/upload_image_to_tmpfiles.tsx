@@ -116,7 +116,7 @@ async function prepareImageForUpload(file: File): Promise<File> {
 
 function readSession(key: string): unknown {
   try {
-    const raw = sessionStorage.getItem(key)
+    const raw = localStorage.getItem(key)
     return raw ? JSON.parse(raw) : undefined
   } catch {
     return undefined

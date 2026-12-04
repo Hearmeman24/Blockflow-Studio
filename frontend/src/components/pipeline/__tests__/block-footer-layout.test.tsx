@@ -36,7 +36,7 @@ function renderBlock(type: string) {
 const classes = (el: Element | null) => (el?.getAttribute('class') ?? '').split(/\s+/)
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   stubGenerationFetch({ catalog: CATALOG_BOTH })
 })

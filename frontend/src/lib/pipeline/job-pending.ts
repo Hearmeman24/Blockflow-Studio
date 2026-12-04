@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Session-persisted record of a block's in-flight jobs, so a page reload can
+ * Stored record of a block's in-flight jobs, so a page reload or a browser restart can
  * resume polling the job store instead of losing a paid generation.
  */
 
@@ -44,7 +44,7 @@ export function isPendingJobRun(value: unknown): value is PendingJobRun {
 export function loadPendingJobRun(blockId: string): PendingJobRun | null {
   if (typeof window === 'undefined') return null
   try {
-    const raw = sessionStorage.getItem(getPendingJobRunKey(blockId))
+    const raw = localStorage.getItem(getPendingJobRunKey(blockId))
     if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
     return isPendingJobRun(parsed) ? parsed : null
@@ -60,7 +60,7 @@ export function hasPendingJobRunForBlock(blockId: string): boolean {
 export function savePendingJobRun(blockId: string, pending: PendingJobRun) {
   if (typeof window === 'undefined') return
   try {
-    sessionStorage.setItem(getPendingJobRunKey(blockId), JSON.stringify(pending))
+    localStorage.setItem(getPendingJobRunKey(blockId), JSON.stringify(pending))
   } catch {
     // ignore storage errors
   }
@@ -69,7 +69,7 @@ export function savePendingJobRun(blockId: string, pending: PendingJobRun) {
 export function clearPendingJobRun(blockId: string) {
   if (typeof window === 'undefined') return
   try {
-    sessionStorage.removeItem(getPendingJobRunKey(blockId))
+    localStorage.removeItem(getPendingJobRunKey(blockId))
   } catch {
     // ignore storage errors
   }
@@ -78,10 +78,10 @@ export function clearPendingJobRun(blockId: string) {
 export function hasAnyPendingJobRuns(): boolean {
   if (typeof window === 'undefined') return false
   try {
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const key = sessionStorage.key(i)
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
       if (!key || !key.endsWith(JOB_PENDING_SUFFIX)) continue
-      const raw = sessionStorage.getItem(key)
+      const raw = localStorage.getItem(key)
       if (!raw) continue
       try {
         if (isPendingJobRun(JSON.parse(raw))) return true

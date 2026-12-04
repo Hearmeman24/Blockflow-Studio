@@ -34,7 +34,7 @@ export function blockStateWith(
 }
 
 /**
- * A block state read from sessionStorage, written by this build or another
+ * A block state read from localStorage, written by this build or another
  * one. A status this build does not know loads as `idle`; anything that is not
  * a state (no `outputs` object) is null.
  */

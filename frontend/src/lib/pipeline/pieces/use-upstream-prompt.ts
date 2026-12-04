@@ -52,7 +52,7 @@ export function useUpstreamPrompt(
   // Read in the first render: useSessionState writes its value in an effect.
   const [hadStoredChoice] = useState(() => {
     try {
-      return sessionStorage.getItem(key('use_upstream_prompt')) !== null
+      return localStorage.getItem(key('use_upstream_prompt')) !== null
     } catch {
       return true
     }

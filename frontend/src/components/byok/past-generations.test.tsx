@@ -17,7 +17,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 let pages: Array<{ offset: number; answer: (body: unknown, status?: number) => void; signal?: AbortSignal | null }>
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   pages = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)

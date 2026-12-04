@@ -50,7 +50,7 @@ beforeAll(() => {
 
 let tab = 0
 function renderCard(block: PipelineBlock, mode: BlockLayoutMode = 'expanded') {
-  sessionStorage.setItem(LAYOUT_KEY, mode)
+  localStorage.setItem(LAYOUT_KEY, mode)
   return render(
     <PipelineTabsProvider>
       <PipelineProvider tabId={`layout-${++tab}`}>
@@ -66,7 +66,7 @@ const card = (container: HTMLElement) => container.querySelector('[data-slot="ca
 const classes = (el: Element | null) => (el?.getAttribute('class') ?? '').split(/\s+/)
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
 })
 
@@ -164,7 +164,7 @@ describe('the real loaders report their media', () => {
 
   function renderFlow(type: string, config?: Record<string, unknown>) {
     stubGenerationFetch({ catalog: CATALOG_BOTH })
-    sessionStorage.setItem(LAYOUT_KEY, 'expanded')
+    localStorage.setItem(LAYOUT_KEY, 'expanded')
     const flowJson = JSON.stringify({ name: 'f', version: 1, schema_version: 6, created_at: '', blocks: [{ type, ...(config ? { config } : {}) }] })
     return render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>

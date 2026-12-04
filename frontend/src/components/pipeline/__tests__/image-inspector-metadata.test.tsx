@@ -20,7 +20,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe('image_inspector metadata', () => {
   beforeEach(() => {
-    sessionStorage.clear()
+    localStorage.clear()
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:preview', revokeObjectURL: () => {} }))
   })
   afterEach(() => {

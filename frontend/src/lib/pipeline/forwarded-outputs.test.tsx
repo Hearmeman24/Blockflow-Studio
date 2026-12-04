@@ -34,7 +34,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
 })
 

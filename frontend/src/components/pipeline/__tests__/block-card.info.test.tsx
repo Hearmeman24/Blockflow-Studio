@@ -31,7 +31,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   localStorage.clear()
-  sessionStorage.clear()
+  localStorage.clear()
 })
 
 function renderCard(type: string) {

@@ -30,7 +30,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
 })
 
 function importOk(input: unknown) {
@@ -53,7 +53,7 @@ describe('exportFlow', () => {
 })
 
 describe('importFlowWithReport', () => {
-  it('imports a schema-less v1 flow and writes its config to sessionStorage', () => {
+  it('imports a schema-less v1 flow and writes its config to localStorage', () => {
     const result = importOk({
       name: 'Old',
       version: 1,
@@ -62,7 +62,7 @@ describe('importFlowWithReport', () => {
     })
     const [src, sink] = result.pipeline.blocks
     expect(src.type).toBe('fio_src')
-    expect(sessionStorage.getItem(`block_${src.id}_prompt`)).toBe('"hello"')
+    expect(localStorage.getItem(`block_${src.id}_prompt`)).toBe('"hello"')
     expect(sink.sources).toEqual({ image: src.id })
     expect(result.report).toEqual({ from_version: 1, to_version: 6, unsupported: [], warnings: [] })
   })
@@ -94,8 +94,8 @@ describe('importFlowWithReport', () => {
     expect(block.disabled).toBe(true)
     expect(block.sources).toEqual({ image: result.pipeline.blocks[0].id })
     expect(block.preserved).toEqual({ config: saved.config })
-    // Config of an unsupported block is held on the block, not scattered into sessionStorage.
-    expect(sessionStorage.getItem(`block_${block.id}_prompt`)).toBeNull()
+    // Config of an unsupported block is held on the block, not scattered into localStorage.
+    expect(localStorage.getItem(`block_${block.id}_prompt`)).toBeNull()
     expect(result.report.unsupported).toEqual([
       { type, label: `Old ${type}`, reason: LEGACY_BLOCKS[type].reason },
     ])
@@ -144,7 +144,7 @@ describe('importFlowWithReport', () => {
       blocks: [{ type: 'fio_src', config: { prompt: 'future' } }],
     })
     expect(result).toEqual({ ok: false, code: 'newer_schema', error: NEWER_SCHEMA_ERROR })
-    expect(sessionStorage.length).toBe(0)
+    expect(localStorage.length).toBe(0)
   })
 
   it.each([
@@ -157,15 +157,15 @@ describe('importFlowWithReport', () => {
     expect(result.ok).toBe(false)
   })
 
-  it('does not throw when sessionStorage rejects writes', () => {
-    const original = sessionStorage.setItem
-    sessionStorage.setItem = () => {
+  it('does not throw when localStorage rejects writes', () => {
+    const original = localStorage.setItem
+    localStorage.setItem = () => {
       throw new Error('QuotaExceededError')
     }
     try {
       expect(() => importOk({ blocks: [{ type: 'fio_src', config: { prompt: 'x' } }] })).not.toThrow()
     } finally {
-      sessionStorage.setItem = original
+      localStorage.setItem = original
     }
   })
 })

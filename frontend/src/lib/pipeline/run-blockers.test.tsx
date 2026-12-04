@@ -42,7 +42,7 @@ function setup(blocks: unknown[]) {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   executed.length = 0
   toastMock.error.mockReset()

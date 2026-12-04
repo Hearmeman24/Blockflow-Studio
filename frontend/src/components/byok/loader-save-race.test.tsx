@@ -25,7 +25,7 @@ let held: Map<string, (ok: boolean) => void>
 let savesStarted: string[]
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   held = new Map()
   savesStarted = []
   vi.mocked(pickFiles).mockReset()
@@ -56,7 +56,7 @@ async function release(name: string, ok = true) {
 }
 
 function renderWithFailedItem() {
-  sessionStorage.setItem('block_L1_items', JSON.stringify([{ id: 'a', label: 'a.png', status: 'error', error: 'Could not save the file: boom' }]))
+  localStorage.setItem('block_L1_items', JSON.stringify([{ id: 'a', label: 'a.png', status: 'error', error: 'Could not save the file: boom' }]))
   const props = blockProps('L1')
   const Comp = imageLoader.component
   render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><Comp {...props} /></SWRConfig>)
@@ -72,7 +72,7 @@ async function replaceTwice() {
   await waitFor(() => expect(savesStarted.sort()).toEqual(['first.png', 'second.png']))
 }
 
-const stored = () => JSON.parse(sessionStorage.getItem('block_L1_items') ?? '[]')
+const stored = () => JSON.parse(localStorage.getItem('block_L1_items') ?? '[]')
 
 describe('two saves of one item', () => {
   it('the UI can start them: Replace stays clickable until the first file is checked', async () => {

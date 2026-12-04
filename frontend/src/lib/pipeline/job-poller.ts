@@ -91,7 +91,8 @@ export interface PollingProgressEntry<TJob> {
 interface StartPollParams<TJob, TArtifact> {
   blockId: string
   pending: PendingJobRun
-  pollIntervalMs?: number
+  /** A fixed wait between checks, or one chosen from the last check (e.g. shorter while a job runs). */
+  pollIntervalMs?: number | ((progress: PollingProgressEntry<TJob>[]) => number)
   maxPollMs?: number | null
   fetchStatus: (jobId: string) => Promise<unknown>
   getJob: (payload: unknown) => TJob | null
@@ -156,7 +157,7 @@ function removePollEntry(key: string, entry: PollEntry): void {
 export function setPersistedBlockStatus(blockId: string, value: string) {
   if (typeof window === 'undefined') return
   try {
-    sessionStorage.setItem(`block_${blockId}_status`, JSON.stringify(value))
+    localStorage.setItem(`block_${blockId}_status`, JSON.stringify(value))
   } catch {
     // ignore storage errors
   }
@@ -210,10 +211,6 @@ async function runFanoutPoll<TJob, TArtifact>(
     if (abortController.signal.aborted) {
       throw abortError('Poll cancelled')
     }
-    if (typeof maxPollMs === 'number' && maxPollMs > 0 && Date.now() - startedAt > maxPollMs) {
-      throw new Error('Polling timed out before jobs reached terminal state')
-    }
-
     const results = await Promise.allSettled(submitted.map((entry) => fetchStatus(entry.jobId)))
     for (let i = 0; i < results.length; i++) {
       const result = results[i]
@@ -282,7 +279,13 @@ async function runFanoutPoll<TJob, TArtifact>(
       return { artifacts, stats, errors }
     }
 
-    await sleep(pollIntervalMs)
+    // Checked after a fetch, so a job that finished while the page was closed
+    // (a resume long after `startedAt`) still returns its result.
+    if (typeof maxPollMs === 'number' && maxPollMs > 0 && Date.now() - startedAt > maxPollMs) {
+      throw new Error('Polling timed out before jobs reached terminal state')
+    }
+
+    await sleep(typeof pollIntervalMs === 'function' ? pollIntervalMs(progress) : pollIntervalMs)
   }
 }
 

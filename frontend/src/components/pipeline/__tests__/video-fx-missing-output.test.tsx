@@ -35,7 +35,7 @@ function renderFlow(after: unknown[]) {
   )
 }
 
-beforeEach(() => { sessionStorage.clear(); localStorage.clear() })
+beforeEach(() => { localStorage.clear() })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it('with nothing after it, offers to add a Video Viewer', async () => {

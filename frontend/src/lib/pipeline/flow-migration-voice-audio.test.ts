@@ -258,13 +258,13 @@ describe('the whole flow', () => {
   })
 
   it('round trip through flow-io: import writes audio (no voice key) to the session, export writes 6 and no voice', () => {
-    sessionStorage.clear()
+    localStorage.clear()
     const outcome = importFlowWithReport({ name: 'old', version: 1, schema_version: 5, created_at: '', blocks: flow() })
     if (!outcome.ok) throw new Error(outcome.error)
     const [loaderBlock, characterBlock] = outcome.pipeline.blocks
-    expect(JSON.parse(sessionStorage.getItem(`block_${loaderBlock.id}_audio_items`)!).map((i: { id: string }) => i.id)).toEqual(['a.mp3', 'v1.mp3', 'v2.mp3'])
-    expect(sessionStorage.getItem(`block_${loaderBlock.id}_voice_items`)).toBeNull()
-    expect(JSON.parse(sessionStorage.getItem(`block_${characterBlock.id}_selection`)!)).toEqual({ image: [], video: [], audio: ['c1'] })
+    expect(JSON.parse(localStorage.getItem(`block_${loaderBlock.id}_audio_items`)!).map((i: { id: string }) => i.id)).toEqual(['a.mp3', 'v1.mp3', 'v2.mp3'])
+    expect(localStorage.getItem(`block_${loaderBlock.id}_voice_items`)).toBeNull()
+    expect(JSON.parse(localStorage.getItem(`block_${characterBlock.id}_selection`)!)).toEqual({ image: [], video: [], audio: ['c1'] })
     expect(outcome.report.warnings).toContain(NOTE)
     const exported: SavedFlow = exportFlow(outcome.pipeline, 'again')
     expect(exported.schema_version).toBe(6)

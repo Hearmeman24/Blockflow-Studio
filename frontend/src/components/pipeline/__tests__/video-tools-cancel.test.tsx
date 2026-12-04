@@ -19,7 +19,7 @@ let honoursAbort: boolean
 let body: unknown
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   held = []
   honoursAbort = true
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
@@ -142,9 +142,9 @@ describe.each(cases)('$name runs only from Run Pipeline', ({ def, ok }) => {
 
 describe('Video FX LUT', () => {
   it('names the loaded LUT with its stored path as the tooltip', () => {
-    sessionStorage.setItem('block_lut_lut_enabled', 'true')
-    sessionStorage.setItem('block_lut_lut_name', JSON.stringify('film.cube'))
-    sessionStorage.setItem('block_lut_lut_path', JSON.stringify('/data/fx/_luts/upload_ab.cube'))
+    localStorage.setItem('block_lut_lut_enabled', 'true')
+    localStorage.setItem('block_lut_lut_name', JSON.stringify('film.cube'))
+    localStorage.setItem('block_lut_lut_path', JSON.stringify('/data/fx/_luts/upload_ab.cube'))
     const Comp = videoFx.component
     const { getByText } = render(<Comp {...blockProps('lut')} />)
     expect(getByText('film.cube')).toHaveAttribute('title', '/data/fx/_luts/upload_ab.cube')

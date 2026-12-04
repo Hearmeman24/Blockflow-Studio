@@ -61,7 +61,7 @@ const TRANSPARENCY = 'Sent as audio. Your prompt says how to use it.'
 
 let statusFor: (local: string) => string = () => 'ok'
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   toastMock.error.mockReset()
   statusFor = () => 'ok'
@@ -76,7 +76,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function seed(blockId: string, values: Record<string, unknown>) {
-  for (const [k, v] of Object.entries(values)) sessionStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
+  for (const [k, v] of Object.entries(values)) localStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
 }
 
 function lastOutput(props: TestBlockProps, port: string): unknown {
@@ -246,7 +246,7 @@ describe('selection and output', () => {
     expect((lastOutput(props, 'image') as Array<{ label: string }>).map((r) => r.label)).toEqual(['i3.png', 'visage ✨.png'])
     expect(lastOutput(props, 'audio')).toBeUndefined()
     // The snapshot is refreshed from the live character.
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('block_lc2_snapshot')!)).toMatchObject({ name: 'Mia Rose', items: { i3: { label: 'i3.png' } } }))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('block_lc2_snapshot')!)).toMatchObject({ name: 'Mia Rose', items: { i3: { label: 'i3.png' } } }))
   })
 
   it('malformed saved config reads back as nothing chosen', async () => {
@@ -275,9 +275,9 @@ describe('selection and output', () => {
     await waitFor(() => expect((lastOutput(props, 'audio') as Array<{ label: string }>).map((r) => r.label)).toEqual(['a1.mp3', 'Mia 李 line.mp3']))
     expect([order('a1.mp3'), order('Mia 李 line.mp3')]).toEqual(['1', '2'])
     expect(props.setOutput.mock.calls.some(([port]) => port === 'voice')).toBe(false)
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('block_lc9_snapshot')!).items.a3.kind).toBe('audio'))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('block_lc9_snapshot')!).items.a3.kind).toBe('audio'))
     // The session state is rewritten too, so a flow exported from this tab has no voice.
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('block_lc9_selection')!)).toEqual({ image: ['i2'], video: [], audio: ['a1', 'a3'] }))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('block_lc9_selection')!)).toEqual({ image: ['i2'], video: [], audio: ['a1', 'a3'] }))
   })
 
   it('an open tab whose character list cannot load still has its voice selection and snapshot rewritten as audio', async () => {
@@ -288,8 +288,8 @@ describe('selection and output', () => {
       snapshot: { name: 'Mia Rose', items: { a3: { kind: 'voice', label: 'Mia 李 line.mp3', local: '/outputs/characters/c1/a3.mp3' } } },
     })
     renderAlone('lc10')
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('block_lc10_selection')!)).toEqual({ image: [], video: [], audio: ['a3'] }))
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('block_lc10_snapshot')!)).toEqual({
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('block_lc10_selection')!)).toEqual({ image: [], video: [], audio: ['a3'] }))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('block_lc10_snapshot')!)).toEqual({
       name: 'Mia Rose', items: { a3: { kind: 'audio', label: 'Mia 李 line.mp3', local: '/outputs/characters/c1/a3.mp3' } },
     }))
   })
@@ -369,7 +369,7 @@ const sel = (over: Partial<{ image: string[]; video: string[]; audio: string[] }
 
 function setModel(blockId: string, model: string) {
   act(() => {
-    sessionStorage.setItem(`block_${blockId}_model`, JSON.stringify(model))
+    localStorage.setItem(`block_${blockId}_model`, JSON.stringify(model))
     notifySessionKey(`block_${blockId}_model`)
   })
 }
@@ -523,17 +523,17 @@ describe('saved flows', () => {
     renderFlow([{ type: 'loadCharacter' }])
     await choose(user, 'Mia Rose')
     await user.click(screen.getByRole('button', { name: 'i3.png' }))
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem(`block_${ids()[0]}_snapshot`)!).items).toHaveProperty('i3'))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(`block_${ids()[0]}_snapshot`)!).items).toHaveProperty('i3'))
     const saved = exportFlow(captured.api!.pipeline, 'f')
     const config = saved.blocks[0].config!
     expect(Object.keys(config).sort()).toEqual(['character_id', 'selection', 'snapshot'])
     expect(config.selection).toEqual({ image: ['i2', 'i3'], video: [], audio: ['a2'] })
-    sessionStorage.clear()
+    localStorage.clear()
     const imported = importFlow(JSON.stringify(saved))
     const id = imported.blocks[0].id
     expect(imported.blocks[0].type).toBe('loadCharacter')
     for (const key of ['character_id', 'selection', 'snapshot']) {
-      expect(JSON.parse(sessionStorage.getItem(`block_${id}_${key}`)!)).toEqual(config[key])
+      expect(JSON.parse(localStorage.getItem(`block_${id}_${key}`)!)).toEqual(config[key])
     }
   })
 
@@ -547,6 +547,6 @@ describe('saved flows', () => {
       },
     }])
     await waitFor(() => expect([order('a1.mp3'), order('Mia 李 line.mp3')]).toEqual(['1', '2']))
-    expect(JSON.parse(sessionStorage.getItem(`block_${ids()[0]}_selection`)!)).toEqual({ image: ['i2'], video: [], audio: ['a1', 'a3'] })
+    expect(JSON.parse(localStorage.getItem(`block_${ids()[0]}_selection`)!)).toEqual({ image: ['i2'], video: [], audio: ['a1', 'a3'] })
   })
 })

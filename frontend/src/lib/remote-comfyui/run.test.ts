@@ -266,7 +266,7 @@ describe('startRemoteRun', () => {
   let polled: () => JobSnapshot
 
   beforeEach(() => {
-    sessionStorage.clear()
+    localStorage.clear()
     calls = []
     posted = []
     onSubmit = async () => json({ ok: true, job: remoteJob({ job_id: 'j1' }) })

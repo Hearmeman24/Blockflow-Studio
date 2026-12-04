@@ -50,11 +50,11 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   execute.mockReset()
   answers.length = 0
-  sessionStorage.setItem('pipeline_tabs_v2', JSON.stringify({ tabs: [{ id: 'pt', label: 'pt' }], activeTabId: 'pt' }))
-  sessionStorage.setItem('pipeline_v2_pt', JSON.stringify({ id: 'default', blocks: [{ id: 'only', type: 'pt_block' }] }))
+  localStorage.setItem('pipeline_tabs_v2', JSON.stringify({ tabs: [{ id: 'pt', label: 'pt' }], activeTabId: 'pt' }))
+  localStorage.setItem('pipeline_v2_pt', JSON.stringify({ id: 'default', blocks: [{ id: 'only', type: 'pt_block' }] }))
 })
 
 const button = (name: string | RegExp) => screen.queryByRole('button', { name })

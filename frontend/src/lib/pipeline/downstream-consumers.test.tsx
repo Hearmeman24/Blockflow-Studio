@@ -41,7 +41,7 @@ const consumerIds = (api: ReturnType<typeof usePipeline>, id: string) =>
   api.getDownstreamConsumers(id, 'image').map((c) => c.blockId)
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
 })
 

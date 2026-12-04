@@ -155,7 +155,7 @@ function lastSavedRun(): RunEntry {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   waiting.clear()
   calls.clear()
@@ -182,7 +182,7 @@ describe('a cancelled block', () => {
     expect(badge(1).textContent).toBe('Cancelled')
     expect(badge(1).className).not.toContain('animate-pulse')
     expect(badge(1).className).not.toMatch(/(?:^|\s)(?:bg|text)-(?:red-|destructive)/)
-    const persisted = JSON.parse(sessionStorage.getItem(`pipeline_runtime_v2_bo-${tab}`)!)
+    const persisted = JSON.parse(localStorage.getItem(`pipeline_runtime_v2_bo-${tab}`)!)
     expect(new Map(persisted.blockStates).get(gen)).toMatchObject({ status: 'cancelled' })
   })
 
@@ -284,10 +284,10 @@ describe('status messages', () => {
 
 describe('after a reload', () => {
   function storeTab(tabId: string, states: Array<[string, unknown]>, isRunning = false) {
-    sessionStorage.setItem(`pipeline_v2_${tabId}`, JSON.stringify({
+    localStorage.setItem(`pipeline_v2_${tabId}`, JSON.stringify({
       id: 'default', blocks: states.map(([id]) => ({ id, type: 'bo_gen' })),
     }))
-    sessionStorage.setItem(`pipeline_runtime_v2_${tabId}`, JSON.stringify({ blockStates: states, isRunning, runningBlockId: null }))
+    localStorage.setItem(`pipeline_runtime_v2_${tabId}`, JSON.stringify({ blockStates: states, isRunning, runningBlockId: null }))
   }
 
   it('a block left running with no job pending ends idle and shows the interrupted note', async () => {

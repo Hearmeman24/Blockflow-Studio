@@ -65,7 +65,7 @@ function renderFlow(model: string) {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   toastMock.error.mockReset()
   harness = stubGenerationFetch({ catalog: CATALOG_BOTH })

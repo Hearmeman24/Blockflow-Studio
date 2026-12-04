@@ -30,7 +30,7 @@ const THREE_AUDIO = character('c2', 'Three Audio', [
 ])
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   vi.mocked(listCharacters).mockReset().mockResolvedValue([ONE_IMAGE, THREE_AUDIO])
   stubGenerationFetch({ catalog: CATALOG_BOTH })
 })

@@ -18,8 +18,8 @@ import {
 
 const [ALICE_10, ALICE_20, FILM, GRAIN] = LORAS
 const IMAGE = { kind: 'image-ref', local: '/outputs/a.png' }
-const save = (key: string, value: unknown) => sessionStorage.setItem(`block_rc_${key}`, JSON.stringify(value))
-const saved = (key: string) => JSON.parse(sessionStorage.getItem(`block_rc_${key}`) ?? 'null')
+const save = (key: string, value: unknown) => localStorage.setItem(`block_rc_${key}`, JSON.stringify(value))
+const saved = (key: string) => JSON.parse(localStorage.getItem(`block_rc_${key}`) ?? 'null')
 const savedLoras = (...rows: Array<[string, number | string]>) => (
   save('loras', { i2v: rows.map(([name, strength]) => ({ name, strength })) })
 )
@@ -27,7 +27,7 @@ const savedLoras = (...rows: Array<[string, number | string]>) => (
 let api: RemoteBackend
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   api = remoteBackend()
   fakeEvents()
   api.workflows = [WITH_LORAS, UPSCALE]
@@ -591,7 +591,7 @@ describe('the check when Run is clicked', () => {
   it('changes nothing that is saved, whatever it answers', async () => {
     savedLoras([FILM, 1])
     await renderReady()
-    const before = JSON.stringify({ ...sessionStorage })
+    const before = JSON.stringify({ ...localStorage })
     const answers = [
       () => refusal(issue('settings.duration', 'Too long.'), issue('loras.0.name', 'Gone.')),
       () => json({ ok: false, kind: 'changed', error: 'It changed.', issues: [] }, 409),
@@ -603,7 +603,7 @@ describe('the check when Run is clicked', () => {
     for (const answer of answers) {
       api.onValidate = answer
       expect(await check()).not.toEqual([])
-      expect(JSON.stringify({ ...sessionStorage })).toBe(before)
+      expect(JSON.stringify({ ...localStorage })).toBe(before)
     }
   })
 

@@ -42,7 +42,7 @@ function def(): BlockDef {
 }
 
 function seed(blockId: string, values: Record<string, unknown>) {
-  for (const [k, v] of Object.entries(values)) sessionStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
+  for (const [k, v] of Object.entries(values)) localStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
 }
 
 const optionName = (o: HTMLElement) => {
@@ -71,7 +71,7 @@ async function run(props: ReturnType<typeof blockProps>, inputs: Record<string, 
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -181,7 +181,7 @@ describe('Character Swap prompt', () => {
     const { harness, props } = await mount('f6')
     await chooseModel(user, 'Kling 4.0')
     await waitFor(() => expect(promptBox()).toHaveValue(AT_UNDERSCORE))
-    expect(JSON.parse(sessionStorage.getItem('block_f6_prompt')!)).toBe(AT_UNDERSCORE)
+    expect(JSON.parse(localStorage.getItem('block_f6_prompt')!)).toBe(AT_UNDERSCORE)
     await user.click(screen.getByRole('combobox', { name: 'Provider' }))
     await user.click(screen.getAllByRole('option').find((o) => o.textContent?.startsWith('PiAPI'))!)
     await chooseModel(user, 'Seedance 2')
@@ -247,7 +247,7 @@ describe('Character Swap prompt', () => {
     expect(promptBox()).toHaveValue('')
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
     expect(promptBox()).toHaveValue('')
-    expect(JSON.parse(sessionStorage.getItem('block_f10_prompt')!)).toBe('')
+    expect(JSON.parse(localStorage.getItem('block_f10_prompt')!)).toBe('')
     expect(screen.getByRole('button', { name: RESET })).toBeInTheDocument()
 
     const error = await run(props, BOTH)
@@ -500,7 +500,7 @@ describe('Character Swap saved with the flow', () => {
     expect(config).not.toHaveProperty('references')
     view.unmount()
 
-    sessionStorage.clear()
+    localStorage.clear()
     const flow = exportFlow({ id: 'p', blocks: [{ id: 'rt-src', type: 'characterSwap' }] }, 'swap')
     flow.blocks[0].config = config
     const pipeline = importFlow(JSON.stringify(flow))
@@ -526,7 +526,7 @@ describe('Character Swap edited prompt saved with the flow', () => {
     })
     view.unmount()
 
-    sessionStorage.clear()
+    localStorage.clear()
     const flow = exportFlow({ id: 'p', blocks: [{ id: 'rt-edit', type: 'characterSwap' }] }, 'swap')
     flow.blocks[0].config = config
     const pipeline = importFlow(JSON.stringify(flow))

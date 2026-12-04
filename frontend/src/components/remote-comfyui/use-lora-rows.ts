@@ -8,7 +8,7 @@ const NO_ROWS: LoraRow[] = []
 
 function load(key: string): Record<string, LoraRow[]> {
   try {
-    return restoreLoras(JSON.parse(sessionStorage.getItem(key) ?? '{}'))
+    return restoreLoras(JSON.parse(localStorage.getItem(key) ?? '{}'))
   } catch {
     return {}
   }
@@ -26,7 +26,7 @@ export function useLoraRows(blockId: string, workflowId: string | null) {
     if (written.current === all) return
     written.current = all
     try {
-      sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(
+      localStorage.setItem(key, JSON.stringify(Object.fromEntries(
         Object.entries(all).map(([id, rows]) => [id, rows.map(({ name, strength }) => ({ name, strength }))]),
       )))
     } catch {

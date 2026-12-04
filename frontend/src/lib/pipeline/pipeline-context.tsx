@@ -52,6 +52,7 @@ import { saveRun } from '@/lib/api'
 import type { BlockResult, RunEntry } from '@/lib/types'
 import { hasPendingJobRunForBlock } from './job-pending'
 import { blockStateWith, interruptRunningBlocks, sanitizeBlockState, type RunningBlockEnd } from './block-state'
+import { PIPELINE_PREFIX, PIPELINE_RUNTIME_PREFIX } from './storage-upkeep'
 import { deriveRunStatus, savedBlockStatus, shouldSaveRun } from './run-outcome'
 import { abortPoll, hasActivePoll, subscribePolls } from './job-poller'
 import {
@@ -64,17 +65,15 @@ import {
   type RunPhase,
 } from './run-phase'
 
-// ---- Persistence (sessionStorage, keyed by tabId) ----
+// ---- Persistence (localStorage, keyed by tabId) ----
 
-const PIPELINE_PREFIX = 'pipeline_v2_'
-const PIPELINE_RUNTIME_PREFIX = 'pipeline_runtime_v2_'
 
 const EMPTY_PIPELINE: Pipeline = { id: 'default', blocks: [] }
 
 function loadPipeline(tabId: string): Pipeline {
   if (typeof window === 'undefined') return EMPTY_PIPELINE
   try {
-    const raw = sessionStorage.getItem(`${PIPELINE_PREFIX}${tabId}`)
+    const raw = localStorage.getItem(`${PIPELINE_PREFIX}${tabId}`)
     if (raw) {
       const parsed = JSON.parse(raw)
       if (parsed.steps && !parsed.blocks) {
@@ -89,7 +88,7 @@ function loadPipeline(tabId: string): Pipeline {
 
 function savePipeline(tabId: string, pipeline: Pipeline) {
   try {
-    sessionStorage.setItem(`${PIPELINE_PREFIX}${tabId}`, JSON.stringify(pipeline))
+    localStorage.setItem(`${PIPELINE_PREFIX}${tabId}`, JSON.stringify(pipeline))
   } catch { /* quota exceeded */ }
 }
 
@@ -131,7 +130,7 @@ function loadPipelineRuntime(tabId: string): PersistedPipelineRuntime {
     return { blockStates: [], isRunning: false, runningBlockId: null }
   }
   try {
-    const raw = sessionStorage.getItem(`${PIPELINE_RUNTIME_PREFIX}${tabId}`)
+    const raw = localStorage.getItem(`${PIPELINE_RUNTIME_PREFIX}${tabId}`)
     if (!raw) return { blockStates: [], isRunning: false, runningBlockId: null }
     const parsed = JSON.parse(raw) as {
       blockStates?: unknown
@@ -159,7 +158,7 @@ function loadPipelineRuntime(tabId: string): PersistedPipelineRuntime {
 
 function savePipelineRuntime(tabId: string, runtime: PersistedPipelineRuntime) {
   try {
-    sessionStorage.setItem(`${PIPELINE_RUNTIME_PREFIX}${tabId}`, JSON.stringify(runtime))
+    localStorage.setItem(`${PIPELINE_RUNTIME_PREFIX}${tabId}`, JSON.stringify(runtime))
   } catch {
     // quota exceeded
   }
@@ -750,7 +749,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     return subscribePolls(settleIfDone)
   }, [dispatchRun, endLeftoverRunningBlocks, resuming])
 
-  // Wrapper that updates the ref + sessionStorage synchronously so callbacks
+  // Wrapper that updates the ref + localStorage synchronously so callbacks
   // reading pipelineRef.current during the same render cycle see fresh data.
   const updatePipeline = useCallback((updater: (prev: Pipeline) => Pipeline) => {
     setPipeline((prev) => {
@@ -1032,7 +1031,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       const id = newBlockIdFor()
       for (const [key, value] of Object.entries(config ?? {})) {
         try {
-          sessionStorage.setItem(`block_${id}_${key}`, JSON.stringify(value))
+          localStorage.setItem(`block_${id}_${key}`, JSON.stringify(value))
         } catch {
           // storage full: the block still appears, empty
         }

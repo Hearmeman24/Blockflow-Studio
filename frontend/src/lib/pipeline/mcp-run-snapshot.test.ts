@@ -19,7 +19,7 @@ const FIXTURES = snapshots as Record<string, { schema_version: number; blocks: A
 /** ComfyUI workflows are not in the model catalog: their block has its own config. */
 const { workflow: COMFYUI, ...GENERATIONS } = FIXTURES
 
-beforeEach(() => sessionStorage.clear())
+beforeEach(() => localStorage.clear())
 
 describe('MCP run snapshots', () => {
   it('cover every generation mode', () => {
@@ -39,12 +39,12 @@ describe('MCP run snapshots', () => {
     const saved = COMFYUI.blocks[1].config!
     expect(Object.keys(saved).sort()).toEqual([...(getBlockDef('remoteComfyui')?.configKeys ?? [])].sort())
     for (const [key, value] of Object.entries(saved)) {
-      expect(JSON.parse(sessionStorage.getItem(`block_${block.id}_${key}`)!)).toEqual(value)
+      expect(JSON.parse(localStorage.getItem(`block_${block.id}_${key}`)!)).toEqual(value)
     }
     expect(workflowSettings(saved.settings, 'minimax-h3-r2v')).toEqual({ duration: 5, seed: null })
     expect(restoreLoras(saved.loras)['minimax-h3-r2v']).toMatchObject([{ name: 'a.safetensors', strength: 0.5 }])
     for (const [key, items] of Object.entries(COMFYUI.blocks[0].config!)) {
-      expect(restoreLoaderItems(JSON.parse(sessionStorage.getItem(`block_${loader.id}_${key}`)!))).toEqual(items)
+      expect(restoreLoaderItems(JSON.parse(localStorage.getItem(`block_${loader.id}_${key}`)!))).toEqual(items)
     }
   })
 
@@ -73,8 +73,8 @@ describe('MCP run snapshots', () => {
     const genSaved = flow.blocks.find((b) => b.type === gen.type)!.config!
     const keys = getBlockDef(gen.type)?.configKeys ?? []
     for (const key of Object.keys(genSaved)) expect(keys).toContain(key)
-    expect(JSON.parse(sessionStorage.getItem(`block_${gen.id}_prompt`)!)).toBe(genSaved.prompt)
-    expect(JSON.parse(sessionStorage.getItem(`block_${gen.id}_provider`)!)).toBe(genSaved.provider)
+    expect(JSON.parse(localStorage.getItem(`block_${gen.id}_prompt`)!)).toBe(genSaved.prompt)
+    expect(JSON.parse(localStorage.getItem(`block_${gen.id}_provider`)!)).toBe(genSaved.provider)
 
     // Loader items survive the loader's own sanitising unchanged.
     const loaderIdx = flow.blocks.findIndex((b) => b.type === 'uploadImageToTmpfiles' || b.type === 'omniReferenceLoader')
@@ -83,7 +83,7 @@ describe('MCP run snapshots', () => {
       const loaderKeys = getBlockDef(loader.type)?.configKeys ?? []
       for (const [key, items] of Object.entries(flow.blocks[loaderIdx].config!)) {
         expect(loaderKeys).toContain(key)
-        const stored = JSON.parse(sessionStorage.getItem(`block_${loader.id}_${key}`)!)
+        const stored = JSON.parse(localStorage.getItem(`block_${loader.id}_${key}`)!)
         expect(restoreLoaderItems(stored)).toEqual(items)
       }
     }

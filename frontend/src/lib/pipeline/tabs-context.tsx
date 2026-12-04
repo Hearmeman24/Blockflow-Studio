@@ -17,6 +17,7 @@ import { mergeImportReports, notifyFlowImport, notifyFlowImportFailure } from '.
 import { LOOP_OFF, loopIteration, needsRestart, transitionLoop, type LoopEvent, type LoopState } from './loop-mode'
 import type { PublishedTabRun, RunOutcome, TabRunState } from './run-phase'
 import { FlowNameRequiredError } from './flow-errors'
+import { PIPELINE_PREFIX, PIPELINE_RUNTIME_PREFIX, TABS_KEY, tidyStoredWorkspace } from './storage-upkeep'
 
 export type { TabRunState } from './run-phase'
 
@@ -91,9 +92,9 @@ interface PipelineTabsContextValue {
 
 // ---- Persistence ----
 
-const TABS_KEY = 'pipeline_tabs_v2'
-const PIPELINE_PREFIX = 'pipeline_v2_'
-const PIPELINE_RUNTIME_PREFIX = 'pipeline_runtime_v2_'
+// Once, before any pipeline mounts and writes: bring over a workspace an older
+// build kept in sessionStorage, then drop what closed tabs and removed blocks left.
+if (typeof window !== 'undefined') tidyStoredWorkspace()
 const DEFAULT_TAB_LABEL = 'New Pipeline'
 
 function generateTabId(): string {
@@ -101,7 +102,7 @@ function generateTabId(): string {
 }
 
 // Stable placeholder used for both SSR and initial client render to avoid hydration mismatch.
-// Real tabs are loaded from sessionStorage in a useEffect after mount.
+// Real tabs are loaded from localStorage in a useEffect after mount.
 const SSR_TAB_ID = '__ssr__'
 const SSR_STATE = {
   tabs: [{ id: SSR_TAB_ID, label: DEFAULT_TAB_LABEL }] as PipelineTab[],
@@ -110,7 +111,7 @@ const SSR_STATE = {
 
 function loadTabsFromStorage(): { tabs: PipelineTab[]; activeTabId: string } | null {
   try {
-    const raw = sessionStorage.getItem(TABS_KEY)
+    const raw = localStorage.getItem(TABS_KEY)
     if (raw) {
       const data = JSON.parse(raw) as { tabs?: unknown[]; activeTabId?: unknown }
       if (Array.isArray(data.tabs) && typeof data.activeTabId === 'string' && data.tabs.length > 0) {
@@ -153,7 +154,7 @@ function saveTabs(tabs: PipelineTab[], activeTabId: string) {
   try {
     // Strip transient field (flowJson) before persisting
     const cleaned = tabs.map(({ id, label, flowName }) => ({ id, label, flowName }))
-    sessionStorage.setItem(TABS_KEY, JSON.stringify({ tabs: cleaned, activeTabId }))
+    localStorage.setItem(TABS_KEY, JSON.stringify({ tabs: cleaned, activeTabId }))
   } catch {
     // quota exceeded
   }
@@ -231,7 +232,7 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
     setAvailableFlows(next)
   }, [])
 
-  // Hydrate from sessionStorage after mount (avoids SSR mismatch from random IDs)
+  // Hydrate from localStorage after mount (avoids SSR mismatch from random IDs)
   useEffect(() => {
     if (hydrated.current) return
     hydrated.current = true
@@ -276,7 +277,7 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
     // When no flowJson, write an empty pipeline so PipelineProvider starts blank
     if (!flowJson) {
       try {
-        sessionStorage.setItem(`${PIPELINE_PREFIX}${id}`, JSON.stringify({ id: 'default', blocks: [] }))
+        localStorage.setItem(`${PIPELINE_PREFIX}${id}`, JSON.stringify({ id: 'default', blocks: [] }))
       } catch {
         // quota exceeded
       }
@@ -305,10 +306,10 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
         nextActive = nextTabs[Math.min(removedIdx, nextTabs.length - 1)].id
       }
 
-      // Clean up sessionStorage for removed tab
+      // Clean up localStorage for removed tab
       try {
-        sessionStorage.removeItem(`${PIPELINE_PREFIX}${id}`)
-        sessionStorage.removeItem(`${PIPELINE_RUNTIME_PREFIX}${id}`)
+        localStorage.removeItem(`${PIPELINE_PREFIX}${id}`)
+        localStorage.removeItem(`${PIPELINE_RUNTIME_PREFIX}${id}`)
       } catch {
         // ignore
       }

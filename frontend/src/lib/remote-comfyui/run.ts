@@ -274,7 +274,7 @@ const submitKey = (blockId: string) => `block_${blockId}_remote_submit`
 
 export function loadPendingSubmit(blockId: string): PendingSubmit | null {
   try {
-    const raw: unknown = JSON.parse(sessionStorage.getItem(submitKey(blockId)) ?? 'null')
+    const raw: unknown = JSON.parse(localStorage.getItem(submitKey(blockId)) ?? 'null')
     if (!raw || typeof raw !== 'object') return null
     const { clientRequestId, cancelled } = raw as Record<string, unknown>
     return typeof clientRequestId === 'string' && clientRequestId ? { clientRequestId, cancelled: cancelled === true } : null
@@ -285,7 +285,7 @@ export function loadPendingSubmit(blockId: string): PendingSubmit | null {
 
 function savePendingSubmit(blockId: string, pending: PendingSubmit): void {
   try {
-    sessionStorage.setItem(submitKey(blockId), JSON.stringify(pending))
+    localStorage.setItem(submitKey(blockId), JSON.stringify(pending))
   } catch {
     // Without storage only a reload during the submit is not covered.
   }
@@ -295,7 +295,7 @@ function savePendingSubmit(blockId: string, pending: PendingSubmit): void {
 export function clearPendingSubmit(blockId: string, clientRequestId: string): void {
   if (loadPendingSubmit(blockId)?.clientRequestId !== clientRequestId) return
   try {
-    sessionStorage.removeItem(submitKey(blockId))
+    localStorage.removeItem(submitKey(blockId))
   } catch {
     // ignore storage errors
   }

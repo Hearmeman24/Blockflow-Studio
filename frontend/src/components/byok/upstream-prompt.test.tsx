@@ -67,7 +67,7 @@ async function generationBlock() {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   toastMock.error.mockReset()
   stubGenerationFetch({ catalog: CATALOG_BOTH })
@@ -86,7 +86,7 @@ describe('upstream prompt switch in a pipeline', () => {
     expect(block.queryByRole('textbox', { name: 'Generation Prompt' })).toBeNull()
     expect(block.queryByRole('button', { name: 'Saved generation prompts' })).toBeNull()
     expect(block.queryByText(/characters$/)).toBeNull()
-    await waitFor(() => expect(sessionStorage.getItem(`block_${blockIdOf('textToImage')}_use_upstream_prompt`)).toBe('true'))
+    await waitFor(() => expect(localStorage.getItem(`block_${blockIdOf('textToImage')}_use_upstream_prompt`)).toBe('true'))
   })
 
   it('inserting a Prompt Writer before an existing block turns it on; off keeps the own prompt; removal and re-adding', async () => {
@@ -161,7 +161,7 @@ describe('upstream prompt switch in a pipeline', () => {
 
 describe('upstream prompt at run time', () => {
   function mountT2I(id: string, values: Record<string, unknown>, producer = true) {
-    for (const [k, v] of Object.entries(values)) sessionStorage.setItem(`block_${id}_${k}`, JSON.stringify(v))
+    for (const [k, v] of Object.entries(values)) localStorage.setItem(`block_${id}_${k}`, JSON.stringify(v))
     const props = { ...blockProps(id), hasUpstreamProducer: vi.fn(() => producer) }
     renderGenerationBlock(getBlockDef('textToImage')!.component, props)
     return props
@@ -172,7 +172,7 @@ describe('upstream prompt at run time', () => {
     expect(await screen.findByRole('textbox', { name: 'Generation Prompt' })).toHaveValue('mine')
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
     expect(screen.getByRole('switch', { name: SWITCH })).not.toBeChecked()
-    expect(sessionStorage.getItem('block_r1_use_upstream_prompt')).toBe('false')
+    expect(localStorage.getItem('block_r1_use_upstream_prompt')).toBe('false')
   })
 
   it('sends the upstream text it is given, not the own prompt kept in state', async () => {

@@ -73,7 +73,7 @@ function renderControl() {
 
 beforeEach(() => {
   currentApi = null
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
 })
 

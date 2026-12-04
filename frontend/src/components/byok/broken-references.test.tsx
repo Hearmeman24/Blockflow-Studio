@@ -32,7 +32,7 @@ function stub() {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   statusFor = () => 'ok'
   routeDown = false
   vi.mocked(pickFiles).mockReset().mockResolvedValue(null)
@@ -41,7 +41,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function seed(blockId: string, values: Record<string, unknown>) {
-  for (const [k, v] of Object.entries(values)) sessionStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
+  for (const [k, v] of Object.entries(values)) localStorage.setItem(`block_${blockId}_${k}`, JSON.stringify(v))
 }
 
 const item = (label: string, extra: Record<string, unknown> = {}) => ({ id: label, label, local: `/outputs/${label}`, status: 'ready', ...extra })
@@ -79,7 +79,7 @@ describe('broken references in the Omni Reference Loader', () => {
     expect(statusOf('voice.mp3')).toHaveTextContent('Invalid reference')
     expect(statusOf('face.png')!.querySelector('svg')).not.toBeNull()
     expect(statusOf('face.png')!.getAttribute('title')).toBe('Detail for /outputs/face.png.')
-    for (const [key, list] of Object.entries(OMNI_LISTS)) expect(JSON.parse(sessionStorage.getItem(`block_o1_${key}`)!)).toHaveLength(list.length)
+    for (const [key, list] of Object.entries(OMNI_LISTS)) expect(JSON.parse(localStorage.getItem(`block_o1_${key}`)!)).toHaveLength(list.length)
     expect(getRunBlockers('o1')).toEqual([
       'has a broken reference: motion.mp4 (Link expired)',
       'has a broken reference: face.png (File not found)',
@@ -102,13 +102,13 @@ describe('broken references in the Omni Reference Loader', () => {
     vi.mocked(pickFiles).mockResolvedValue([new File(['x'], 'new-voice.mp3', { type: 'audio/mpeg' })])
     fireEvent.click(screen.getByRole('button', { name: 'Replace voice.mp3' }))
     await waitFor(() => {
-      const saved = JSON.parse(sessionStorage.getItem('block_o3_audio_items')!)
+      const saved = JSON.parse(localStorage.getItem('block_o3_audio_items')!)
       expect(saved[1]).toMatchObject({ id: 'voice.mp3', label: 'new-voice.mp3', local: '/outputs/new-voice.mp3', status: 'ready' })
       expect(saved[1]).not.toHaveProperty('name')
     })
     expect(screen.queryByRole('textbox')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Remove c.mp3' }))
-    expect(JSON.parse(sessionStorage.getItem('block_o3_audio_items')!).map((i: { id: string }) => i.id)).toEqual(['a.mp3', 'voice.mp3'])
+    expect(JSON.parse(localStorage.getItem('block_o3_audio_items')!).map((i: { id: string }) => i.id)).toEqual(['a.mp3', 'voice.mp3'])
   })
 
   it('checks each list once in one batch, and not at all when empty', async () => {
@@ -131,7 +131,7 @@ describe('broken items in the Image Loader', () => {
     vi.mocked(pickFiles).mockResolvedValue([new File(['x'], 'b2.png', { type: 'image/png' })])
     fireEvent.click(screen.getByRole('button', { name: 'Replace b.png' }))
     await waitFor(() => expect(screen.getAllByTestId('loader-item').map((li) => li.getAttribute('title'))).toEqual(['a.png', 'b2.png', 'c.png']))
-    expect(JSON.parse(sessionStorage.getItem('block_L_items')!)[1]).toMatchObject({ id: 'b.png', label: 'b2.png', local: '/outputs/b2.png' })
+    expect(JSON.parse(localStorage.getItem('block_L_items')!)[1]).toMatchObject({ id: 'b.png', label: 'b2.png', local: '/outputs/b2.png' })
     await waitFor(() => expect(getRunBlockers('L')).toEqual([]))
   })
 

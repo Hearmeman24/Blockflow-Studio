@@ -106,7 +106,7 @@ function WriterBlock({ blockId, setOutput, registerExecute }: BlockComponentProp
     registerExecute(async () => {
       await new Promise<void>((resolve) => waiting.set(blockId, resolve))
       waiting.delete(blockId)
-      sessionStorage.setItem(`block_${blockId}_output`, JSON.stringify('written by this run'))
+      localStorage.setItem(`block_${blockId}_output`, JSON.stringify('written by this run'))
       setOutput('prompt', 'written by this run')
     })
   })
@@ -171,7 +171,7 @@ function renderFlow(blocks: unknown[]): string[] {
 
 const api = () => captured.api!
 const edit = (blockId: string, key: string, value: unknown) =>
-  act(() => sessionStorage.setItem(`block_${blockId}_${key}`, JSON.stringify(value)))
+  act(() => localStorage.setItem(`block_${blockId}_${key}`, JSON.stringify(value)))
 const isWaiting = (blockId: string) => waitFor(() => expect(waiting.has(blockId)).toBe(true))
 const release = (blockId: string) => act(async () => { waiting.get(blockId)!() })
 
@@ -203,7 +203,7 @@ const snapshotTypes = () => savedRun().flow_snapshot.blocks.map((b) => b.type)
 const resultTypes = () => savedRun().block_results.map((b) => b.block_type)
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   waiting.clear()
   genCalls.clear()

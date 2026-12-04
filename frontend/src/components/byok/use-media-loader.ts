@@ -95,9 +95,9 @@ function newItemId(): string {
 /** Read and remove a retired session key; its items, or [] when it is unset or unreadable. */
 function takeSessionItems(key: string): LoaderItem[] {
   try {
-    const raw = sessionStorage.getItem(key)
+    const raw = localStorage.getItem(key)
     if (raw === null) return []
-    sessionStorage.removeItem(key)
+    localStorage.removeItem(key)
     return restoreLoaderItems(JSON.parse(raw))
   } catch {
     return []

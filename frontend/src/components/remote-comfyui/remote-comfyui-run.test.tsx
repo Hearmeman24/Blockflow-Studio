@@ -36,7 +36,7 @@ import {
 } from '@/test-utils/remote-comfyui-harness'
 
 const IMAGE = { kind: 'image-ref', local: '/outputs/a.png' }
-const save = (key: string, value: unknown) => sessionStorage.setItem(`block_rc_${key}`, JSON.stringify(value))
+const save = (key: string, value: unknown) => localStorage.setItem(`block_rc_${key}`, JSON.stringify(value))
 const Component = () => getBlockDef('remoteComfyui')!.component
 const VIDEO = '/outputs/remote_comfyui/job-1_1.mp4'
 
@@ -44,7 +44,7 @@ let api: RemoteBackend
 let events: ReturnType<typeof fakeEvents>
 
 beforeEach(() => {
-  sessionStorage.clear()
+  localStorage.clear()
   localStorage.clear()
   api = remoteBackend()
   events = fakeEvents()
@@ -478,8 +478,8 @@ describe('a reload', () => {
       api.jobs = [jobSnapshot({ job_id: 'x' }), remoteJob(body, { message: 'Sampling 3/8' })]
       const { props } = await renderReady()
       expect(await screen.findByText('Sampling 3/8')).toBeInTheDocument()
-      expect(sessionStorage.getItem('block_rc_remote_submit')).toBeNull()
-      expect(sessionStorage.getItem('block_rc_pending_jobs_v1')).toContain('job-1') // for the next reload
+      expect(localStorage.getItem('block_rc_remote_submit')).toBeNull()
+      expect(localStorage.getItem('block_rc_pending_jobs_v1')).toContain('job-1') // for the next reload
       api.update(DONE)
       await waitFor(() => expect(props.setExecutionStatus).toHaveBeenLastCalledWith('completed'), { timeout: 4000 })
       expect(api.runs).toEqual([])
@@ -493,7 +493,7 @@ describe('a reload', () => {
       expect(props.setExecutionStatus).toHaveBeenLastCalledWith('error', expect.stringMatching(/may be running on the pod/))
       expect(getRunBlockers('rc')).toEqual([])
       expect(api.runs).toEqual([])
-      expect(sessionStorage.getItem('block_rc_remote_submit')).toBeNull()
+      expect(localStorage.getItem('block_rc_remote_submit')).toBeNull()
     })
 
     it('a cancel from before the reload, or while looking, reaches the job', async () => {
