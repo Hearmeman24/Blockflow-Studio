@@ -1148,12 +1148,18 @@ describe('downstream context', () => {
     expect(savedContext(writerId())).toEqual({ consumer: null, facts: { duration: true, aspect_ratio: false } })
   })
 
-  it('the insert chip puts the token at the caret of the user prompt', async () => {
+  it('badges for the available knobs sit above the prompt and insert their tokens at the caret', async () => {
     const { user } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToVideo' }])
-    await screen.findByTestId('downstream-context')
+    const prompt = await screen.findByLabelText('User Prompt')
+    const duration = await screen.findByRole('button', { name: 'Insert {duration} in the prompt' })
+    expect(duration).toHaveTextContent('Duration · 5 s')
+    expect(screen.getByRole('button', { name: 'Insert {aspect_ratio} in the prompt' })).toHaveTextContent('Aspect ratio · 16:9')
+    // The badge row sits above the prompt box, like the generation blocks'.
+    const row = screen.getByTestId('reference-badges')
+    expect(row.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     await typeIdea(user, 'a fox')
-    await user.click(screen.getByRole('button', { name: 'Insert {duration} in the prompt' }))
-    expect(screen.getByLabelText('User Prompt')).toHaveValue('a fox {duration}')
+    await user.click(duration)
+    expect(prompt).toHaveValue('a fox {duration}')
     // The token is coloured as a variable by the mention layer.
     expect(screen.getByTestId('mention-highlight').querySelector('[data-mention-kind="variable"]')).not.toBeNull()
   })
@@ -1193,6 +1199,9 @@ describe('downstream context', () => {
     const { user, run, warnings } = renderBlockInFlow([{ type: 'promptWriter' }, { type: 'textToImage' }])
     await chooseModel(user, 'Anthropic')
     await screen.findByTestId('downstream-context')
+    // The image model has no duration: no badge for it, but one for the aspect ratio.
+    expect(screen.queryByRole('button', { name: 'Insert {duration} in the prompt' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Insert {aspect_ratio} in the prompt' })).toHaveTextContent('Aspect ratio · 1:1')
     fireEvent.change(screen.getByLabelText('User Prompt'), { target: { value: 'a {duration} image' } })
     await run()
     expect(generateBodies()[0].input).toBe('a {duration} image')

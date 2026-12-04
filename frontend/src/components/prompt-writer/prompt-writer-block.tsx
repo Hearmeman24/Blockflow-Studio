@@ -25,18 +25,21 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { abortError } from '@/lib/abort'
+import { CHIP_CLASS } from '@/lib/chips'
 import { copyText } from '@/lib/clipboard'
 import { MentionTextarea } from '@/components/byok/mention-textarea'
-import { useMentionInsert } from '@/components/byok/reference-badges'
-import type { MentionTarget } from '@/lib/byok/mentions'
+import { ReferenceBadges, useMentionInsert } from '@/components/byok/reference-badges'
+import type { MentionTarget, ReferenceBadge } from '@/lib/byok/mentions'
 import { generateWithWriter } from '@/lib/prompt-writer/api'
 import {
   CONTEXT_KNOBS,
+  CONTEXT_LABELS,
   CONTEXT_TOKENS,
   DEFAULT_DOWNSTREAM_CONTEXT,
   REMOTE_UNREADABLE_REASON,
   contextPreamble,
   contextSignature,
+  knobDisplay,
   normalizeDownstreamContext,
   substituteContextTokens,
   type ContextKnob,
@@ -222,12 +225,24 @@ export function PromptWriterBlock({
   useHeaderWarnings(setHeaderWarnings, warnings)
 
   // The user prompt is a MentionTextarea so inserted tokens ({duration},
-  // {aspect_ratio}) are coloured; the chips insert at its caret.
+  // {aspect_ratio}) are coloured; the badges above it insert at its caret.
   const { area: ideaArea, insert: insertToken, onFocus: onIdeaFocus } = useMentionInsert(ideaText, setIdea)
   const variableMentions = useMemo<MentionTarget[]>(
     () => CONTEXT_KNOBS.map((knob) => ({ text: CONTEXT_TOKENS[knob], kind: 'variable' })),
     [],
   )
+  // One badge per available knob of the picked consumer, labelled with its
+  // effective value; unavailable knobs get no badge (the section's disabled
+  // switch row keeps their reason).
+  const contextBadges = useMemo<ReferenceBadge[]>(() => {
+    if (!picked) return []
+    return CONTEXT_KNOBS.filter((knob) => picked.knobs[knob].available).map((knob) => ({
+      key: `variable-${knob}`,
+      kind: 'variable',
+      label: `${CONTEXT_LABELS[knob]} · ${knobDisplay(knob, picked.knobs[knob])}`,
+      text: CONTEXT_TOKENS[knob],
+    }))
+  }, [picked])
 
   useEffect(() => {
     /** End the run: show `next`, and settle the way the runner's status for it says. */
@@ -373,6 +388,7 @@ export function PromptWriterBlock({
         htmlFor={ideaId}
         action={<PromptLibraryButton type="user" value={ideaText} onChange={setIdea} />}
       >
+        <ReferenceBadges badges={contextBadges} onInsert={insertToken} />
         <MentionTextarea
           ref={ideaArea}
           id={ideaId}
@@ -394,7 +410,6 @@ export function PromptWriterBlock({
         context={context}
         onPick={(consumerId) => updateContext({ consumer: consumerId })}
         onFact={(knob, on) => updateContext({ facts: { [knob]: on } })}
-        onInsert={insertToken}
       />
 
       {!nothingAvailable && (
@@ -510,8 +525,6 @@ function SendMediaGroup({ blockId, kinds, counts, send, onToggle }: {
   )
 }
 
-const CHIP = 'h-6 gap-1 rounded-full px-2 text-2xs font-normal'
-
 function StyleSettings({ settings, onChange, onSystemChange, samplingPlace }: {
   settings: WriterSettings
   onChange: (patch: Partial<WriterSettings>) => void
@@ -537,7 +550,7 @@ function StyleSettings({ settings, onChange, onSystemChange, samplingPlace }: {
       <div role="toolbar" aria-label="Writer settings" className="flex min-w-0 flex-wrap gap-1">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" size="xs" className={CHIP} aria-label={`Style: ${MODE_LABELS[settings.mode]}`}>
+            <Button type="button" variant="outline" size="xs" className={CHIP_CLASS} aria-label={`Style: ${MODE_LABELS[settings.mode]}`}>
               <SlidersHorizontal aria-hidden className="size-3" />
               {MODE_LABELS[settings.mode]}
             </Button>
@@ -621,7 +634,7 @@ function NumberChip({ label, icon, value, step, whole, range, onChange }: {
   return (
     <Popover onOpenChange={(o) => { if (o) { setDraft(String(value)); setInvalid(false) } }}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="xs" className={CHIP} aria-label={`${label}: ${value}`}>
+        <Button type="button" variant="outline" size="xs" className={CHIP_CLASS} aria-label={`${label}: ${value}`}>
           {icon}
           {value}
         </Button>
