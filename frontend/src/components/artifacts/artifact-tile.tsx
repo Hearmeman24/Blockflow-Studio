@@ -281,16 +281,19 @@ export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen, extraAc
         )}
       >
         {prompt && (
-          <p
-            id={promptId}
-            data-testid="artifact-prompt"
-            className={cn(
-              'text-foreground/90 hidden whitespace-pre-wrap break-words pr-1 text-2xs leading-relaxed @3xs:block',
-              promptOpen ? 'max-h-40 overflow-y-auto' : 'line-clamp-2',
-            )}
-          >
-            {prompt}
-          </p>
+          // The wrapper hides it on a narrow tile: a display class on the text would undo its line clamp.
+          <div className="hidden @3xs:block">
+            <p
+              id={promptId}
+              data-testid="artifact-prompt"
+              className={cn(
+                'text-foreground/90 whitespace-pre-wrap break-words pr-1 text-2xs leading-relaxed',
+                promptOpen ? 'max-h-40 overflow-y-auto' : 'line-clamp-2',
+              )}
+            >
+              {prompt}
+            </p>
+          </div>
         )}
         {failure && <p className="text-foreground truncate text-2xs font-medium">{failure}</p>}
         <p className="text-foreground/80 truncate text-2xs tabular-nums">{metaLine}</p>
