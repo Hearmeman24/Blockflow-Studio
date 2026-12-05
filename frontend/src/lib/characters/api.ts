@@ -126,6 +126,11 @@ export async function deleteCharacterMedia(id: string, mediaId: string): Promise
   return characterOf(await request(url, { method: 'DELETE' }, 'remove the file'), 'remove the file')
 }
 
+export async function describeCharacterMedia(id: string, mediaId: string, description: string): Promise<Character> {
+  const url = `${characterUrl(id)}/media/${encodeURIComponent(mediaId)}`
+  return characterOf(await request(url, json('PATCH', { description }), 'save the description'), 'save the description')
+}
+
 /** The prompt the generate-sheet modal starts from, and its cap (backend/character_sheet.py). */
 export async function getSheetPrompt(): Promise<SheetPrompt> {
   const body = await request(`${CHARACTERS_URL}/sheet/prompt`, { method: 'GET' }, 'load the sheet prompt')

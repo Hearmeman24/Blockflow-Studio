@@ -17,7 +17,7 @@ import {
 import type { Character, CharacterMedia } from './types'
 
 const media = (id: string, kind: CharacterMedia['kind'], position: number, over: Partial<CharacterMedia> = {}): CharacterMedia => ({
-  id, kind, label: `${id}.file`, local: `/outputs/characters/c1/${id}`, size_bytes: 10, width: null, height: null, duration_s: null, position, created_at: '', ...over,
+  id, kind, label: `${id}.file`, description: '', local: `/outputs/characters/c1/${id}`, size_bytes: 10, width: null, height: null, duration_s: null, position, created_at: '', ...over,
 })
 const character = (over: Partial<Character> = {}): Character => ({
   id: 'c1', name: 'Mia Rose', description: '', created_at: '', updated_at: '', default_face_id: null, default_audio_id: null, sheet_id: null, media: [], ...over,

@@ -4,6 +4,7 @@ import {
   createCharacter,
   deleteCharacter,
   deleteCharacterMedia,
+  describeCharacterMedia,
   getCharacter,
   listCharacters,
   reorderCharacterMedia,
@@ -161,6 +162,15 @@ describe('characters api', () => {
     await deleteCharacterMedia('c1', 'm1')
     expect(call()[0]).toBe('/api/characters/c1/media/m1')
     expect(call()[1].method).toBe('DELETE')
+  })
+
+  it('saves the description of one media file', async () => {
+    respond({ ok: true, character: character() })
+    await describeCharacterMedia('c1', 'm1', 'Side view')
+    const [url, init] = call()
+    expect(url).toBe('/api/characters/c1/media/m1')
+    expect(init.method).toBe('PATCH')
+    expect(JSON.parse(init.body as string)).toEqual({ description: 'Side view' })
   })
 
   it('reorders the media of one kind', async () => {

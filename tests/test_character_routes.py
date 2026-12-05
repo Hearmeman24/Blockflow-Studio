@@ -554,3 +554,18 @@ def test_main_wires_routes_and_cors():
     assert ok.status_code == 200 and ok.headers["access-control-allow-origin"] == "http://localhost:47300"
     bad = c.options(url, headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
     assert "access-control-allow-origin" not in bad.headers
+
+
+def test_patch_media_description(client):
+    a, b = _legacy(client, "a"), _legacy(client, "b")
+    m = _up(client, a["id"], name="1.png").json()["media"]
+    url = f"/api/characters/{a['id']}/media/{m['id']}"
+    r = client.patch(url, json={"description": "Front view"})
+    assert r.status_code == 200 and r.json()["character"]["media"][0]["description"] == "Front view"
+    assert client.get(f"/api/characters/{a['id']}").json()["character"]["media"][0]["description"] == "Front view"
+    assert client.patch(url, json={"description": None}).json()["character"]["media"][0]["description"] == ""
+    assert client.patch(url, json={"description": 5}).status_code == 422
+    assert client.patch(url, json={"description": "d" * 4001}).status_code == 422
+    assert client.patch(url, json={}).status_code == 422
+    assert client.patch(url, content=b"x").status_code == 422
+    assert client.patch(f"/api/characters/{b['id']}/media/{m['id']}", json={"description": "x"}).status_code == 404

@@ -8,6 +8,7 @@ import {
   createCharacter,
   deleteCharacter,
   deleteCharacterMedia,
+  describeCharacterMedia,
   listCharacters,
   reorderCharacterMedia,
   updateCharacter,
@@ -66,6 +67,7 @@ export interface CharactersState {
   remove: (id: string) => Promise<void>
   uploadMedia: (id: string, file: File, kind: CharacterMediaKind, meta?: CharacterMediaMeta) => Promise<{ media: CharacterMedia; character: Character }>
   removeMedia: (id: string, mediaId: string) => Promise<Character>
+  describeMedia: (id: string, mediaId: string, description: string) => Promise<Character>
   reorderMedia: (id: string, kind: CharacterMediaKind, ids: string[]) => Promise<Character>
   /** Move one item a place earlier (-1) or later (1) among its kind, skipping `lockedIds`. The
    * order is built when the move runs, from the result of the change before it. */
@@ -128,6 +130,10 @@ export function useCharacters(): CharactersState {
     (id: string, mediaId: string) => queue.run(id, async () => put(await deleteCharacterMedia(id, mediaId))),
     [put, queue],
   )
+  const describeMedia = useCallback(
+    (id: string, mediaId: string, description: string) => queue.run(id, async () => put(await describeCharacterMedia(id, mediaId, description))),
+    [put, queue],
+  )
   const reorderMedia = useCallback(
     (id: string, kind: CharacterMediaKind, ids: string[]) => queue.run(id, async () => put(await reorderCharacterMedia(id, kind, ids))),
     [put, queue],
@@ -162,6 +168,7 @@ export function useCharacters(): CharactersState {
     remove,
     uploadMedia,
     removeMedia,
+    describeMedia,
     reorderMedia,
     moveMedia,
   }

@@ -3,7 +3,7 @@ import { addToReferences, fetchImageFile, fileNameFromUrl, type ReferenceActions
 import type { Character, CharacterMedia } from './types'
 
 const image = (id: string, position: number): CharacterMedia => ({
-  id, kind: 'image', label: `${id}.png`, local: `/outputs/characters/c/${id}.png`, size_bytes: 1, width: 1, height: 1,
+  id, kind: 'image', label: `${id}.png`, description: '', local: `/outputs/characters/c/${id}.png`, size_bytes: 1, width: 1, height: 1,
   duration_s: null, position, created_at: '',
 })
 const character = (ids: string[], face: string | null = ids[0] ?? null): Character => ({

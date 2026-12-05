@@ -24,7 +24,7 @@ const character = (id: string, name: string, over: Partial<Character> = {}): Cha
 })
 const withFace = character(A, 'Mira Ñandú 🌙', {
   default_face_id: 'm1',
-  media: [{ id: 'm1', kind: 'image', label: '', local: `/outputs/characters/${A}/face.png`, size_bytes: 1, width: 1, height: 1, duration_s: null, position: 0, created_at: '' }],
+  media: [{ id: 'm1', kind: 'image', label: '', description: '', local: `/outputs/characters/${A}/face.png`, size_bytes: 1, width: 1, height: 1, duration_s: null, position: 0, created_at: '' }],
 })
 function mockCharacters(state: { characters?: Character[]; isLoading?: boolean; error?: Error }) {
   vi.mocked(useCharacters).mockReturnValue({ characters: undefined, error: undefined, isLoading: false, ...state } as ReturnType<typeof useCharacters>)
