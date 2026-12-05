@@ -26,7 +26,8 @@ def _file_path(file: dict[str, Any], roots: list[Path]) -> str | None:
 
 
 def _file_ref(file: dict[str, Any], roots: list[Path]) -> dict[str, Any]:
-    return {"id": file.get("id"), "label": file.get("label"), "path": lookup.app_path(file),
+    return {"id": file.get("id"), "label": file.get("label"), "description": file.get("description") or "",
+            "path": lookup.app_path(file),
             "file_path": _file_path(file, roots)}
 
 
@@ -45,7 +46,7 @@ def _summary(character: dict[str, Any], roots: list[Path]) -> dict[str, Any]:
 
 def _file(file: dict[str, Any], default_id: Any, sheet_id: Any, roots: list[Path]) -> dict[str, Any]:
     return {"id": file.get("id"), "kind": file.get("kind"), "label": file.get("label"),
-            "path": lookup.app_path(file), "file_path": _file_path(file, roots), "size_bytes": file.get("size_bytes"), "width": file.get("width"),
+            "description": file.get("description") or "", "path": lookup.app_path(file), "file_path": _file_path(file, roots), "size_bytes": file.get("size_bytes"), "width": file.get("width"),
             "height": file.get("height"), "duration_s": file.get("duration_s"),
             "is_default": bool(default_id) and file.get("id") == default_id,
             "is_sheet": bool(sheet_id) and file.get("id") == sheet_id}
@@ -76,7 +77,9 @@ def list_characters() -> dict[str, Any]:
 
     Each entry has `id` (char_...), `name`, `description`, `counts` per kind
     (`image`, `video`, `audio`), and the `default_face` / `default_audio`
-    ({id, label, path, file_path}) or null. `path` is the file's /outputs/...
+    ({id, label, description, path, file_path}) or null. A file's
+    `description` is the user's own note on what it shows or is for (may be
+    empty); `get_character` gives it for every file. `path` is the file's /outputs/...
     app path; `file_path` is its absolute path on this computer (null when the
     file cannot be found), which you can open to look at the file.
 
@@ -103,7 +106,8 @@ def get_character(character: str) -> dict[str, Any]:
     `updated_at`, `default_face_id`, `default_audio_id`, `sheet_id` and
     `references`, the
     files per kind (`image`, `video`, `audio`) in the character's order. Each
-    file has `id` (media_...), `kind`, `label`, `path` (its /outputs/... app
+    file has `id` (media_...), `kind`, `label`, `description` (the user's
+    own note on what the file shows or is for; may be empty), `path` (its /outputs/... app
     path), `file_path` (its absolute path on this computer, null when the
     file cannot be found), `size_bytes`, `width`, `height`, `duration_s`
     (null when unknown), `is_default` (the default face or default audio) and

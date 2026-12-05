@@ -19,7 +19,7 @@ import type { Character, CharacterMedia, CharacterMediaKind } from '@/lib/charac
 import { blockProps, renderGenerationBlock, stubGenerationFetch } from '@/test-utils/byok-harness'
 
 function media(cid: string, id: string, kind: CharacterMediaKind, position: number): CharacterMedia {
-  return { id, kind, label: `${id}.bin`, local: `/outputs/characters/${cid}/${id}.bin`, size_bytes: 10, width: null, height: null, duration_s: null, position, created_at: '' }
+  return { id, kind, label: `${id}.bin`, description: '', local: `/outputs/characters/${cid}/${id}.bin`, size_bytes: 10, width: null, height: null, duration_s: null, position, created_at: '' }
 }
 function character(id: string, name: string, files: CharacterMedia[]): Character {
   return { id, name, description: '', created_at: '', updated_at: '', default_face_id: files[0]?.id ?? null, default_audio_id: null, sheet_id: null, media: files }

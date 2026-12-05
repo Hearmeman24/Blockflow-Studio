@@ -190,6 +190,18 @@ async def reorder_media(character_id: str, request: Request) -> JSONResponse:
     return JSONResponse({"ok": True, "character": character})
 
 
+@router.patch("/api/characters/{character_id}/media/{media_id}")
+async def describe_media(character_id: str, media_id: str, request: Request) -> JSONResponse:
+    body = await _json_object(request)
+    if body is None or "description" not in body:
+        return _err("Send {description} as a JSON object.", 422)
+    try:
+        character = characters.describe_media(character_id, media_id, body["description"])
+    except characters.CharacterError as exc:
+        return _from_exc(exc)
+    return JSONResponse({"ok": True, "character": character})
+
+
 @router.delete("/api/characters/{character_id}/media/{media_id}")
 def delete_media(character_id: str, media_id: str) -> JSONResponse:
     try:

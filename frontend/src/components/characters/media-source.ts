@@ -16,6 +16,8 @@ export interface SourceItem {
   kind: CharacterMediaKind
   /** The file name. */
   label: string
+  /** The user's own note on the file (saved characters only; staged files have none). */
+  description?: string
   /** Playable URL: a `/outputs/...` path or an object URL. */
   src: string
   sizeBytes: number | null
@@ -37,13 +39,15 @@ export interface MediaSource {
    * build on each other. */
   move: (item: SourceItem, delta: -1 | 1, lockedIds: readonly string[]) => Promise<unknown>
   setDefault: (kind: 'image' | 'audio', id: string | null) => Promise<unknown>
+  /** Save the user's description of a saved file. Absent where files are not saved yet (the wizard). */
+  describe?: (item: SourceItem, description: string) => Promise<unknown>
   /** Why this item cannot be removed (its tooltip), or null when it can. */
   removeBlocked: (item: SourceItem) => string | null
 }
 
 export const NEEDS_FACE_TIP = 'A character needs a face'
 
-export type CharacterMediaActions = Pick<CharactersState, 'update' | 'uploadMedia' | 'removeMedia' | 'moveMedia' | 'reorderMedia'>
+export type CharacterMediaActions = Pick<CharactersState, 'update' | 'uploadMedia' | 'removeMedia' | 'describeMedia' | 'moveMedia' | 'reorderMedia'>
 
 // ---- Live: a saved character ----
 
@@ -51,12 +55,13 @@ export function liveMediaSource(character: Character, actions: CharacterMediaAct
   const { id } = character
   return {
     items: (kind) => mediaOfKind(character, kind).map((m) => ({
-      id: m.id, kind: m.kind, label: m.label, src: m.local, sizeBytes: m.size_bytes, durationS: m.duration_s,
+      id: m.id, kind: m.kind, label: m.label, description: m.description, src: m.local, sizeBytes: m.size_bytes, durationS: m.duration_s,
       sheet: m.id === character.sheet_id,
     })),
     defaultId: (kind) => (kind === 'image' ? character.default_face_id : kind === 'audio' ? character.default_audio_id : null),
     add: (kind, file, meta) => actions.uploadMedia(id, file, kind, meta),
     remove: (item) => actions.removeMedia(id, item.id),
+    describe: (item, description) => actions.describeMedia(id, item.id, description),
     move: (item, delta, lockedIds) => actions.moveMedia(id, item.id, delta, lockedIds),
     setDefault: (kind, mediaId) => actions.update(id, kind === 'image' ? { default_face_id: mediaId } : { default_audio_id: mediaId }),
     removeBlocked: (item) => (item.kind === 'image' && mediaOfKind(character, 'image').length <= 1 ? NEEDS_FACE_TIP : null),

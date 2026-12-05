@@ -16,6 +16,7 @@ import { ArrowLeft, ArrowRight, Images, Loader2, Plus, Star, X, XCircle } from '
 import { AlertPanel } from '@/components/alert-panel'
 import { ChipTooltip } from '@/components/chip-tooltip'
 import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 import { KindHeading } from '@/components/byok/kind-heading'
 import { REVEAL } from '@/components/byok/media-loader'
 import { DropTarget } from '@/components/pipeline/pieces/drop-target'
@@ -28,6 +29,7 @@ import { pickFiles } from '@/lib/file-picker'
 import type { CharacterMediaKind } from '@/lib/characters/types'
 import { cn } from '@/lib/utils'
 import type { MediaSource, SourceItem } from './media-source'
+import { always, QUIET_FIELD, useAutosaveField } from './use-autosave-field'
 
 export const TITLE: Record<CharacterMediaKind, string> = { image: 'Images', video: 'Videos', audio: 'Audio' }
 export const PLURAL: Record<CharacterMediaKind, string> = { image: 'images', video: 'videos', audio: 'audio clips' }
@@ -153,6 +155,10 @@ export function CharacterMediaSection({ source, kinds, title, addLabel, addText,
     run('save the default', () => source.setDefault(kind, current === m.id ? null : m.id))
   }
 
+  /** The description field of a saved file; none where the source cannot save one. */
+  const describe = (m: SourceItem) =>
+    source.describe ? <MediaDescription item={m} save={(text) => source.describe!(m, text)} /> : null
+
   return (
     <section aria-label={name} data-kind={kinds.join(' ')} className="@container flex min-w-0 flex-col gap-3">
       {!bare && (
@@ -197,21 +203,25 @@ export function CharacterMediaSection({ source, kinds, title, addLabel, addText,
                     onRemove={() => remove(m)}
                     onMove={onMove}
                     onToggleDefault={kind === 'image' && stars ? () => toggleDefault(m) : undefined}
+                    description={describe(m)}
                   />
                 ) : (
-                  <li key={m.id} title={m.label} onKeyDown={moveKeys(first, last, onMove)} className="min-w-0">
-                    <SoundTile
-                      src={m.src}
-                      label={m.label}
-                      sizeBytes={m.sizeBytes}
-                      first={first}
-                      last={last}
-                      onRemove={() => remove(m)}
-                      onMove={onMove}
-                      star={stars ? { label: `Use ${m.label} as the default audio`, pressed: isDefault, onToggle: () => toggleDefault(m) } : undefined}
-                      badges={isDefault ? <DefaultBadge>Default</DefaultBadge> : undefined}
-                      className={cn(isDefault && 'border-warning/50')}
-                    />
+                  <li key={m.id} title={m.label} className="flex min-w-0 flex-col gap-1">
+                    <div onKeyDown={moveKeys(first, last, onMove)}>
+                      <SoundTile
+                        src={m.src}
+                        label={m.label}
+                        sizeBytes={m.sizeBytes}
+                        first={first}
+                        last={last}
+                        onRemove={() => remove(m)}
+                        onMove={onMove}
+                        star={stars ? { label: `Use ${m.label} as the default audio`, pressed: isDefault, onToggle: () => toggleDefault(m) } : undefined}
+                        badges={isDefault ? <DefaultBadge>Default</DefaultBadge> : undefined}
+                        className={cn(isDefault && 'border-warning/50')}
+                      />
+                    </div>
+                    {describe(m)}
                   </li>
                 )
               })
@@ -314,100 +324,120 @@ interface VisualTileProps {
   onRemove: () => void
   onMove: (delta: -1 | 1) => void
   onToggleDefault?: () => void
+  /** Shown under the tile. */
+  description: ReactNode
 }
 
-function VisualTile({ item, kind, first, last, locked, isDefault, isSheet, removeBlocked, onRemove, onMove, onToggleDefault }: VisualTileProps) {
+/** The user's own note on a file, under its tile; saved as it is typed. */
+function MediaDescription({ item, save }: { item: SourceItem; save: (text: string) => Promise<unknown> }) {
+  const field = useAutosaveField(item.description ?? '', save, always, 'description')
+  return (
+    <Textarea
+      aria-label={`Description of ${item.label}`}
+      placeholder="Describe…"
+      rows={1}
+      value={field.value}
+      onChange={(e) => field.change(e.target.value)}
+      onBlur={field.blur}
+      className={cn(QUIET_FIELD, 'field-sizing-content max-h-24 min-h-0 resize-none overflow-y-auto px-1 py-0.5 text-2xs md:text-2xs')}
+    />
+  )
+}
+
+function VisualTile({ item, kind, first, last, locked, isDefault, isSheet, removeBlocked, onRemove, onMove, onToggleDefault, description }: VisualTileProps) {
   const label = item.label
   const playback = useThumbPlayback()
   const [duration, setDuration] = useState<number | null>(item.durationS)
   const blockedId = useId()
   return (
-    <li
-      title={label}
-      onKeyDown={locked ? undefined : moveKeys(first, last, onMove)}
-      {...(kind === 'video' ? playback.containerProps : {})}
-      className={cn(
-        'group bg-muted relative aspect-[3/4] min-w-0 overflow-hidden rounded-xl ring-1 ring-border/60',
-        'transition-shadow motion-reduce:transition-none hover:ring-2 hover:ring-ring/70 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
-        isDefault && 'ring-2 ring-warning/70',
-      )}
-    >
-      <MediaThumb kind={kind} src={item.src} label={label} playback={playback} onDuration={setDuration} />
-      <div aria-hidden className={cn('bg-background/30 pointer-events-none absolute inset-0', REVEAL)} />
+    <li title={label} className="flex min-w-0 flex-col gap-1">
+      <div
+        onKeyDown={locked ? undefined : moveKeys(first, last, onMove)}
+        {...(kind === 'video' ? playback.containerProps : {})}
+        className={cn(
+          'group bg-muted relative aspect-[3/4] min-w-0 overflow-hidden rounded-xl ring-1 ring-border/60',
+          'transition-shadow motion-reduce:transition-none hover:ring-2 hover:ring-ring/70 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+          isDefault && 'ring-2 ring-warning/70',
+        )}
+      >
+        <MediaThumb kind={kind} src={item.src} label={label} playback={playback} onDuration={setDuration} />
+        <div aria-hidden className={cn('bg-background/30 pointer-events-none absolute inset-0', REVEAL)} />
 
-      {!locked && (
-        <>
-          <div className={cn('absolute top-1 left-1 flex gap-0.5', REVEAL)}>
-            <Button type="button" variant="secondary" size="icon-xs" aria-label={`Move ${label} earlier`} disabled={first} onClick={() => onMove(-1)} className="shadow-sm">
-              <ArrowLeft aria-hidden />
-            </Button>
-            <Button type="button" variant="secondary" size="icon-xs" aria-label={`Move ${label} later`} disabled={last} onClick={() => onMove(1)} className="shadow-sm">
-              <ArrowRight aria-hidden />
-            </Button>
-          </div>
+        {!locked && (
+          <>
+            <div className={cn('absolute top-1 left-1 flex gap-0.5', REVEAL)}>
+              <Button type="button" variant="secondary" size="icon-xs" aria-label={`Move ${label} earlier`} disabled={first} onClick={() => onMove(-1)} className="shadow-sm">
+                <ArrowLeft aria-hidden />
+              </Button>
+              <Button type="button" variant="secondary" size="icon-xs" aria-label={`Move ${label} later`} disabled={last} onClick={() => onMove(1)} className="shadow-sm">
+                <ArrowRight aria-hidden />
+              </Button>
+            </div>
 
-          {removeBlocked ? (
-            <ChipTooltip tip={removeBlocked} side="top">
+            {removeBlocked ? (
+              <ChipTooltip tip={removeBlocked} side="top">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="icon-xs"
+                  aria-label={`Remove ${label}`}
+                  aria-disabled="true"
+                  aria-describedby={blockedId}
+                  onClick={(e) => e.preventDefault()}
+                  className={cn('absolute top-1 right-1 cursor-not-allowed opacity-50 shadow-sm', REVEAL, 'group-hover:opacity-50')}
+                >
+                  <X aria-hidden />
+                  <span id={blockedId} className="sr-only">{removeBlocked}</span>
+                </Button>
+              </ChipTooltip>
+            ) : (
               <Button
                 type="button"
                 variant="secondary"
                 size="icon-xs"
                 aria-label={`Remove ${label}`}
-                aria-disabled="true"
-                aria-describedby={blockedId}
-                onClick={(e) => e.preventDefault()}
-                className={cn('absolute top-1 right-1 cursor-not-allowed opacity-50 shadow-sm', REVEAL, 'group-hover:opacity-50')}
+                onClick={onRemove}
+                className={cn('absolute top-1 right-1 shadow-sm', REVEAL)}
               >
                 <X aria-hidden />
-                <span id={blockedId} className="sr-only">{removeBlocked}</span>
               </Button>
-            </ChipTooltip>
-          ) : (
-            <Button
-              type="button"
-              variant="secondary"
-              size="icon-xs"
-              aria-label={`Remove ${label}`}
-              onClick={onRemove}
-              className={cn('absolute top-1 right-1 shadow-sm', REVEAL)}
-            >
-              <X aria-hidden />
-            </Button>
-          )}
-        </>
-      )}
+            )}
+          </>
+        )}
 
-      {isDefault && (
-        <div className="pointer-events-none absolute bottom-1 left-1">
-          <DefaultBadge>Face</DefaultBadge>
-        </div>
-      )}
+        {isDefault && (
+          <div className="pointer-events-none absolute bottom-1 left-1">
+            <DefaultBadge>Face</DefaultBadge>
+          </div>
+        )}
 
-      {isSheet && (
-        <div className="pointer-events-none absolute right-1 bottom-1">
-          <SheetBadge />
-        </div>
-      )}
+        {isSheet && (
+          <div className="pointer-events-none absolute right-1 bottom-1">
+            <SheetBadge />
+          </div>
+        )}
 
-      {onToggleDefault && (
-        <Button
-          type="button"
-          variant="secondary"
-          size="icon-xs"
-          aria-label={`Use ${label} as the face`}
-          aria-pressed={isDefault}
-          onClick={onToggleDefault}
-          className={cn('absolute right-1 bottom-1 shadow-sm', REVEAL)}
-        >
-          <Star aria-hidden className={cn(isDefault && 'text-warning fill-current')} />
-        </Button>
-      )}
+        {onToggleDefault && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="icon-xs"
+            aria-label={`Use ${label} as the face`}
+            aria-pressed={isDefault}
+            onClick={onToggleDefault}
+            className={cn('absolute right-1 bottom-1 shadow-sm', REVEAL)}
+          >
+            <Star aria-hidden className={cn(isDefault && 'text-warning fill-current')} />
+          </Button>
+        )}
 
-      {kind === 'video' && duration != null && (
-        <span className="bg-background/85 pointer-events-none absolute right-1 bottom-1 rounded px-1 text-3xs tabular-nums group-hover:opacity-0 group-has-[:focus-visible]:opacity-0">
-          {formatDuration(duration)}
-        </span>
-      )}
+        {kind === 'video' && duration != null && (
+          <span className="bg-background/85 pointer-events-none absolute right-1 bottom-1 rounded px-1 text-3xs tabular-nums group-hover:opacity-0 group-has-[:focus-visible]:opacity-0">
+            {formatDuration(duration)}
+          </span>
+        )}
+      </div>
+      {description}
     </li>
   )
 }
