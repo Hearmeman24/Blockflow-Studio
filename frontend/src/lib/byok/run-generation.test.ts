@@ -241,6 +241,17 @@ describe('jobOutputValue', () => {
 })
 
 describe('jobOutcome', () => {
+  it('copies what the job sent onto every output ref', () => {
+    const sent = { model: 'Seedance 2', prompt: 'p', settings: [], loras: [], references: [] }
+    const done = job({ status: 'COMPLETED', sent, outputs: [
+      { kind: 'video', url: 'https://cdn/x.mp4' }, { kind: 'video', url: 'https://cdn/y.mp4' }] })
+    const outcome = jobOutcome(done, 'video')
+    expect(outcome.kind === 'output' && (outcome.value as { meta?: { sent?: unknown } }[]).map((r) => r.meta?.sent)).toEqual([sent, sent])
+    // Older servers serve no `sent`; the ref then has none.
+    const old = jobOutcome(job({ status: 'COMPLETED', outputs: [{ kind: 'video', url: 'https://cdn/x.mp4' }] }), 'video')
+    expect(old.kind === 'output' && 'sent' in ((old.value as { meta: object }).meta)).toBe(false)
+  })
+
   it('a completed job with outputs is the output value', () => {
     const done = job({ status: 'COMPLETED', outputs: [{ kind: 'video', url: 'https://cdn/x.mp4' }] })
     expect(jobOutcome(done, 'video')).toEqual({ kind: 'output', value: jobOutputValue(done, 'video') })

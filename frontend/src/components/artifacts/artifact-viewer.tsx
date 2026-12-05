@@ -5,7 +5,7 @@
  * 70 %), fitted without cropping or upscaling, with previous/next arrows and a
  * strip of the run's other outputs; the metadata sits on the right (about
  * 30 %) and scrolls on its own: model, provider, cost, time, duration, status,
- * the settings used, the prompt with Copy, the references, and the Restore and
+ * the settings, LoRAs, prompt (with Copy) and references it sent (`runSent`), and the Restore and
  * Favorite actions. Below medium width the panes stack and the dialog scrolls.
  * ←/→ move through the runs on the page without closing the dialog.
  *
@@ -16,11 +16,11 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, ChevronLeft, ChevronRight, FileText, Music } from 'lucide-react'
+import { ReferenceThumbs } from './reference-thumbs'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import {
-  findPrimaryArtifact, primaryMeta, runFailure, runModelId, runOutputs, runPrompt, runProviderId, runReferences, runSettings,
-  type RunMedia,
+  findPrimaryArtifact, primaryMeta, runFailure, runOutputs, runProviderId, runSent, type RunMedia,
 } from '@/lib/artifacts/run-media'
 import { findModel, providerName } from '@/lib/byok/catalog'
 import { formatJobCost } from '@/lib/byok/cost'
@@ -229,11 +229,8 @@ function DetailsPane({ run, onFavoriteToggled, extraActions, onClose }: { run: R
   const { fav, toggle } = useRunFavorite(run, onFavoriteToggled)
   const primary = useMemo(() => findPrimaryArtifact(run.block_results ?? []), [run])
   const meta = primaryMeta(primary)
-  const modelId = runModelId(run, primary)
   const providerId = runProviderId(run, primary)
-  const prompt = useMemo(() => runPrompt(run), [run])
-  const settings = useMemo(() => runSettings(run), [run])
-  const references = useMemo(() => runReferences(run), [run])
+  const { model: modelId, prompt, settings, loras, references } = useMemo(() => runSent(run, primary), [run, primary])
   const failure = runFailure(run)
   const name = run.name || 'Run'
   const created = new Date(run.created_at)
@@ -287,6 +284,20 @@ function DetailsPane({ run, onFavoriteToggled, extraActions, onClose }: { run: R
         </section>
       )}
 
+      {loras.length > 0 && (
+        <section className="space-y-1.5">
+          <h3 className="text-muted-foreground text-2xs font-medium uppercase tracking-wide">LoRAs</h3>
+          <ul aria-label="LoRAs" className="space-y-1">
+            {loras.map((l, i) => (
+              <li key={`${l.name}-${i}`} className="grid grid-cols-[1fr_auto] gap-2">
+                <span className="min-w-0 break-words">{l.name}</span>
+                <span className="text-muted-foreground tabular-nums">{l.strength ?? ''}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {prompt && (
         <section className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
@@ -300,22 +311,7 @@ function DetailsPane({ run, onFavoriteToggled, extraActions, onClose }: { run: R
       {references.length > 0 && (
         <section className="space-y-1.5">
           <h3 className="text-muted-foreground text-2xs font-medium uppercase tracking-wide">References</h3>
-          <ul aria-label="References" className="flex flex-wrap gap-2">
-            {references.map((r, i) => (
-              <li key={`${r.url}-${i}`} title={r.label} className="bg-muted size-14 overflow-hidden rounded-md">
-                {r.kind === 'image' ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={r.url} alt={r.label} className="size-full object-cover" />
-                ) : r.kind === 'video' ? (
-                  <video src={`${r.url}#t=0.1`} aria-label={r.label} muted preload="metadata" className="size-full object-cover" />
-                ) : (
-                  <span className="text-muted-foreground flex size-full items-center justify-center" role="img" aria-label={r.label}>
-                    <Music aria-hidden className="size-5" />
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
+          <ReferenceThumbs references={references} itemClassName="size-14" />
         </section>
       )}
     </div>

@@ -6,7 +6,7 @@
   GET  /api/jobs/{job_id}                 -> {"ok": true, "job": snapshot} | 404
   POST /api/jobs/{job_id}/cancel          -> {"ok": true, "job": snapshot} | 404
 
-Every snapshot served here carries `phase` (backend.statuses.JobPhase) while
+Every snapshot served here carries `sent` (backend/sent_details.py), and `phase` (backend.statuses.JobPhase) while
 the job is active and a generation worker in this process reports one. The
 phase lives in memory only (backend/byok/service.py) and is merged in as the
 snapshot is served; it is never stored.
@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend import job_store
 from backend.byok.service import with_phase
+from backend.sent_details import with_sent
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -33,6 +34,11 @@ HEARTBEAT_SECONDS = 15.0
 RETRY_MS = 3000
 
 _NOT_FOUND = {"ok": False, "error": "Job not found"}
+
+
+def _served(job: dict) -> dict:
+    """A snapshot as served: its phase and what it sent (backend/sent_details.py) merged in."""
+    return with_sent(with_phase(job))
 
 
 def _filter(value: str, allowed: tuple[str, ...], name: str, *, upper: bool) -> str | None:
@@ -59,7 +65,7 @@ def list_jobs(
         batch_id=batch_id.strip() or None,
         limit=limit,
     )
-    return JSONResponse({"ok": True, "jobs": [with_phase(job) for job in jobs]})
+    return JSONResponse({"ok": True, "jobs": [_served(job) for job in jobs]})
 
 
 # Declared before /{job_id} so "events" is never read as a job id.
@@ -80,7 +86,7 @@ async def events(request: Request) -> StreamingResponse:
                     yield ": ping\n\n"
                     continue
                 if isinstance(event, dict) and isinstance(event.get("job"), dict):
-                    event = {**event, "job": with_phase(event["job"])}
+                    event = {**event, "job": _served(event["job"])}
                 yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         finally:
             store.unsubscribe(queue)
@@ -99,7 +105,7 @@ def get_job(job_id: str) -> JSONResponse:
     job = job_store.get_store().get_job(job_id)
     if job is None:
         return JSONResponse(_NOT_FOUND, status_code=404)
-    return JSONResponse({"ok": True, "job": with_phase(job)})
+    return JSONResponse({"ok": True, "job": _served(job)})
 
 
 @router.post("/{job_id}/cancel")
@@ -108,4 +114,4 @@ def cancel_job(job_id: str) -> JSONResponse:
         job = job_store.get_store().request_cancel(job_id)
     except job_store.JobNotFoundError:
         return JSONResponse(_NOT_FOUND, status_code=404)
-    return JSONResponse({"ok": True, "job": with_phase(job)})
+    return JSONResponse({"ok": True, "job": _served(job)})
