@@ -105,6 +105,23 @@ describe('ArtifactViewer', () => {
     expect(within(dialog).getByRole('img', { name: 'face.png' })).toHaveAttribute('src', '/outputs/face.png')
   })
 
+  it('shows what the output says it sent: every reference, the settings and the LoRAs with their strength', async () => {
+    const sent = {
+      model: 'H3', prompt: 'Written by the Prompt Writer', settings: [{ label: 'Seed', value: '42' }],
+      loras: [{ name: 'summervibes', strength: 0.8 }],
+      references: ['a', 'b', 'c', 'd', 'e'].map((n) => ({ kind: 'image', local: `/outputs/${n}.png` })),
+    }
+    const run = makeRun('s', { flow_snapshot: {}, block_results: [
+      block(0, 'vllmOmniH3', 'H3', { video: { kind: 'video', value: [{ kind: 'video-ref', local: '/outputs/x.mp4', meta: { sent } }] } }),
+    ] })
+    const { dialog } = await open({ runs: [run] })
+    expect(dialog).toHaveTextContent('ModelH3')
+    expect(within(dialog).getByTestId('viewer-prompt')).toHaveTextContent('Written by the Prompt Writer')
+    expect(within(dialog).getByRole('list', { name: 'Settings' })).toHaveTextContent('Seed42')
+    expect(within(dialog).getByRole('list', { name: 'LoRAs' })).toHaveTextContent('summervibes0.8')
+    expect(within(within(dialog).getByRole('list', { name: 'References' })).getAllByRole('img')).toHaveLength(5)
+  })
+
   it('leaves the cost out when the run has none and shows status and error for a failed run', async () => {
     const failed = makeRun('f', { status: 'failed', block_results: [block(0, 'imageToImage', 'Image to Image', {}, 'error')] })
     const { dialog } = await open({ runs: [RUNS[1], failed] })

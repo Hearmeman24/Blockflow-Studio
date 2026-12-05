@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from backend import db, job_routes, job_store  # noqa: E402
+from backend.sent_details import with_sent  # noqa: E402
 
 
 @pytest.fixture
@@ -54,7 +55,7 @@ def test_list_returns_newest_first_with_filters(client, store, monkeypatch):
     body = client.get("/api/jobs").json()
     assert body["ok"] is True
     assert [j["job_id"] for j in body["jobs"]] == [c["job_id"], b["job_id"], a["job_id"]]
-    assert body["jobs"][0] == store.get_job(c["job_id"])
+    assert body["jobs"][0] == with_sent(store.get_job(c["job_id"]))
 
     mcp = client.get("/api/jobs", params={"source": "mcp"}).json()["jobs"]
     assert [j["job_id"] for j in mcp] == [c["job_id"], b["job_id"]]
@@ -97,7 +98,7 @@ def test_get_returns_snapshot(client, store):
     job = _create(store, request={"prompt": "灯台 🌊", "api_key": "sk-x"})
     res = client.get(f"/api/jobs/{job['job_id']}")
     assert res.status_code == 200
-    assert res.json() == {"ok": True, "job": job}
+    assert res.json() == {"ok": True, "job": with_sent(job)}
     assert res.json()["job"]["request"] == {"prompt": "灯台 🌊"}
     assert "sk-x" not in res.text
 
@@ -119,7 +120,7 @@ def test_cancel_active_job_marks_it_cancelled(client, store):
     snap = res.json()["job"]
     assert snap["status"] == "CANCELLED"
     assert snap["cancel_requested"] is True
-    assert store.get_job(job["job_id"]) == snap
+    assert with_sent(store.get_job(job["job_id"])) == snap
     assert store.is_cancel_requested(job["job_id"]) is True
 
 
@@ -130,7 +131,7 @@ def test_cancel_terminal_job_is_idempotent(client, store):
     first = client.post(f"/api/jobs/{job['job_id']}/cancel")
     second = client.post(f"/api/jobs/{job['job_id']}/cancel")
     assert first.status_code == second.status_code == 200
-    assert first.json()["job"] == second.json()["job"] == done
+    assert first.json()["job"] == second.json()["job"] == with_sent(done)
     assert store.get_job(job["job_id"])["status"] == "COMPLETED"
 
 
@@ -232,7 +233,7 @@ def test_events_stream_delivers_snapshot_after_update_and_cleans_up(store):
     assert event["job"]["status"] == "RUNNING"
     assert event["job"]["progress"] == 0.5
     assert event["job"]["message"] == "Rendering ✨"
-    assert event["job"] == store.get_job(job["job_id"])
+    assert event["job"] == with_sent(store.get_job(job["job_id"]))
 
     assert store.subscriber_count() == 0
 
@@ -283,7 +284,7 @@ def phased(store):
 def test_get_and_list_report_the_phase_of_an_active_job(client, store, phased):
     got = client.get(f"/api/jobs/{phased['job_id']}").json()["job"]
     assert got["phase"] == "polling"
-    assert {k: v for k, v in got.items() if k != "phase"} == store.get_job(phased["job_id"])
+    assert {k: v for k, v in got.items() if k != "phase"} == with_sent(store.get_job(phased["job_id"]))
     listed = client.get("/api/jobs").json()["jobs"]
     assert [j.get("phase") for j in listed] == ["polling"]
     assert "phase" not in store.get_job(phased["job_id"])  # never stored
@@ -314,3 +315,17 @@ def test_events_carry_the_phase(store, phased):
 
     event = json.loads(asyncio.run(scenario())[len("data: "):])
     assert event["job"]["progress"] == 0.3 and event["job"]["phase"] == "polling"
+
+
+# ---------------------------------------------------------------- sent
+
+
+def test_every_served_job_says_what_it_sent_and_it_is_never_stored(client, store):
+    job = _create(store, provider="kie", model="no-such-model",
+                  request={"params": {"prompt": " a lighthouse "}, "references": [{"kind": "image", "local": "/outputs/a.png"}]})
+    expected = {"model": "no-such-model", "prompt": "a lighthouse", "settings": [], "loras": [],
+                "references": [{"kind": "image", "local": "/outputs/a.png"}]}
+    assert client.get(f"/api/jobs/{job['job_id']}").json()["job"]["sent"] == expected
+    assert client.get("/api/jobs").json()["jobs"][0]["sent"] == expected
+    assert client.post(f"/api/jobs/{job['job_id']}/cancel").json()["job"]["sent"] == expected
+    assert "sent" not in store.get_job(job["job_id"])

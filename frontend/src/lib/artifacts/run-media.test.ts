@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { BlockResult, RunEntry } from '@/lib/types'
 import {
   DEFAULT_ASPECT, findPrimaryArtifact, mediaUrls, parseAspectRatio, primaryMeta, runAspect, runFailure, runModelId, runOutputs,
-  runPrompt, runProviderId, runReferences, runSettings,
+  runPrompt, runProviderId, runReferences, runSent, runSettings,
 } from './run-media'
 
 // Shapes copied from real runs.
@@ -406,5 +406,34 @@ describe('runs saved before voice became audio', () => {
       { kind: 'audio', url: '/outputs/song.mp3', label: 'song.mp3' },
       { kind: 'audio', url: '/outputs/20261101_ava.wav', label: 'Ava 李.wav' },
     ])
+  })
+})
+
+describe('runSent', () => {
+  const SENT = {
+    model: 'Seedream 5 Flash', prompt: 'Written by the Prompt Writer',
+    settings: [{ label: 'Resolution', value: '2K' }], loras: [],
+    references: [{ kind: 'image', local: '/outputs/face.png' }],
+  }
+
+  it('reads what the output says it sent, before anything in the snapshot', () => {
+    const ref = { ...GEN_REF, meta: { ...META, sent: SENT } }
+    const r = run([
+      block(0, 'imageToImage', 'Image to Image', { image: { kind: 'image', value: ref } }),
+      block(1, 'imageViewer', 'Image Viewer', { image: { kind: 'image', value: ref } }),
+    ], SNAPSHOT)
+    expect(runSent(r)).toEqual({ ...SENT, references: [{ kind: 'image', url: '/outputs/face.png', label: 'face.png' }] })
+  })
+
+  it('reads it from any block, generation metadata or not (a private block names no job)', () => {
+    const ref = { kind: 'video-ref', local: '/outputs/vllm_omni/x.mp4', meta: { sent: SENT } }
+    const r = run([block(0, 'vllmOmniH3', 'H3', { video: { kind: 'video', value: [ref] } })])
+    expect(runSent(r)?.prompt).toBe('Written by the Prompt Writer')
+  })
+
+  it('falls back to the snapshot for runs saved before outputs said what they sent', () => {
+    expect(runSent(BYOK)).toEqual({
+      model: 'seedream-5-flash', prompt: runPrompt(BYOK), settings: runSettings(BYOK), loras: [], references: runReferences(BYOK),
+    })
   })
 })

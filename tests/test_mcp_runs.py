@@ -32,6 +32,7 @@ from backend import (  # noqa: E402
     mcp_runs,
     output_folder,  # noqa: E402
 )
+from backend.sent_details import sent_details  # noqa: E402
 
 FIXTURE = ROOT / "frontend" / "src" / "lib" / "byok" / "__fixtures__" / "mcp-run-snapshots.json"
 CREATED = 1794748971.0
@@ -211,7 +212,9 @@ def test_completed_run_shape():
     gen, viewer = run["block_results"]
     ref = {"kind": "video-ref", "local": "/outputs/byok/abc123_1.mp4", "url": "https://cdn.test/abc123.out",
            "meta": {"job_id": "abc123", "provider": "kie", "model": "seedance-2",
-                    "cost": {"amount": 3.0, "unit": "credits", "usd_equivalent": 0.015}}}
+                    "cost": {"amount": 3.0, "unit": "credits", "usd_equivalent": 0.015},
+                    "sent": sent_details(job)}}
+    assert ref["meta"]["sent"]["model"] == "Seedance 2"
     assert gen == {"block_index": 0, "block_type": "textToVideo", "block_label": "Text to Video",
                    "status": "completed", "outputs": {"video": {"kind": "video", "value": ref}}}
     assert viewer["block_type"] == "videoViewer" and viewer["outputs"]["video"]["value"] == ref

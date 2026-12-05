@@ -78,6 +78,9 @@ export interface JobSnapshot {
   /** What the backend worker is doing while the job is active (in memory
    * only on the server). Absent on terminal jobs and from older servers. */
   phase?: JobPhase | null
+  /** What the job sent (backend/sent_details.py), derived as it is served.
+   * Absent from older servers. Read with `readSent` (lib/sent-details). */
+  sent?: unknown
 }
 
 // ---- Run History ----

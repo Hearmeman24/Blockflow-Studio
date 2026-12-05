@@ -163,8 +163,13 @@ class Plan:
     mcp: Mapping[str, Any] | None = None  # what backend/mcp_runs.py needs: an MCP job has no saved flow
 
     def record(self) -> dict[str, Any]:
+        specs = self.manifest.inputs
         return {
             **(self.mcp or {}),
+            # The prompt and files as sent, for Artifacts (backend/sent_details.py) and MCP runs.
+            "prompt": next((self.inputs.get(s.name) for s in specs if s.kind == "text"), None) or "",
+            "references": [{"kind": s.kind, "local": file} for s in specs if s.kind != "text"
+                           for file in files_of(self.inputs.get(s.name))],
             "workflow_id": self.manifest.id,
             "workflow_version": self.manifest.version,
             "workflow_title": self.manifest.title,
@@ -254,12 +259,9 @@ def _origin(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
 
 
 def _mcp_record(checked: "Checked", run: Mapping[str, Any]) -> dict[str, Any]:
-    """``chosen_settings`` has no drawn seed, so a restored flow draws a new one."""
-    specs = checked.manifest.inputs
-    prompt = next((checked.inputs.get(s.name) for s in specs if s.kind == "text"), None)
-    return {**run, "prompt": prompt or "", "chosen_settings": dict(checked.settings),
-            "references": [{"kind": s.kind, "local": file} for s in specs if s.kind != "text"
-                           for file in files_of(checked.inputs.get(s.name))]}
+    """``chosen_settings`` has no drawn seed, so a restored flow draws a new one. The prompt and
+    references are in every job's record (``Plan.record``)."""
+    return {**run, "chosen_settings": dict(checked.settings)}
 
 
 def _existing(workflow_id: str, request_id: str | None) -> dict[str, Any] | None:

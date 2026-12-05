@@ -224,6 +224,9 @@ def test_the_job_record_has_what_artifacts_needs_and_no_graph(env):
     assert request["pod_fingerprint"] == a_pod().fingerprint
     assert request["output"] == {"node": "119", "kind": "video"}
     assert request["stages"] == manifest()["stages"]
+    # What Artifacts shows for every run, not only MCP ones.
+    assert request["prompt"] == "A café at night"
+    assert request["references"] == [{"kind": "image", "local": env.payload()["inputs"]["image"]}]
     assert "class_type" not in json.dumps(request)
 
 

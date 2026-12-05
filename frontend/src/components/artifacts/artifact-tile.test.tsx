@@ -224,7 +224,8 @@ describe('ArtifactTile panel', () => {
     await user.hover(tile())
     const toggle = screen.getByRole('button', { name: `Prompt for ${NAME}` })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText(/harsh flash/)).toBeNull()
+    // Collapsed, the prompt is a two-line preview.
+    expect(screen.getByTestId('artifact-prompt')).toHaveClass('line-clamp-2')
     await user.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByTestId('artifact-prompt')).toHaveTextContent('A harsh flash photograph of the woman from Image1. Second line ✨')
@@ -233,7 +234,30 @@ describe('ArtifactTile panel', () => {
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Prompt copied.'))
     expect(await navigator.clipboard.readText()).toBe(PROMPT)
     await user.click(toggle)
-    expect(screen.queryByTestId('artifact-prompt')).toBeNull()
+    expect(screen.getByTestId('artifact-prompt')).toHaveClass('line-clamp-2')
+  })
+
+  it('shows what the output says it sent: model, prompt, settings at a glance and the first three references', async () => {
+    const user = userEvent.setup()
+    const onOpen = vi.fn()
+    const sent = {
+      model: 'H3', prompt: 'Written by the Prompt Writer',
+      settings: [{ label: 'Resolution', value: '720×1280' }, { label: 'Duration', value: '5 s' }, { label: 'Seed', value: 'Random' }],
+      loras: [{ name: 'summervibes', strength: 0.8 }],
+      references: ['a', 'b', 'c', 'd', 'e'].map((n) => ({ kind: 'image', local: `/outputs/${n}.png` })),
+    }
+    const ref = { kind: 'video-ref', local: '/outputs/vllm_omni/x.mp4', meta: { sent } }
+    render(wrap(<ArtifactTile onOpen={onOpen} run={makeRun({ flow_snapshot: {}, block_results: [
+      block(0, 'vllmOmniH3', 'H3', { video: { kind: 'video', value: [ref] } }),
+    ] })} />))
+    await user.hover(tile())
+    expect(panel()).toHaveTextContent(/^.*H3 · .*ago/)
+    expect(screen.getByTestId('artifact-prompt')).toHaveTextContent('Written by the Prompt Writer')
+    expect(screen.getByText('720×1280 · 5 s · Seed Random · 1 LoRA')).toBeInTheDocument()
+    const refs = within(screen.getByRole('list', { name: 'References' }))
+    expect(refs.getAllByRole('img').map((i) => i.getAttribute('alt'))).toEqual(['a.png', 'b.png', 'c.png', 'd.png'])
+    await user.click(refs.getByRole('button', { name: `Show all 5 references for ${NAME}` }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
   })
 
   // A click leaves focus on the control; that pointer focus must not keep the
@@ -248,7 +272,7 @@ describe('ArtifactTile panel', () => {
     expect(panel()).toHaveAttribute('data-state', 'open')
     await user.unhover(tile())
     expect(panel()).toHaveAttribute('data-state', 'closed')
-    expect(screen.queryByTestId('artifact-prompt')).toBeNull()
+    expect(screen.getByTestId('artifact-prompt')).toHaveClass('line-clamp-2') // collapsed to the preview
   })
 
   it.each([
@@ -273,7 +297,7 @@ describe('ArtifactTile panel', () => {
     await user.click(screen.getByRole('button', { name: `Copy prompt for ${NAME}` }))
     await user.unhover(tile())
     expect(panel()).toHaveAttribute('data-state', 'closed')
-    expect(screen.queryByTestId('artifact-prompt')).toBeNull()
+    expect(screen.getByTestId('artifact-prompt')).toHaveClass('line-clamp-2') // collapsed to the preview
   })
 
   it('keeps the panel for keyboard focus after the pointer passes over and leaves', async () => {
