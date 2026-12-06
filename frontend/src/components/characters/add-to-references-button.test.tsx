@@ -21,7 +21,7 @@ import type { Character, CharacterMedia } from '@/lib/characters/types'
 import type { BlockResult, RunEntry } from '@/lib/types'
 
 const media = (id: string, kind: CharacterMedia['kind'] = 'image'): CharacterMedia => ({
-  id, kind, label: `${id}.png`, local: `/outputs/characters/c/${id}.png`, size_bytes: 1, width: 1, height: 1,
+  id, kind, label: `${id}.png`, description: '', local: `/outputs/characters/c/${id}.png`, size_bytes: 1, width: 1, height: 1,
   duration_s: null, position: 0, created_at: '',
 })
 const ANA: Character = {

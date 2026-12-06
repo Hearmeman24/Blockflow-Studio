@@ -549,3 +549,56 @@ def _columns() -> set[str]:
         return {r[1] for r in conn.execute("PRAGMA table_info(characters)")}
     finally:
         conn.close()
+
+
+# ------------------------------------------------------------------ reference descriptions
+
+
+def test_new_media_has_an_empty_description(env):
+    c = characters.create_character("a")
+    m, char = _add(c["id"])
+    assert m["description"] == "" and char["media"][0]["description"] == ""
+
+
+def test_describe_media_stores_the_text_and_bumps_updated_at(env, monkeypatch):
+    c = characters.create_character("a")
+    m, _ = _add(c["id"])
+    other, _ = _add(c["id"], name="b.png")
+    monkeypatch.setattr(characters, "_now", lambda: "2099-01-01T00:00:00Z")
+    char = characters.describe_media(c["id"], m["id"], "Side view, red coat ✨")
+    by_id = {x["id"]: x["description"] for x in char["media"]}
+    assert by_id == {m["id"]: "Side view, red coat ✨", other["id"]: ""}
+    assert char["updated_at"] == "2099-01-01T00:00:00Z"
+    assert characters.get_character(c["id"])["media"][0]["description"] == "Side view, red coat ✨"
+    assert characters.describe_media(c["id"], m["id"], None)["media"][0]["description"] == ""
+
+
+def test_describe_media_validation(env):
+    c = characters.create_character("a")
+    m, _ = _add(c["id"])
+    with pytest.raises(characters.ValidationError):
+        characters.describe_media(c["id"], m["id"], "d" * 4001)
+    with pytest.raises(characters.ValidationError):
+        characters.describe_media(c["id"], m["id"], 7)
+    assert characters.describe_media(c["id"], m["id"], "d" * 4000)["media"][0]["description"] == "d" * 4000
+
+
+def test_describe_media_unknown_or_foreign(env):
+    a = characters.create_character("a")
+    b = characters.create_character("b")
+    m, _ = _add(a["id"])
+    with pytest.raises(characters.NotFoundError):
+        characters.describe_media(b["id"], m["id"], "x")
+    with pytest.raises(characters.NotFoundError):
+        characters.describe_media(a["id"], "media_" + "0" * 32, "x")
+    with pytest.raises(characters.NotFoundError):
+        characters.describe_media(a["id"], "../x", "x")
+
+
+def test_description_survives_reorder(env):
+    c = characters.create_character("a")
+    m1, _ = _add(c["id"])
+    m2, _ = _add(c["id"], name="b.png")
+    characters.describe_media(c["id"], m2["id"], "second")
+    char = characters.reorder_media(c["id"], "image", [m2["id"], m1["id"]])
+    assert [(x["id"], x["description"]) for x in char["media"]] == [(m2["id"], "second"), (m1["id"], "")]

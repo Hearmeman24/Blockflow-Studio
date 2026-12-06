@@ -64,7 +64,7 @@ describe('useCharacters', () => {
     expect(result.current.characters?.[0].name).toBe('Renamed')
     expect(api.updateCharacter).toHaveBeenCalledWith('a', { name: 'Renamed' })
 
-    const withMedia = character('b', { media: [{ id: 'm', kind: 'image', label: 'x', local: '/x', size_bytes: 1, width: 1, height: 1, duration_s: null, position: 0, created_at: '' }] })
+    const withMedia = character('b', { media: [{ id: 'm', kind: 'image', label: 'x', description: '', local: '/x', size_bytes: 1, width: 1, height: 1, duration_s: null, position: 0, created_at: '' }] })
     vi.mocked(api.uploadCharacterMedia).mockResolvedValue({ media: withMedia.media[0], character: withMedia })
     const file = new File(['x'], 'x.png', { type: 'image/png' })
     await act(async () => { await result.current.uploadMedia('b', file, 'image', { width: 1, height: 1 }) })
@@ -122,7 +122,7 @@ function deferred<T>() {
 }
 
 const img = (id: string, position: number) =>
-  ({ id, kind: 'image' as const, label: id, local: `/${id}`, size_bytes: 1, width: 1, height: 1, duration_s: null, position, created_at: '' })
+  ({ id, kind: 'image' as const, label: id, description: '', local: `/${id}`, size_bytes: 1, width: 1, height: 1, duration_s: null, position, created_at: '' })
 
 describe('useCharacters: one character\'s changes apply in the order made', () => {
   async function ready(list: Character[]) {

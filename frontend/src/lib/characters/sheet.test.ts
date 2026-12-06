@@ -22,6 +22,7 @@ function item(n: number, kind: CharacterMedia['kind'], label: string, extra: Par
     id: id(n),
     kind,
     label,
+    description: '',
     local: `/outputs/characters/char_a/${id(n)}_${label}`,
     size_bytes: 1000 + n,
     width: kind === 'audio' ? null : 1024,

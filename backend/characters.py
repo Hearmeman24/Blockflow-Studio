@@ -96,7 +96,8 @@ _SCHEMA = (
         height INTEGER,
         duration_s REAL,
         position INTEGER NOT NULL,
-        created_at TEXT
+        created_at TEXT,
+        description TEXT NOT NULL DEFAULT ''
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_character_media_char ON character_media(character_id)",
@@ -111,6 +112,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
       former default voice is the default audio clip).
     - A database from before the character sheet gets its ``sheet_id`` column
       (the id of one of the character's own images, or null).
+    - A database from before reference descriptions gets
+      ``character_media.description`` (empty for every existing file).
     - Every ``voice`` row becomes ``audio``, placed after the character's
       existing audio clips in its old order (existing audio keeps 0..n-1).
     """
@@ -119,6 +122,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE characters RENAME COLUMN default_voice_id TO default_audio_id")
     if "sheet_id" not in columns:
         conn.execute("ALTER TABLE characters ADD COLUMN sheet_id TEXT")
+    if "description" not in {r[1] for r in conn.execute("PRAGMA table_info(character_media)")}:
+        conn.execute("ALTER TABLE character_media ADD COLUMN description TEXT NOT NULL DEFAULT ''")
     rows = conn.execute(
         "SELECT id, character_id FROM character_media WHERE kind = 'voice' ORDER BY character_id, position, rowid"
     ).fetchall()
@@ -246,6 +251,7 @@ def _media_dict(row: sqlite3.Row) -> dict[str, Any]:
         "id": row["id"],
         "kind": row["kind"],
         "label": row["label"],
+        "description": row["description"],
         "local": _media_url(row["character_id"], row["filename"]),
         "size_bytes": row["size_bytes"],
         "width": row["width"],
@@ -635,6 +641,25 @@ def delete_media(character_id: str, media_id: str) -> dict[str, Any]:
                 target = (folder / row["filename"]).resolve()
                 if target.parent == folder:
                     target.unlink(missing_ok=True)
+            return _load(conn, character_id)
+        finally:
+            conn.close()
+
+
+def describe_media(character_id: str, media_id: str, description: Any) -> dict[str, Any]:
+    """Set the user's own description of one of the character's files."""
+    _check_char_id(character_id)
+    _check_media_id(media_id)
+    text = clean_description(description)
+    with _lock:
+        conn = _open()
+        try:
+            _load(conn, character_id)
+            if conn.execute("UPDATE character_media SET description = ? WHERE id = ? AND character_id = ?",
+                            (text, media_id, character_id)).rowcount == 0:
+                raise NotFoundError("Media not found.")
+            conn.execute("UPDATE characters SET updated_at = ? WHERE id = ?", (_now(), character_id))
+            conn.commit()
             return _load(conn, character_id)
         finally:
             conn.close()

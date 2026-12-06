@@ -63,7 +63,8 @@ SONG = "media_" + "6" * 32
 
 def mia_files():
     return [
-        media(FACE1, "image", "face.png", size_bytes=482113, width=1024, height=1024),
+        media(FACE1, "image", "face.png", size_bytes=482113, width=1024, height=1024,
+              description="Front, neutral light"),
         media(FACE2, "image", "Side View.PNG", size_bytes=300, width=800, height=600, position=1),
         media(CLIP, "video", "walk.mp4", size_bytes=9000, width=1280, height=720, duration_s=4.5),
         media(HELLO, "audio", "hello.mp3", size_bytes=1234, duration_s=3.25),
@@ -111,10 +112,10 @@ def test_list_characters_summarises_each_character(backend):
     assert mia == {
         "id": MIA, "name": "Mia Rose", "description": "Hero, red coat",
         "counts": {"image": 2, "video": 1, "audio": 3},
-        "default_face": {"id": FACE1, "label": "face.png", "path": f"/outputs/characters/{MIA}/{FACE1}_face.png",
-                         "file_path": None},
-        "default_audio": {"id": HELLO, "label": "hello.mp3", "path": f"/outputs/characters/{MIA}/{HELLO}_hello.mp3",
-                          "file_path": None},
+        "default_face": {"id": FACE1, "label": "face.png", "description": "Front, neutral light",
+                         "path": f"/outputs/characters/{MIA}/{FACE1}_face.png", "file_path": None},
+        "default_audio": {"id": HELLO, "label": "hello.mp3", "description": "",
+                          "path": f"/outputs/characters/{MIA}/{HELLO}_hello.mp3", "file_path": None},
     }
     assert ana["counts"] == {"image": 0, "video": 0, "audio": 0}
     assert ana["default_face"] is None and ana["default_audio"] is None
@@ -147,10 +148,11 @@ def test_get_character_by_id_has_every_file_in_order(backend):
     refs = c["references"]
     assert list(refs) == ["image", "video", "audio"]
     assert [f["id"] for f in refs["image"]] == [FACE1, FACE2]
-    assert refs["image"][0] == {"id": FACE1, "kind": "image", "label": "face.png",
+    assert refs["image"][0] == {"id": FACE1, "kind": "image", "label": "face.png", "description": "Front, neutral light",
                                 "path": f"/outputs/characters/{MIA}/{FACE1}_face.png", "file_path": None, "size_bytes": 482113,
                                 "width": 1024, "height": 1024, "duration_s": None, "is_default": True, "is_sheet": False}
     assert [f["is_default"] for f in refs["image"]] == [True, False]
+    assert refs["image"][1]["description"] == ""  # a backend record without the field reads as empty
     assert c["sheet_id"] is None and [f["is_sheet"] for f in refs["image"]] == [False, False]
     assert [f["id"] for f in refs["audio"]] == [HELLO, ANGRY, SONG]
     assert [f["is_default"] for f in refs["audio"]] == [True, False, False]
@@ -861,6 +863,7 @@ def test_tools_agree_with_the_real_character_routes(tmp_path, monkeypatch):
     voice = upload("voice", "hello there.mp3", b"VOICE-BYTES", duration_s=2.5)
     clip = upload("video", "walk.mp4", b"CLIP-BYTES", width=1280, height=720, duration_s=4.0)
     assert http.patch(f"/api/characters/{cid}", json={"default_face_id": face["id"]}).status_code == 200
+    assert http.patch(f"/api/characters/{cid}/media/{face['id']}", json={"description": "Front, 李"}).status_code == 200
 
     mcp_client.set_client(BackendClient(BASE, transport=forwarding_transport(http)))
     try:
@@ -869,8 +872,8 @@ def test_tools_agree_with_the_real_character_routes(tmp_path, monkeypatch):
         summary = listed["characters"][0]
         assert summary["id"] == cid and "voice_name" not in summary
         assert summary["counts"] == {"image": 2, "video": 1, "audio": 1}
-        assert summary["default_face"] == {"id": face["id"], "label": face["label"], "path": face["local"],
-                                           "file_path": None}  # no output-folder route here
+        assert summary["default_face"] == {"id": face["id"], "label": face["label"], "description": "Front, 李",
+                                           "path": face["local"], "file_path": None}  # no output-folder route here
         assert summary["default_audio"]["id"] == voice["id"] and voice["kind"] == "audio"
 
         got = get_character("ZOË ROSE")
@@ -878,6 +881,7 @@ def test_tools_agree_with_the_real_character_routes(tmp_path, monkeypatch):
         files = got["character"]["references"]
         assert [f["id"] for f in files["image"]] == [face["id"], side["id"]]
         assert [f["is_default"] for f in files["image"]] == [True, False]
+        assert [f["description"] for f in files["image"]] == ["Front, 李", ""]
         assert files["image"][0]["path"] == face["local"] and files["image"][0]["width"] == 640
         assert files["audio"][0]["duration_s"] == 2.5 and files["audio"][0]["is_default"] is True
         assert files["video"][0]["id"] == clip["id"] and list(files) == ["image", "video", "audio"]

@@ -241,6 +241,8 @@ def _check_migrated(out):
     cleared = characters.get_character(CLEARED)
     assert _sound(cleared) == [(_mid(40), "audio", 0)] and cleared["default_audio_id"] is None
     assert "default_voice_id" not in _columns("characters") and "default_audio_id" in _columns("characters")
+    # Every reference gets an empty description column.
+    assert all(m["description"] == "" for m in both["media"])
     conn = sqlite3.connect(str(db.DB_PATH))
     assert conn.execute("SELECT COUNT(*) FROM character_media WHERE kind = 'voice'").fetchone()[0] == 0
     conn.close()

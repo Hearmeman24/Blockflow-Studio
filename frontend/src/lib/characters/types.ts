@@ -7,6 +7,8 @@ export interface CharacterMedia {
   id: string
   kind: CharacterMediaKind
   label: string
+  /** The user's own note on what this file shows or is for; may be empty. */
+  description: string
   /** `/outputs/characters/<character id>/<file>`: usable directly as an img/video/audio src and as a generation reference `local`. */
   local: string
   size_bytes: number

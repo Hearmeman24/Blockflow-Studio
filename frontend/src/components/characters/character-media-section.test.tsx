@@ -15,7 +15,7 @@ import { CharacterMediaSection } from './character-media-section'
 import type { MediaSource, SourceItem } from './media-source'
 
 const png = (name: string) => new File(['x'], name, { type: 'image/png' })
-const item = (id: string): SourceItem => ({ id, kind: 'image', label: id, src: `/${id}`, sizeBytes: 1, durationS: null })
+const item = (id: string, description = ''): SourceItem => ({ id, kind: 'image', label: id, description, src: `/${id}`, sizeBytes: 1, durationS: null })
 
 function fakeSource(items: SourceItem[] = []) {
   const adds: { name: string; resolve: () => void }[] = []
@@ -57,5 +57,33 @@ describe('CharacterMediaSection', () => {
     render(<CharacterMediaSection source={source} kinds={['image']} lockedIds={['m1']} />)
     await user.click(screen.getByRole('button', { name: 'Move m2 later' }))
     expect(source.move).toHaveBeenCalledWith(expect.objectContaining({ id: 'm2' }), 1, ['m1'])
+  })
+
+  it('each reference has a description field that saves what the user typed', async () => {
+    const { source } = fakeSource([item('m1', 'Front view'), item('m2')])
+    source.describe = vi.fn(async () => undefined)
+    const user = userEvent.setup()
+    render(<CharacterMediaSection source={source} kinds={['image']} />)
+    const first = screen.getByRole('textbox', { name: 'Description of m1' })
+    expect(first).toHaveValue('Front view')
+    const second = screen.getByRole('textbox', { name: 'Description of m2' })
+    await user.type(second, 'Red coat')
+    await user.tab()
+    await waitFor(() => expect(source.describe).toHaveBeenCalledWith(expect.objectContaining({ id: 'm2' }), 'Red coat'))
+    expect(source.describe).toHaveBeenCalledTimes(1)
+  })
+
+  it('Alt+arrow in a description moves the cursor, not the tile', async () => {
+    const { source } = fakeSource([item('m1'), item('m2')])
+    source.describe = vi.fn(async () => undefined)
+    render(<CharacterMediaSection source={source} kinds={['image']} />)
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Description of m1' }), { key: 'ArrowRight', altKey: true })
+    expect(source.move).not.toHaveBeenCalled()
+  })
+
+  it('a source that cannot describe (the creation wizard) shows no description field', () => {
+    const { source } = fakeSource([item('m1')])
+    render(<CharacterMediaSection source={source} kinds={['image']} />)
+    expect(screen.queryByRole('textbox', { name: 'Description of m1' })).toBeNull()
   })
 })

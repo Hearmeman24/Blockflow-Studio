@@ -16,7 +16,7 @@ import { CATALOG_BOTH } from '@/lib/byok/__fixtures__'
 const EXT: Record<CharacterMediaKind, string> = { image: 'png', video: 'mp4', audio: 'mp3' }
 
 export function media(id: string, kind: CharacterMediaKind, position: number, label = `${id}.${EXT[kind]}`, cid = 'c1'): CharacterMedia {
-  return { id, kind, label, local: `/outputs/characters/${cid}/${id}.${EXT[kind]}`, size_bytes: 10, width: null, height: null, duration_s: null, position, created_at: '' }
+  return { id, kind, label, description: '', local: `/outputs/characters/${cid}/${id}.${EXT[kind]}`, size_bytes: 10, width: null, height: null, duration_s: null, position, created_at: '' }
 }
 
 /** What GET /api/characters/sheet/prompt answers before the user has edited it. */
