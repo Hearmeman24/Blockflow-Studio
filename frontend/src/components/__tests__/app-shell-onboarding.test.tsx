@@ -61,7 +61,7 @@ describe('AppShell first-start onboarding', () => {
     expect(screen.getByText('settings page')).toBeInTheDocument()
   })
 
-  test('the run pill lives in the shell, so it is on every route', async () => {
+  test('the run bubble lives in the shell, so it is on every route', async () => {
     pathname = '/artifacts'
     render(<AppShell><div>artifacts page</div></AppShell>)
     expect(await screen.findByTestId('job-manager')).toBeInTheDocument()
