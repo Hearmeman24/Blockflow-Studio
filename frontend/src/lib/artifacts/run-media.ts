@@ -377,13 +377,21 @@ export function runReferences(run: RunEntry): RunReference[] {
 
 /**
  * What the run's output was made with: the `sent` record on its primary output
- * (lib/sent-details), whichever block made it. Runs saved before outputs
+ * (lib/sent-details), whichever block made it. With `url`, the output shown at
+ * that URL (each output of a run can differ, such as a LoRA test's clips); else the first. Runs saved before outputs
  * carried one fall back to reading the flow snapshot (the functions above,
  * kept only for them).
  */
-export function runSent(run: RunEntry, primary: PrimaryArtifact | null = findPrimaryArtifact(run.block_results ?? [])): SentDetails {
-  for (const v of primary ? flat(primary.value) : []) {
-    const sent = readSent((v as { meta?: { sent?: unknown } } | null)?.meta?.sent)
+export function runSent(
+  run: RunEntry, primary: PrimaryArtifact | null = findPrimaryArtifact(run.block_results ?? []), url?: string,
+): SentDetails {
+  const items = primary ? flat(primary.value) : []
+  const sentOf = (v: unknown) => readSent((v as { meta?: { sent?: unknown } } | null)?.meta?.sent)
+  const shown = url && primary ? items.find((v) => mediaUrls(primary.kind, v)[0] === url) : undefined
+  const exact = shown === undefined ? null : sentOf(shown)
+  if (exact) return exact
+  for (const v of items) {
+    const sent = sentOf(v)
     if (sent) return sent
   }
   return {

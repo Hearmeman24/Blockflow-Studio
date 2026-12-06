@@ -43,6 +43,10 @@ beforeAll(() => {
     })
   }
   registerBlockDef({
+    type: 'layoutGrow', label: 'Grow', description: 'stub', size: 'huge', role: 'video', growWidth: true,
+    canStart: true, inputs: [], outputs: [], component: () => <div>stub</div>,
+  })
+  registerBlockDef({
     type: 'layoutInferred', label: 'Inferred', description: 'stub', size: 'sm',
     canStart: true, inputs: [{ name: 'text', kind: 'text' }], outputs: [{ name: 'text', kind: 'text' }], component: () => null,
   })
@@ -190,5 +194,20 @@ describe('the real loaders report their media', () => {
     const wide = renderFlow('omniReferenceLoader', { [OMNI_LOADER_KEYS.image]: items(3, 'image') })
     await screen.findAllByTestId('loader-item')
     expect(classes(card(wide.container))).toContain(WIDTH.huge)
+  })
+})
+
+describe('growWidth', () => {
+  it('starts at the declared width and grows with the content up to a cap', () => {
+    const { container } = renderCard({ id: 'grow', type: 'layoutGrow' })
+    const c = classes(card(container))
+    expect(c).not.toContain(WIDTH.huge)
+    expect(c).toEqual(expect.arrayContaining(['min-w-[540px]', 'w-max', 'max-w-[1600px]']))
+  })
+
+  it('leaves blocks without it at their fixed width', () => {
+    const { container } = renderCard({ id: 'fixed', type: 'layoutStub_huge' })
+    expect(classes(card(container))).toContain(WIDTH.huge)
+    expect(classes(card(container))).not.toContain('w-max')
   })
 })

@@ -59,6 +59,10 @@ export function ArtifactViewer({ runs, openId, onOpenChange, onFavoriteToggled, 
   const prevRun = found >= 0 ? runs[found - 1] : detached ? runs[detached.index - 1] : undefined
   const nextRun = found >= 0 ? runs[found + 1] : detached ? runs[detached.index] : undefined
 
+  // The output picked in the strip, for the run it was picked in (another run starts at its first).
+  const [pick, setPick] = useState<{ runId: string; index: number } | null>(null)
+  const selected = run && pick?.runId === run.id ? pick.index : 0
+
   const shownId = useRef<string | null>(null)
   useEffect(() => {
     if (run) shownId.current = run.id
@@ -108,7 +112,7 @@ export function ArtifactViewer({ runs, openId, onOpenChange, onFavoriteToggled, 
           )}
         >
           <section aria-label="Media" className="bg-muted/30 relative flex shrink-0 flex-col rounded-lg md:min-w-0 md:shrink md:basis-7/10">
-            <MediaPane key={run.id} run={run} />
+            <MediaPane run={run} selected={selected} onSelect={(index) => setPick({ runId: run.id, index })} />
             <Button
               type="button"
               variant="outline"
@@ -136,6 +140,7 @@ export function ArtifactViewer({ runs, openId, onOpenChange, onFavoriteToggled, 
             <DetailsPane
               key={run.id}
               run={run}
+              selected={selected}
               onFavoriteToggled={onFavoriteToggled}
               extraActions={extraActions}
               onClose={() => onOpenChange(null)}
@@ -179,9 +184,8 @@ function MediaView({ media, name, className }: { media: RunMedia; name: string; 
   )
 }
 
-function MediaPane({ run }: { run: RunEntry }) {
+function MediaPane({ run, selected, onSelect }: { run: RunEntry; selected: number; onSelect: (index: number) => void }) {
   const outputs = useMemo(() => runOutputs(run), [run])
-  const [selected, setSelected] = useState(0)
   const current = outputs[Math.min(selected, Math.max(0, outputs.length - 1))]
   const name = run.name || 'Run'
   return (
@@ -205,7 +209,7 @@ function MediaPane({ run }: { run: RunEntry }) {
                 type="button"
                 aria-label={`Output ${i + 1}`}
                 aria-current={i === selected}
-                onClick={() => setSelected(i)}
+                onClick={() => onSelect(i)}
                 className={cn(
                   'focus-visible:ring-ring block size-14 overflow-hidden rounded-md border-2 outline-none focus-visible:ring-2',
                   i === selected ? 'border-foreground' : 'border-transparent opacity-70 hover:opacity-100',
@@ -245,14 +249,16 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   )
 }
 
-function DetailsPane({ run, onFavoriteToggled, extraActions, onClose }: { run: RunEntry; onFavoriteToggled?: () => void; extraActions?: (run: RunEntry) => ReactNode; onClose: () => void }) {
+function DetailsPane({ run, selected, onFavoriteToggled, extraActions, onClose }: { run: RunEntry; selected: number; onFavoriteToggled?: () => void; extraActions?: (run: RunEntry) => ReactNode; onClose: () => void }) {
   const { catalog } = useProviderCatalog()
   const restoreRun = useRestoreRun()
   const { fav, toggle } = useRunFavorite(run, onFavoriteToggled)
   const primary = useMemo(() => findPrimaryArtifact(run.block_results ?? []), [run])
   const meta = primaryMeta(primary)
   const providerId = runProviderId(run, primary)
-  const { model: modelId, prompt, settings, loras, references } = useMemo(() => runSent(run, primary), [run, primary])
+  // What the output shown on the left was made with (each output of a run can differ).
+  const shownUrl = useMemo(() => runOutputs(run, primary)[selected]?.url, [run, primary, selected])
+  const { model: modelId, prompt, settings, loras, references, test } = useMemo(() => runSent(run, primary, shownUrl), [run, primary, shownUrl])
   const failure = runFailure(run)
   const name = run.name || 'Run'
   const created = new Date(run.created_at)
@@ -270,6 +276,13 @@ function DetailsPane({ run, onFavoriteToggled, extraActions, onClose }: { run: R
         <FavoriteRunButton name={name} fav={fav} onToggle={toggle} />
         {extraActions?.(run)}
       </div>
+
+      {test && (
+        <section className="space-y-1.5">
+          <h3 className="text-muted-foreground text-2xs font-medium uppercase tracking-wide">{test.label}</h3>
+          <p className="break-words leading-relaxed">{test.description}</p>
+        </section>
+      )}
 
       <dl className="space-y-1.5">
         {modelId && <Row label="Model">{findModel(catalog, modelId)?.name ?? modelId}</Row>}

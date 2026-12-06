@@ -176,6 +176,23 @@ describe('ArtifactViewer', () => {
     expect(thumbs[2]).toHaveAttribute('aria-current', 'true')
   })
 
+  it('shows the details of the output picked in the strip, and the test it belongs to', async () => {
+    const test = { label: 'LoRA test', description: 'hmgirl at 0.5, 1, plus a clip without it · seed 7' }
+    const clip = (n: string, loras: { name: string; strength: number }[]) => ({ kind: 'video-ref', local: `/outputs/${n}.mp4`,
+      meta: { sent: { model: 'H3', prompt: 'p', settings: [{ label: 'Seed', value: '7' }], loras, references: [], test } } })
+    const ab = makeRun('ab', { flow_snapshot: {}, block_results: [block(0, 'vllmOmniH3LoraAb', 'A/B', { video: { kind: 'video', value: [
+      clip('none', []), clip('half', [{ name: 'hmgirl', strength: 0.5 }]), clip('full', [{ name: 'hmgirl', strength: 1 }]),
+    ] } })] })
+    const { user, dialog } = await open({ runs: [ab] })
+    expect(dialog).toHaveTextContent(test.description)
+    expect(within(dialog).queryByRole('list', { name: 'LoRAs' })).toBeNull()
+    const thumbs = within(within(dialog).getByRole('list', { name: 'Outputs' })).getAllByRole('button')
+    await user.click(thumbs[2])
+    expect(within(dialog).getByRole('list', { name: 'LoRAs' })).toHaveTextContent('hmgirl1')
+    await user.click(thumbs[1])
+    expect(within(dialog).getByRole('list', { name: 'LoRAs' })).toHaveTextContent('hmgirl0.5')
+  })
+
   it('has no strip for a single output', async () => {
     const { dialog } = await open()
     expect(within(dialog).queryByRole('list', { name: 'Outputs' })).toBeNull()

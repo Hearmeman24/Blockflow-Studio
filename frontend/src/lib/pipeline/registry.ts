@@ -109,6 +109,9 @@ export interface NodeTypeDef {
   label: string
   description: string
   size: NodeSize
+  /** The card starts at `size`'s width and grows with its content, up to a cap (block-card.tsx).
+   *  For a block that lays media out in one row, such as a side-by-side viewer. */
+  growWidth?: boolean
   /** What the block is for: image, video, loader (loaders and utilities) or prompt.
    *  Sets the block's colour on the card and its section in the add-block menu
    *  (see `lib/pipeline/block-role.ts`). Without it the role comes from the ports. */

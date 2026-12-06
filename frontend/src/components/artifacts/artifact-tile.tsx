@@ -14,7 +14,7 @@
  * the media opens the viewer.
  */
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type SyntheticEvent } from 'react'
-import { AlertTriangle, ChevronUp, FileText, Music, Video } from 'lucide-react'
+import { AlertTriangle, ChevronUp, FileText, FlaskConical, Music, Video } from 'lucide-react'
 import { isKeyboardFocus } from '@/components/chip-tooltip'
 import { Button } from '@/components/ui/button'
 import { CopyPromptButton, FavoriteRunButton, RestoreButton, useRestoreRun, useRunFavorite } from './run-actions'
@@ -271,8 +271,8 @@ export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen, extraAc
         </div>
       )}
 
-      {/* Marks: run status (icon + text) and video */}
-      {(statusLabel || kind === 'video') && (
+      {/* Marks: run status (icon + text), a test run, and video */}
+      {(statusLabel || sent.test || kind === 'video') && (
         <div className="pointer-events-none absolute left-2 top-2 flex gap-1">
           {statusLabel && (
             <span className={cn(
@@ -281,6 +281,12 @@ export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen, extraAc
             )}>
               <AlertTriangle aria-hidden className="size-3" />
               {statusLabel}
+            </span>
+          )}
+          {sent.test && (
+            <span className="bg-background/70 text-foreground inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-3xs font-medium backdrop-blur-sm">
+              <FlaskConical aria-hidden className="size-3" />
+              {sent.test.label}
             </span>
           )}
           {kind === 'video' && (
