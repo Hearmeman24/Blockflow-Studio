@@ -7,6 +7,7 @@
  */
 import { Loader2 } from 'lucide-react'
 import { Progress } from '@/components/ui/progress'
+import { ThumbImage } from './thumb-image'
 import { parseAspectRatio } from '@/lib/artifacts/run-media'
 import { ACTIVE_STATUSES, type JobSnapshot } from '@/lib/types'
 
@@ -32,11 +33,18 @@ export function McpJobTile({ job }: { job: JobSnapshot }) {
       aria-label={`Generating with ${model}`}
       className="bg-muted/30 border-border/40 relative size-full overflow-hidden rounded-lg border"
     >
-      {preview && output?.kind === 'image' ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={preview} alt={prompt || 'Generated image'} className="size-full object-cover" />
-      ) : preview && output?.kind === 'video' ? (
-        <video src={preview} muted playsInline className="size-full object-cover" />
+      {preview && (output?.kind === 'image' || output?.kind === 'video') ? (
+        <ThumbImage
+          src={preview}
+          alt={prompt || (output.kind === 'image' ? 'Generated image' : 'Generated video')}
+          className="size-full object-cover"
+          fallback={output.kind === 'image' ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={preview} alt={prompt || 'Generated image'} className="size-full object-cover" />
+          ) : (
+            <video src={`${preview}#t=0.1`} muted playsInline preload="metadata" className="size-full object-cover" />
+          )}
+        />
       ) : (
         <div className="flex size-full flex-col items-center justify-center gap-2 p-3">
           <Loader2 aria-hidden className="text-info size-5 animate-spin motion-reduce:animate-none" />

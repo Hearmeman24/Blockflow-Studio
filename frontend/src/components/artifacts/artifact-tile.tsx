@@ -13,12 +13,14 @@
  * opens the viewer; on touch the first tap opens the panel, the next tap on
  * the media opens the viewer.
  */
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { AlertTriangle, ChevronUp, FileText, FlaskConical, Music, Video } from 'lucide-react'
 import { isKeyboardFocus } from '@/components/chip-tooltip'
 import { Button } from '@/components/ui/button'
 import { CopyPromptButton, FavoriteRunButton, RestoreButton, useRestoreRun, useRunFavorite } from './run-actions'
 import { ReferenceThumbs } from './reference-thumbs'
+import { ThumbImage } from './thumb-image'
+import { thumbnailUrl } from '@/lib/artifacts/thumbnail'
 import { findPrimaryArtifact, mediaUrls, primaryMeta, runFailure, runSent } from '@/lib/artifacts/run-media'
 import { findModel } from '@/lib/byok/catalog'
 import { formatAmount, formatUsd } from '@/lib/byok/cost'
@@ -79,6 +81,19 @@ export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen, extraAc
   const [duration, setDuration] = useState<number | null>(null)
   const open = !dismissed && (hovered || focused || pinned)
 
+  // A video tile shows its thumbnail and loads the video the first time the
+  // panel opens (then keeps it, so the next hover plays at once). Without a
+  // thumbnail, or when it fails, the video itself shows from the start.
+  const poster = kind === 'video' && media ? thumbnailUrl(media) : null
+  const [videoWanted, setVideoWanted] = useState(false)
+  const [posterFailed, setPosterFailed] = useState(false)
+  if (open && kind === 'video' && !videoWanted) setVideoWanted(true)
+  const mediaClass = cn('size-full object-cover motion-safe:transition-transform motion-safe:duration-700 motion-safe:ease-out', open && 'motion-safe:scale-103')
+  const reportImageAspect = (e: SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) onAspect?.(img.naturalWidth / img.naturalHeight)
+  }
+
   const tileRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
@@ -98,7 +113,7 @@ export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen, extraAc
     } else {
       video.pause()
     }
-  }, [open])
+  }, [open, videoWanted])
 
   const close = () => {
     setPromptOpen(false)
@@ -201,34 +216,49 @@ export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen, extraAc
     >
       {/* Media */}
       {kind === 'image' && media ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
+        <ThumbImage
           src={media}
           alt={name}
-          loading="lazy"
           draggable={false}
-          onLoad={(e) => {
-            const img = e.currentTarget
-            if (img.naturalWidth > 0 && img.naturalHeight > 0) onAspect?.(img.naturalWidth / img.naturalHeight)
-          }}
-          className={cn('size-full object-cover motion-safe:transition-transform motion-safe:duration-700 motion-safe:ease-out', open && 'motion-safe:scale-103')}
+          onLoad={reportImageAspect}
+          className={mediaClass}
+          fallback={(
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={media} alt={name} loading="lazy" draggable={false} onLoad={reportImageAspect} className={mediaClass} />
+          )}
         />
       ) : kind === 'video' && media ? (
-        <video
-          ref={videoRef}
-          src={`${media}#t=0.1`}
-          aria-label={name}
-          muted
-          loop
-          playsInline
-          preload="metadata"
-          onLoadedMetadata={(e) => {
-            const v = e.currentTarget
-            if (v.videoWidth > 0 && v.videoHeight > 0) onAspect?.(v.videoWidth / v.videoHeight)
-            if (Number.isFinite(v.duration)) setDuration(v.duration)
-          }}
-          className={cn('size-full object-cover motion-safe:transition-transform motion-safe:duration-700 motion-safe:ease-out', open && 'motion-safe:scale-103')}
-        />
+        <>
+          <ThumbImage
+            src={media}
+            alt={name}
+            draggable={false}
+            onLoad={reportImageAspect}
+            onFallback={() => { setPosterFailed(true); setVideoWanted(true) }}
+            className={mediaClass}
+            fallback={null}
+          />
+          {(videoWanted || !poster) && (
+            <video
+              ref={videoRef}
+              // Without a thumbnail the video shows its own first frame.
+              src={poster && !posterFailed ? media : `${media}#t=0.1`}
+              poster={poster && !posterFailed ? poster : undefined}
+              aria-label={poster && !posterFailed ? undefined : name}
+              aria-hidden={poster && !posterFailed ? true : undefined}
+              muted
+              loop
+              playsInline
+              preload="metadata"
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget
+                if (v.videoWidth > 0 && v.videoHeight > 0) onAspect?.(v.videoWidth / v.videoHeight)
+                if (Number.isFinite(v.duration)) setDuration(v.duration)
+              }}
+              className={cn(mediaClass, poster && !posterFailed && 'absolute inset-0')}
+            />
+          )}
+        </>
       ) : (
         <div data-testid="artifact-placeholder" className="text-muted-foreground flex size-full flex-col items-center justify-center gap-2 p-3 text-center">
           {kind === 'audio' ? <Music aria-hidden className="size-5" /> : statusLabel ? <AlertTriangle aria-hidden className="size-5" /> : <FileText aria-hidden className="size-5" />}

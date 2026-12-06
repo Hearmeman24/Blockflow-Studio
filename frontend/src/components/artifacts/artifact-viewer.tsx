@@ -30,6 +30,8 @@ import { runStatusBadge } from '@/lib/status'
 import type { RunEntry } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { CopyPromptButton, FavoriteRunButton, RestoreButton, useRestoreRun, useRunFavorite } from './run-actions'
+import { ThumbImage } from './thumb-image'
+import { POSTER_WIDTH, STRIP_WIDTH, thumbnailUrl } from '@/lib/artifacts/thumbnail'
 
 export interface ArtifactViewerProps {
   /** The runs on the current page, in grid order. */
@@ -156,7 +158,19 @@ function MediaView({ media, name, className }: { media: RunMedia; name: string; 
     return <img src={media.url} alt={name} className={cn('max-h-full max-w-full object-contain', className)} />
   }
   if (media.kind === 'video') {
-    return <video src={media.url} aria-label={name} controls playsInline preload="metadata" className={cn('max-h-full max-w-full object-contain', className)} />
+    const poster = thumbnailUrl(media.url, POSTER_WIDTH)
+    return (
+      <video
+        src={media.url}
+        // A local file shows its thumbnail before it plays; any other its own first frame.
+        poster={poster ?? undefined}
+        aria-label={name}
+        controls
+        playsInline
+        preload="metadata"
+        className={cn('max-h-full max-w-full object-contain', className)}
+      />
+    )
   }
   return (
     <div className="flex w-full max-w-md flex-col items-center gap-4">
@@ -201,11 +215,19 @@ function MediaPane({ run, selected, onSelect }: { run: RunEntry; selected: numbe
                   i === selected ? 'border-foreground' : 'border-transparent opacity-70 hover:opacity-100',
                 )}
               >
-                {o.kind === 'image' ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={o.url} alt="" className="size-full object-cover" />
-                ) : o.kind === 'video' ? (
-                  <video src={`${o.url}#t=0.1`} muted preload="metadata" className="size-full object-cover" />
+                {o.kind === 'image' || o.kind === 'video' ? (
+                  <ThumbImage
+                    src={o.url}
+                    alt=""
+                    width={STRIP_WIDTH}
+                    className="size-full object-cover"
+                    fallback={o.kind === 'image' ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={o.url} alt="" className="size-full object-cover" />
+                    ) : (
+                      <video src={`${o.url}#t=0.1`} muted preload="metadata" className="size-full object-cover" />
+                    )}
+                  />
                 ) : (
                   <Music aria-hidden className="m-auto size-5" />
                 )}

@@ -19,6 +19,7 @@ from backend import (
     routes,
     settings_routes,
     settings_store,
+    thumbnails,
 )
 from backend.app_update import routes as app_update_routes
 from backend.byok import pricing_routes as byok_pricing_routes
@@ -42,6 +43,7 @@ app.include_router(byok_pricing_routes.router)
 app.include_router(character_routes.router)
 app.include_router(app_update_routes.router)
 app.include_router(remote_comfyui_routes.router)
+app.include_router(thumbnails.router)
 
 # Migrate user data out of ROOT_DIR on first launch. Must run
 # BEFORE init_db() — that opens run_history.db, which the migration moves.

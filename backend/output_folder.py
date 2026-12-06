@@ -56,6 +56,7 @@ PREVIOUS_PREF = "output_dir_previous"
 STATE_PREFS = frozenset({OUTPUT_DIR_PREF, PREVIOUS_PREF})
 MAX_PREVIOUS = 8
 OUTPUTS_PREFIX = "/outputs/"
+OUTPUTS_CACHE_CONTROL = "public, max-age=86400"
 MAX_PATH_LENGTH = 1024
 
 _POSIX_SYSTEM_TREES = (
@@ -399,6 +400,13 @@ class OutputsStaticFiles(StaticFiles):
     @all_directories.setter
     def all_directories(self, _value) -> None:
         pass
+
+    def file_response(self, *args, **kwargs):
+        # Output files get new names rather than being rewritten, so a day's
+        # cache is safe; the ETag answers a later check with a 304.
+        response = super().file_response(*args, **kwargs)
+        response.headers.setdefault("Cache-Control", OUTPUTS_CACHE_CONTROL)
+        return response
 
 
 def output_folder_status(store, picker: dict[str, Any]) -> dict[str, Any]:
