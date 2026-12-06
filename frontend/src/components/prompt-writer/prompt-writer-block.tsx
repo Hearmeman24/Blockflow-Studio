@@ -37,12 +37,10 @@ import {
   CONTEXT_TOKENS,
   DEFAULT_DOWNSTREAM_CONTEXT,
   REMOTE_UNREADABLE_REASON,
-  contextPreamble,
   contextSignature,
   knobDisplay,
   normalizeDownstreamContext,
   substituteContextTokens,
-  type ContextKnob,
 } from '@/lib/prompt-writer/downstream-context'
 import { useDownstreamContext } from '@/lib/prompt-writer/use-downstream-context'
 import {
@@ -79,7 +77,7 @@ import type { BlockComponentProps, BlockWarning } from '@/lib/pipeline/registry'
 import type { BlockStatus } from '@/lib/status'
 import { useSessionState } from '@/lib/use-session-state'
 import { cn } from '@/lib/utils'
-import { DownstreamContextSection } from './downstream-context-section'
+import { DownstreamConsumerPicker } from './downstream-consumer-picker'
 import { WriterModelField } from './writer-model-field'
 import { WriterProviderSelect } from './writer-provider-select'
 
@@ -199,28 +197,31 @@ export function PromptWriterBlock({
     ? downstream.consumers.find((c) => c.blockId === context.consumer) ?? null
     : downstream.consumers.length === 1 ? downstream.consumers[0] : null
   const contextSig = contextSignature(picked)
-  const updateContext = (patch: { consumer?: string | null; facts?: Partial<Record<ContextKnob, boolean>> }) =>
-    setRawContext((prev: unknown) => {
-      const base = normalizeDownstreamContext(prev)
-      return {
-        consumer: patch.consumer !== undefined ? patch.consumer : base.consumer,
-        facts: { ...base.facts, ...patch.facts },
-      }
-    })
+  const pickConsumer = (consumerId: string | null) => setRawContext({ consumer: consumerId })
 
-  // Tokens the picked consumer cannot provide warn in the header; a pod whose
-  // workflow list could not be read gets that one reason instead of two.
+  // Tokens the picked consumer cannot provide warn in the header with their
+  // reason; a pod whose workflow list could not be read gets that one reason
+  // instead. With no pick (or no consumer) the tokens simply stay literal, and
+  // the header says so.
+  const tokensInIdea = CONTEXT_KNOBS.filter((knob) => ideaText.includes(CONTEXT_TOKENS[knob]))
   const warnings: BlockWarning[] = []
   if (picked) {
     if (picked.family === 'remoteComfyui' && downstream.workflows?.kind === 'error') {
       warnings.push({ id: 'context-workflows', message: REMOTE_UNREADABLE_REASON })
     } else {
-      for (const knob of CONTEXT_KNOBS) {
-        if (ideaText.includes(CONTEXT_TOKENS[knob]) && !picked.knobs[knob].available) {
-          warnings.push({ id: `context-${knob}`, message: `${CONTEXT_TOKENS[knob]} is not available on ${picked.label}.` })
+      for (const knob of tokensInIdea) {
+        if (!picked.knobs[knob].available) {
+          warnings.push({
+            id: `context-${knob}`,
+            message: `${CONTEXT_TOKENS[knob]} stays literal: ${picked.knobs[knob].reason ?? 'it is not available.'}`,
+          })
         }
       }
     }
+  } else if (tokensInIdea.length > 0) {
+    warnings.push(downstream.consumers.length === 0
+      ? { id: 'context-none', message: 'No downstream generation block: the tokens stay literal.' }
+      : { id: 'context-pick', message: 'Pick a downstream block, or the tokens stay literal.' })
   }
   useHeaderWarnings(setHeaderWarnings, warnings)
 
@@ -232,8 +233,8 @@ export function PromptWriterBlock({
     [],
   )
   // One badge per available knob of the picked consumer, labelled with its
-  // effective value; unavailable knobs get no badge (the section's disabled
-  // switch row keeps their reason).
+  // effective value; unavailable knobs get no badge, and a header warning keeps
+  // their reason when the token is in the idea.
   const contextBadges = useMemo<ReferenceBadge[]>(() => {
     if (!picked) return []
     return CONTEXT_KNOBS.filter((knob) => picked.knobs[knob].available).map((knob) => ({
@@ -280,13 +281,14 @@ export function PromptWriterBlock({
         }
         setRun({ status: 'running', provider: current?.label ?? providerId })
         setStatusMessage('Writing the prompt…')
-        // The idea with its downstream tokens substituted (unknown tokens stay
-        // literal), plus the preamble for the switched-on facts only.
-        const preamble = contextPreamble(picked, context.facts)
+        // The idea with its downstream tokens substituted (unknown tokens and
+        // unavailable knobs stay literal). Tokens only: no preamble — the
+        // switched-on facts were the preamble's whole purpose, and the badges
+        // plus substitution carry the feature now.
         const res = await generateWithWriter({
           provider: providerId,
           model: model.trim(),
-          input: substituteContextTokens(ideaText, picked?.knobs ?? {}) + (preamble ?? ''),
+          input: substituteContextTokens(ideaText, picked?.knobs ?? {}),
           system_prompt: activeSystemPrompt(settings),
           // The backend drops these for servers with their own sampling settings too.
           ...(ownSampling ? {} : { temperature: settings.temperature, max_tokens: settings.max_tokens }),
@@ -403,13 +405,10 @@ export function PromptWriterBlock({
         />
       </BlockField>
 
-      <DownstreamContextSection
+      <DownstreamConsumerPicker
         consumers={downstream.consumers}
-        loading={downstream.loading}
-        workflows={downstream.workflows}
-        context={context}
-        onPick={(consumerId) => updateContext({ consumer: consumerId })}
-        onFact={(knob, on) => updateContext({ facts: { [knob]: on } })}
+        pickedId={picked?.blockId ?? null}
+        onPick={pickConsumer}
       />
 
       {!nothingAvailable && (
