@@ -33,6 +33,15 @@ describe('readSent', () => {
   })
 })
 
+describe('readSent test', () => {
+  it('reads a test label and description, and drops one missing either', () => {
+    const test = { label: 'LoRA test', description: 'hmgirl at 0.5, 1, plus a clip without it · seed 7' }
+    expect(readSent({ ...RAW, test })?.test).toEqual(test)
+    expect(readSent({ ...RAW, test: { label: 'LoRA test' } })?.test).toBeUndefined()
+    expect(readSent(RAW)?.test).toBeUndefined()
+  })
+})
+
 describe('sentSummary', () => {
   it('is the settings that matter at a glance, then the LoRA count', () => {
     expect(sentSummary(readSent(RAW)!)).toBe('1080p · 10 s · Seed 42 · 1 LoRA')

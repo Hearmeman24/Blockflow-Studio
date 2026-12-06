@@ -23,6 +23,8 @@ export interface SentDetails {
   settings: { label: string; value: string }[]
   loras: { name: string; strength: number | null }[]
   references: SentReference[]
+  /** A run that compares outputs (the LoRA A/B block): a badge label and what was compared. */
+  test?: { label: string; description: string }
 }
 
 /** The stored shape: references keep both their local copy and their URL. */
@@ -52,6 +54,8 @@ export function readSent(value: unknown): SentDetails | null {
     loras: list(value.loras)
       .filter((l) => text(l.name))
       .map((l) => ({ name: text(l.name), strength: typeof l.strength === 'number' ? l.strength : null })),
+    ...(isRecord(value.test) && text(value.test.label) && text(value.test.description)
+      ? { test: { label: text(value.test.label), description: text(value.test.description) } } : {}),
     references: list(value.references).flatMap((r) => {
       const url = text(r.local) || text(r.url)
       return typeof r.kind === 'string' && MEDIA_KINDS.includes(r.kind) && url
