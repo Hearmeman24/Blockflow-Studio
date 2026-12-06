@@ -13,6 +13,9 @@ vi.mock('@/components/sidebar', () => ({ Sidebar: () => <aside>sidebar</aside> }
 vi.mock('@/components/pipeline/pipeline-tabs', () => ({
   PipelineTabs: () => <div data-testid="pipeline-tabs">pipeline tabs</div>,
 }))
+vi.mock('@/components/pipeline/job-manager', () => ({
+  JobManager: () => <div data-testid="job-manager" />,
+}))
 vi.mock('@/lib/pipeline/tabs-context', () => ({
   PipelineTabsProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }))
@@ -56,6 +59,13 @@ describe('AppShell first-start onboarding', () => {
     render(<AppShell><div>settings page</div></AppShell>)
     expect(await screen.findByRole('dialog', { name: /welcome to blockflow/i })).toBeInTheDocument()
     expect(screen.getByText('settings page')).toBeInTheDocument()
+  })
+
+  test('the run pill lives in the shell, so it is on every route', async () => {
+    pathname = '/artifacts'
+    render(<AppShell><div>artifacts page</div></AppShell>)
+    expect(await screen.findByTestId('job-manager')).toBeInTheDocument()
+    expect(screen.getByTestId('pipeline-tabs')).toBeInTheDocument()
   })
 
   test('does not show onboarding once completed', async () => {

@@ -1,8 +1,11 @@
 'use client'
 
-import { useId, useState } from 'react'
+import { useCallback, useId, useState } from 'react'
 import { Check, CircleAlert, Loader2, Square } from 'lucide-react'
 import { usePipelineTabs, type TabRuntimeInfo } from '@/lib/pipeline/tabs-context'
+import { useActiveMcpJobs } from '@/lib/hooks'
+import { cancelJob } from '@/lib/byok/api'
+import { ACTIVE_STATUSES, type JobSnapshot } from '@/lib/types'
 
 /** What the pill reads for a tab, at a glance, without hovering. */
 type PillState = 'checking' | 'running' | 'finished' | 'blocked' | 'stopped'
@@ -42,12 +45,13 @@ function detailSegments(state: PillState, info: TabRuntimeInfo | undefined): str
 }
 
 /**
- * The floating run-status pill. While at least one pipeline runs it is a small
- * pill plastered top right next to the canvas Recenter button. Without any
- * hover it reads the pipeline state (checking, running, finished, blocked,
- * stopped) and, while a block runs or a run stopped on one, that block and its
- * live status. Hovering, focusing or clicking it that pins it slides a card
- * open below with one row per pipeline.
+ * The floating run-status pill, mounted once by the app shell so it floats
+ * over every route. While at least one pipeline or MCP job runs it is a small
+ * pill plastered top right. Without any hover it reads the state (checking,
+ * running, finished, blocked, stopped) and, while a block runs or a run
+ * stopped on one, that block and its live status. Hovering, focusing or
+ * clicking it that pins it slides a card open below with one row per running
+ * pipeline and per running MCP job.
  */
 export function JobManager() {
   const {
@@ -83,19 +87,37 @@ export function JobManager() {
 
   const activeView = pillStateFor(activeTabId)
 
-  // Nothing to show: the shown pipeline is idle and nothing else runs.
-  if (!activeView && otherRunning.length === 0) return null
+  // MCP jobs never pass through the pipeline runner, so the pill follows them
+  // through the job store like every other surface does.
+  const mcpJobs = useActiveMcpJobs()
+  const mcpRunning = mcpJobs.filter((job) => ACTIVE_STATUSES.includes(job.status))
+  const mcpLabel = (job: JobSnapshot) => {
+    const label = job.request?.label
+    return typeof label === 'string' && label.trim() ? label.trim() : job.model || 'MCP job'
+  }
+  const stopMcpJob = useCallback((job: JobSnapshot) => { void cancelJob(job.job_id) }, [])
+
+  // Nothing to show: no pipeline state, no other pipeline running, no MCP job.
+  if (!activeView && otherRunning.length === 0 && mcpRunning.length === 0) return null
 
   const open = hovered || focused || pinned
   const pillParts: string[] = []
+  const mcpSegment = mcpRunning.length === 1
+    ? '1 MCP job running'
+    : `${mcpRunning.length} MCP jobs running`
   if (activeView) {
     pillParts.push(WORDS[activeView.state])
     pillParts.push(...detailSegments(activeView.state, activeView.info))
-    if (otherRunning.length > 0 && activeView.state !== 'running' && activeView.state !== 'checking') {
+    const busy = activeView.state === 'running' || activeView.state === 'checking'
+    if (otherRunning.length > 0 && !busy) {
       pillParts.push(`+${otherRunning.length} running`)
     }
+    if (mcpRunning.length > 0) {
+      pillParts.push(`+${mcpSegment}`)
+    }
   } else {
-    pillParts.push(`${otherRunning.length} running`)
+    if (otherRunning.length > 0) pillParts.push(`${otherRunning.length} running`)
+    if (mcpRunning.length > 0) pillParts.push(mcpSegment)
   }
 
   // The card lists the running pipelines; with none, the shown pipeline's own row.
@@ -107,7 +129,7 @@ export function JobManager() {
 
   return (
     <div
-      className="absolute top-3 right-24 z-50"
+      className="fixed top-3 right-24 z-50"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
@@ -120,7 +142,7 @@ export function JobManager() {
         aria-controls={detailsId}
         onClick={() => setPinned((prev) => !prev)}
         className="flex max-w-80 items-center gap-1.5 rounded-md border border-border/70 bg-card/80 px-2 py-1 text-2xs font-medium text-foreground shadow-sm backdrop-blur hover:bg-accent/70 transition-colors"
-        title="Show progress of running pipelines"
+        title="Show progress of running pipelines and MCP jobs"
       >
         {stateGlyph(activeView?.state ?? 'running')}
         <span className="truncate whitespace-nowrap">{pillParts.join(' · ')}</span>
@@ -180,6 +202,29 @@ export function JobManager() {
                   <Square className="size-3 fill-current" />
                 </button>
               )}
+            </div>
+          )
+        })}
+        {mcpRunning.map((job) => {
+          const label = mcpLabel(job)
+          return (
+            <div key={job.job_id} className="flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-accent/10 transition-colors">
+              {stateGlyph('running')}
+              <div className="flex-1 min-w-0">
+                <p className="truncate text-foreground font-medium">{label}</p>
+                <p className="truncate text-muted-foreground text-2xs">MCP job</p>
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  stopMcpJob(job)
+                }}
+                className="shrink-0 p-0.5 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400 transition-colors"
+                title={`Stop ${label}`}
+              >
+                <Square className="size-3 fill-current" />
+              </button>
             </div>
           )
         })}

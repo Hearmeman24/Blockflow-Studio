@@ -6,19 +6,30 @@
  * block and its live status. Hovering, focusing or clicking it that pins it
  * slides a card open below with one row per running pipeline.
  */
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { JobSnapshot } from '@/lib/types'
 
-const { tabsCtx } = vi.hoisted(() => ({
+const { tabsCtx, mcpState } = vi.hoisted(() => ({
   tabsCtx: { current: null as null | Record<string, unknown> },
+  mcpState: { current: [] as JobSnapshot[] },
 }))
 
 vi.mock('@/lib/pipeline/tabs-context', () => ({
   usePipelineTabs: () => tabsCtx.current,
 }))
 
+vi.mock('@/lib/hooks', () => ({
+  useActiveMcpJobs: () => mcpState.current,
+}))
+
+vi.mock('@/lib/byok/api', () => ({
+  cancelJob: vi.fn(() => Promise.resolve(true)),
+}))
+
 import { JobManager } from './job-manager'
+import { cancelJob } from '@/lib/byok/api'
 
 type Tab = { id: string; label: string }
 
@@ -48,14 +59,70 @@ function setup(opts: {
 
 const group = () => screen.queryByRole('group', { name: 'Pipeline runs' })
 
+function mcpJob(overrides: Partial<JobSnapshot> = {}): JobSnapshot {
+  return {
+    job_id: 'job-1',
+    source: 'mcp',
+    provider: 'kie',
+    model: 'kling-video',
+    mode: 'text_to_video',
+    status: 'RUNNING',
+    remote_job_id: null,
+    remote_status: null,
+    progress: null,
+    message: null,
+    error: null,
+    outputs: [],
+    request: {},
+    created_at: 0,
+    updated_at: 0,
+    completed_at: null,
+    cancel_requested: false,
+    ...overrides,
+  }
+}
+
 beforeEach(() => {
   tabsCtx.current = null
+  mcpState.current = []
+  vi.mocked(cancelJob).mockClear().mockResolvedValue(true)
 })
 
 describe('JobManager', () => {
   it('stays hidden while nothing runs and no run has ended', () => {
     const { container } = setup({ tabs: [{ id: 't1', label: 'One' }] })
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('shows a running MCP job even when no pipeline tab runs', () => {
+    mcpState.current = [mcpJob()]
+    const { container } = setup({ tabs: [{ id: 't1', label: 'One' }] })
+    expect(screen.getByRole('button', { name: /1 MCP job running/ })).toBeInTheDocument()
+    expect(container).not.toBeEmptyDOMElement()
+  })
+
+  it('reads the running MCP count while a pipeline runs too', () => {
+    mcpState.current = [mcpJob()]
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
+    expect(screen.getByRole('button', { name: 'Running · Starting… · +1 MCP job running' })).toBeInTheDocument()
+  })
+
+  it('lists MCP jobs in the card with their label, and stops one from the card', async () => {
+    const user = userEvent.setup()
+    mcpState.current = [mcpJob({ job_id: 'job-9', request: { label: 'Mia walk' } })]
+    const { container } = setup({ tabs: [{ id: 't1', label: 'One' }] })
+    await user.hover(container.firstChild as HTMLElement)
+    expect(group()).toBeInTheDocument()
+    expect(screen.getByText('Mia walk')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Stop Mia walk' }))
+    expect(cancelJob).toHaveBeenCalledWith('job-9')
+  })
+
+  it('adds MCP jobs to the running count next to a finished pipeline', () => {
+    mcpState.current = [mcpJob(), mcpJob({ job_id: 'job-2' })]
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'done' }, runOutcomes: { t1: 'completed' } })
+    expect(screen.getByRole('button', { name: 'Finished · +2 MCP jobs running' })).toBeInTheDocument()
   })
 
   it('reads the running block and its live status at a glance, without hovering', () => {
