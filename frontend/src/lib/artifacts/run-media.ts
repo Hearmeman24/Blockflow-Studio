@@ -6,6 +6,7 @@
  */
 import { readGenerationMeta, toDisplayUrls as imageDisplayUrls, type GenerationMeta } from '@/lib/image-ref'
 import { toDisplayUrls as videoDisplayUrls } from '@/lib/video-ref'
+import { readSent, type SentDetails, type SentReference } from '@/lib/sent-details'
 import type { BlockResult, RunEntry } from '@/lib/types'
 
 /** Tile shape when nothing says otherwise. */
@@ -344,11 +345,7 @@ export function runSettings(
   return rows
 }
 
-export interface RunReference {
-  kind: 'image' | 'video' | 'audio'
-  url: string
-  label: string
-}
+export type RunReference = SentReference
 
 /** Where loader blocks keep their items, and the kind of each list. `voice_items` is in snapshots of runs saved before voice became audio. */
 const LOADER_LISTS: Record<string, Array<[key: string, kind: RunReference['kind']]>> = {
@@ -376,4 +373,21 @@ export function runReferences(run: RunEntry): RunReference[] {
     }
   }
   return out
+}
+
+/**
+ * What the run's output was made with: the `sent` record on its primary output
+ * (lib/sent-details), whichever block made it. Runs saved before outputs
+ * carried one fall back to reading the flow snapshot (the functions above,
+ * kept only for them).
+ */
+export function runSent(run: RunEntry, primary: PrimaryArtifact | null = findPrimaryArtifact(run.block_results ?? [])): SentDetails {
+  for (const v of primary ? flat(primary.value) : []) {
+    const sent = readSent((v as { meta?: { sent?: unknown } } | null)?.meta?.sent)
+    if (sent) return sent
+  }
+  return {
+    model: runModelId(run, primary), prompt: runPrompt(run), settings: runSettings(run, primary), loras: [],
+    references: runReferences(run),
+  }
 }

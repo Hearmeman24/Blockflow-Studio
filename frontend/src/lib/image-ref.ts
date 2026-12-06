@@ -41,6 +41,8 @@ export interface GenerationMeta {
   cost: { amount: number; unit: string; usd_equivalent: number | null } | null
   /** The provider's charge compared with the price list; absent when there was none to compare. */
   price_check?: PriceCheck
+  /** What the job sent (lib/sent-details); read with `readSent`, never through `readGenerationMeta`. */
+  sent?: unknown
 }
 
 /** The generation metadata on a ref, or null for plain refs (loaders, older outputs, bare strings). */

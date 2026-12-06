@@ -54,6 +54,7 @@ from urllib.parse import unquote, urlsplit
 from backend import db, job_store
 from backend.byok.spec import canonical_kind
 from backend.remote_comfyui import PROVIDER as REMOTE_COMFYUI
+from backend.sent_details import sent_details
 from backend.statuses import BlockResultStatus, JobStatus, RunStatus
 
 logger = logging.getLogger(__name__)
@@ -300,6 +301,7 @@ def _output_refs(job: Mapping[str, Any], kind: str) -> list[dict[str, Any]]:
                             "model": job.get("model"), "cost": job.get("cost")}
     if job.get("price_check"):
         meta["price_check"] = job["price_check"]
+    meta["sent"] = sent_details(job)
     refs: list[dict[str, Any]] = []
     for out in job.get("outputs") or []:
         if not isinstance(out, Mapping) or out.get("kind") != kind:

@@ -3,10 +3,13 @@
 /**
  * One run in the Artifacts gallery: just its media, at its own aspect ratio.
  * Hover, keyboard focus (not the focus a click leaves behind) or a tap slides a panel up over the bottom of the
- * tile, on a dark gradient that fades into the image, with one metadata line
- * (model · cost · time) and icon actions: Restore, Favorite and, when the run
- * has a prompt, a Prompt toggle that grows the panel upward to show the full
- * prompt with a Copy button. Clicking the media (or Enter/Space on the tile)
+ * tile, on a dark gradient that fades into the image, with what the run sent
+ * (`runSent`): the prompt as a two-line preview, one metadata line (model ·
+ * cost · time), the settings at a glance, the first three references (the
+ * next under "+N", which opens the viewer), and icon actions: Restore,
+ * Favorite and, when the run has a prompt, a Prompt toggle that grows the
+ * preview to the full prompt with a Copy button. A narrow tile leaves the
+ * prompt and settings to the viewer. Clicking the media (or Enter/Space on the tile)
  * opens the viewer; on touch the first tap opens the panel, the next tap on
  * the media opens the viewer.
  */
@@ -15,12 +18,14 @@ import { AlertTriangle, ChevronUp, FileText, Music, Video } from 'lucide-react'
 import { isKeyboardFocus } from '@/components/chip-tooltip'
 import { Button } from '@/components/ui/button'
 import { CopyPromptButton, FavoriteRunButton, RestoreButton, useRestoreRun, useRunFavorite } from './run-actions'
-import { findPrimaryArtifact, mediaUrls, primaryMeta, runFailure, runModelId, runPrompt } from '@/lib/artifacts/run-media'
+import { ReferenceThumbs } from './reference-thumbs'
+import { findPrimaryArtifact, mediaUrls, primaryMeta, runFailure, runSent } from '@/lib/artifacts/run-media'
 import { findModel } from '@/lib/byok/catalog'
 import { formatAmount, formatUsd } from '@/lib/byok/cost'
 import { useProviderCatalog } from '@/lib/byok/use-provider-catalog'
 import { formatRelativeTime } from '@/lib/format-time'
 import type { GenerationMeta } from '@/lib/image-ref'
+import { sentSummary } from '@/lib/sent-details'
 import { runStatusBadge } from '@/lib/status'
 import type { RunEntry } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -59,10 +64,11 @@ export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen, extraAc
   const meta = primaryMeta(primary)
   const media = primary ? mediaUrls(primary.kind, primary.value)[0] : undefined
   const kind = media ? primary?.kind : undefined
-  const prompt = useMemo(() => runPrompt(run), [run])
+  const sent = useMemo(() => runSent(run, primary), [run, primary])
+  const prompt = sent.prompt
+  const summary = sentSummary(sent)
   const failure = runFailure(run)
-  const modelId = runModelId(run, primary)
-  const modelName = modelId ? findModel(catalog, modelId)?.name ?? modelId : ''
+  const modelName = sent.model ? findModel(catalog, sent.model)?.name ?? sent.model : ''
   const metaLine = [modelName, meta?.cost ? shortCost(meta.cost) : '', formatRelativeTime(run.created_at)].filter(Boolean).join(' · ')
 
   const [hovered, setHovered] = useState(false)
@@ -188,7 +194,8 @@ export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen, extraAc
       }}
       onKeyDown={onKeyDown}
       className={cn(
-        'bg-muted/30 relative size-full overflow-hidden rounded-lg outline-none',
+        // A container, so a narrow tile can leave the prompt and settings to the viewer.
+        'bg-muted/30 @container relative size-full overflow-hidden rounded-lg outline-none',
         'focus-visible:ring-ring focus-visible:ring-offset-background focus-visible:ring-2 focus-visible:ring-offset-2',
       )}
     >
@@ -273,17 +280,27 @@ export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen, extraAc
           open ? 'visible translate-y-0 opacity-100' : 'invisible opacity-0 motion-safe:translate-y-full',
         )}
       >
-        {promptOpen && prompt && (
-          <p
-            id={promptId}
-            data-testid="artifact-prompt"
-            className="text-foreground/90 max-h-40 overflow-y-auto whitespace-pre-wrap break-words pr-1 text-2xs leading-relaxed"
-          >
-            {prompt}
-          </p>
+        {prompt && (
+          // The wrapper hides it on a narrow tile: a display class on the text would undo its line clamp.
+          <div className="hidden @3xs:block">
+            <p
+              id={promptId}
+              data-testid="artifact-prompt"
+              className={cn(
+                'text-foreground/90 whitespace-pre-wrap break-words pr-1 text-2xs leading-relaxed',
+                promptOpen ? 'max-h-40 overflow-y-auto' : 'line-clamp-2',
+              )}
+            >
+              {prompt}
+            </p>
+          </div>
         )}
         {failure && <p className="text-foreground truncate text-2xs font-medium">{failure}</p>}
         <p className="text-foreground/80 truncate text-2xs tabular-nums">{metaLine}</p>
+        {summary && <p className="text-foreground/70 hidden truncate text-2xs tabular-nums @3xs:block">{summary}</p>}
+        {sent.references.length > 0 && (
+          <ReferenceThumbs references={sent.references} limit={3} onMore={onOpen} itemClassName="size-7" name={name} />
+        )}
         <div className="flex items-center gap-0.5">
           <RestoreButton name={name} onRestore={() => restoreRun(run)} className="text-foreground/90 size-7" />
           <FavoriteRunButton name={name} fav={fav} onToggle={toggleFavorite} />
@@ -296,7 +313,7 @@ export function ArtifactTile({ run, onFavoriteToggled, onAspect, onOpen, extraAc
               size="xs"
               aria-label={`Prompt for ${name}`}
               aria-expanded={promptOpen}
-              aria-controls={promptOpen ? promptId : undefined}
+              aria-controls={promptId}
               onClick={() => setPromptOpen((v) => !v)}
               className="text-foreground/90 ml-auto h-7 gap-1 px-1.5 text-2xs"
             >

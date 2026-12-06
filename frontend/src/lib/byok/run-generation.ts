@@ -238,6 +238,8 @@ export function jobOutcome(job: JobSnapshot, kind: 'image' | 'video'): JobOutcom
       const meta: GenerationMeta = {
         job_id: job.job_id, provider: job.provider, model: job.model, cost: readJobCost(job.cost),
         ...(price_check ? { price_check } : {}),
+        // What the job sent, for Artifacts (lib/sent-details).
+        ...(job.sent !== undefined ? { sent: job.sent } : {}),
       }
       const refs = job.outputs
         .filter((o) => o.kind === kind && (o.local_url || o.url))
