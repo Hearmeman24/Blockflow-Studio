@@ -170,6 +170,7 @@ describe('ArtifactViewer', () => {
     const thumbs = within(strip).getAllByRole('button')
     expect(thumbs).toHaveLength(3)
     expect(thumbs[0]).toHaveAttribute('aria-current', 'true')
+    expect(thumbs[1].querySelector('img')).toHaveAttribute('src', '/api/thumbs?path=%2Foutputs%2Fbyok%2Fj_2.png&w=160')
     await user.click(thumbs[2])
     expect(within(dialog).getByRole('img', { name: 'Run m' })).toHaveAttribute('src', '/outputs/byok/j_3.png')
     expect(thumbs[2]).toHaveAttribute('aria-current', 'true')
@@ -186,6 +187,8 @@ describe('ArtifactViewer', () => {
     const { user, dialog } = await open({ runs: [video, audio] })
     const el = dialog.querySelector('video')!
     expect(el).toHaveAttribute('src', '/outputs/v.mp4')
+    // Its first frame shows before it plays.
+    expect(el).toHaveAttribute('poster', '/api/thumbs?path=%2Foutputs%2Fv.mp4&w=1024')
     expect(el.controls).toBe(true)
     expect(el.autoplay).toBe(false)
     await user.click(within(dialog).getByRole('button', { name: 'Next run' }))

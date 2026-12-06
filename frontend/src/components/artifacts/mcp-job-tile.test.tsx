@@ -44,6 +44,14 @@ describe('McpJobTile', () => {
 
   it('shows the first output once one exists', () => {
     render(<McpJobTile job={job({ outputs: [{ kind: 'image', url: 'https://cdn/a.png', local_url: '/outputs/a.png' }] })} />)
-    expect(screen.getByRole('img', { name: 'a red fox in the snow' })).toHaveAttribute('src', '/outputs/a.png')
+    expect(screen.getByRole('img', { name: 'a red fox in the snow' })).toHaveAttribute('src', '/api/thumbs?path=%2Foutputs%2Fa.png&w=640')
+  })
+
+  it('shows a video output as its thumbnail, else its first frame', () => {
+    const { container, rerender } = render(<McpJobTile job={job({ outputs: [{ kind: 'video', url: 'https://cdn/v.mp4', local_url: '/outputs/v.mp4' }] })} />)
+    expect(container.querySelector('video')).toBeNull()
+    expect(screen.getByRole('img', { name: 'a red fox in the snow' })).toHaveAttribute('src', '/api/thumbs?path=%2Foutputs%2Fv.mp4&w=640')
+    rerender(<McpJobTile job={job({ outputs: [{ kind: 'video', url: 'https://cdn/v.mp4' }] })} />)
+    expect(container.querySelector('video')).toHaveAttribute('src', 'https://cdn/v.mp4#t=0.1')
   })
 })

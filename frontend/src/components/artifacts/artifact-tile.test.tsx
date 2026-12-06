@@ -68,13 +68,18 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 const NAME = 'Pipeline Run — Nov 15 03:23 PM'
+const THUMB_PNG = '/api/thumbs?path=%2Foutputs%2Fbyok%2F5de0992c_1.png&w=640'
+const THUMB_MP4 = '/api/thumbs?path=%2Foutputs%2Fbyok%2Fv_1.mp4&w=640'
+const videoRun = () => makeRun({ block_results: [block(0, 'textToVideo', 'Text to Video', {
+  video: { kind: 'video', value: { kind: 'video-ref', local: '/outputs/byok/v_1.mp4', url: 'https://cdn/v', meta: { ...META, model: 'seedance-2' } } },
+})] })
 const tile = () => screen.getByRole('group', { name: NAME })
 const panel = () => screen.getByTestId('artifact-panel')
 
 describe('ArtifactTile media', () => {
   it('shows only the generated image: no badges, details, delete or title row', () => {
     render(wrap(<ArtifactTile run={makeRun()} />))
-    expect(screen.getByRole('img', { name: NAME })).toHaveAttribute('src', '/outputs/byok/5de0992c_1.png')
+    expect(screen.getByRole('img', { name: NAME })).toHaveAttribute('src', THUMB_PNG)
     for (const gone of ['Image Loader', 'Image to Image', 'Image Viewer', 'Details', 'View structured output']) {
       expect(screen.queryByText(gone)).toBeNull()
     }
@@ -92,22 +97,59 @@ describe('ArtifactTile media', () => {
     expect(onAspect).toHaveBeenCalledWith(0.75)
   })
 
-  it('shows a video with a video mark, playing muted while the panel is open', async () => {
+  it('shows the image thumbnail, and the original when the thumbnail fails', () => {
+    render(wrap(<ArtifactTile run={makeRun()} />))
+    const img = screen.getByRole('img', { name: NAME })
+    expect(img).toHaveAttribute('loading', 'lazy')
+    fireEvent.error(img)
+    expect(screen.getByRole('img', { name: NAME })).toHaveAttribute('src', '/outputs/byok/5de0992c_1.png')
+  })
+
+  it('shows a video as its thumbnail, loading the video only once the panel opens, then playing muted', async () => {
     const play = vi.fn(() => Promise.resolve())
     const pause = vi.fn()
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(play)
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(pause)
     const user = userEvent.setup()
-    const video = { kind: 'video-ref', local: '/outputs/byok/v_1.mp4', url: 'https://cdn/v', meta: { ...META, model: 'seedance-2' } }
-    const { container } = render(wrap(<ArtifactTile run={makeRun({ block_results: [block(0, 'textToVideo', 'Text to Video', { video: { kind: 'video', value: video } })] })} />))
-    const el = container.querySelector('video')!
-    expect(el.getAttribute('src')).toContain('/outputs/byok/v_1.mp4')
-    expect(el.muted).toBe(true)
+    const onAspect = vi.fn()
+    const { container } = render(wrap(<ArtifactTile run={videoRun()} onAspect={onAspect} />))
+    expect(container.querySelector('video')).toBeNull()
+    const poster = screen.getByRole('img', { name: NAME })
+    expect(poster).toHaveAttribute('src', THUMB_MP4)
+    Object.defineProperty(poster, 'naturalWidth', { value: 640 })
+    Object.defineProperty(poster, 'naturalHeight', { value: 360 })
+    fireEvent.load(poster)
+    expect(onAspect).toHaveBeenCalledWith(640 / 360)
     expect(screen.getByText('Video')).toBeInTheDocument()
+
     await user.hover(tile())
+    const el = container.querySelector('video')!
+    expect(el.getAttribute('src')).toBe('/outputs/byok/v_1.mp4')
+    expect(el.getAttribute('poster')).toBe(THUMB_MP4)
+    expect(el.muted).toBe(true)
     expect(play).toHaveBeenCalled()
+    Object.defineProperty(el, 'duration', { value: 65 })
+    fireEvent.loadedMetadata(el)
+    expect(screen.getByText('1:05')).toBeInTheDocument()
+
     await user.unhover(tile())
     expect(pause).toHaveBeenCalled()
+    // Kept, so hovering again is instant.
+    expect(container.querySelector('video')).not.toBeNull()
+  })
+
+  it('falls back to the video itself when its thumbnail fails', () => {
+    const { container } = render(wrap(<ArtifactTile run={videoRun()} />))
+    fireEvent.error(screen.getByRole('img', { name: NAME }))
+    const el = container.querySelector('video')!
+    expect(el.getAttribute('src')).toBe('/outputs/byok/v_1.mp4#t=0.1')
+    expect(el.getAttribute('preload')).toBe('metadata')
+  })
+
+  it('shows a remote-only video directly (no thumbnail)', () => {
+    const remote = { kind: 'video-ref', url: 'https://cdn/v.mp4', meta: META }
+    const { container } = render(wrap(<ArtifactTile run={makeRun({ block_results: [block(0, 'textToVideo', 'Text to Video', { video: { kind: 'video', value: remote } })] })} />))
+    expect(container.querySelector('video')!.getAttribute('src')).toBe('https://cdn/v.mp4#t=0.1')
   })
 
   it('shows a compact neutral tile with the run name for audio and runs without visual output', () => {
@@ -141,7 +183,7 @@ describe('ArtifactTile media', () => {
         block(2, 'videoViewer', 'Video Viewer', {}, 'error'),
       ],
     })} />))
-    expect(screen.getByRole('img', { name: NAME })).toHaveAttribute('src', '/outputs/byok/5de0992c_1.png')
+    expect(screen.getByRole('img', { name: NAME })).toHaveAttribute('src', THUMB_PNG)
     expect(screen.getByText('Partial')).toBeInTheDocument()
     expect(screen.queryByTestId('artifact-placeholder')).toBeNull()
     await user.hover(tile())
