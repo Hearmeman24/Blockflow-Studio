@@ -43,6 +43,11 @@ const SIZE_CLASSES: Record<NodeSize, { width: string; reducedMinHeight: string; 
 /** A media loader whose fullest section shows at most this many items takes the md width (never wider than declared). */
 const MEDIA_NARROW_MAX_ITEMS = 2
 const NARROW_SIZE: Record<NodeSize, NodeSize> = { sm: 'sm', md: 'md', lg: 'md', huge: 'md' }
+/** `growWidth` blocks: at least the declared width, as wide as the content, never past this. */
+const GROW_WIDTH: Record<NodeSize, string> = {
+  sm: 'min-w-[280px] w-max max-w-[1600px]', md: 'min-w-[360px] w-max max-w-[1600px]',
+  lg: 'min-w-[440px] w-max max-w-[1600px]', huge: 'min-w-[540px] w-max max-w-[1600px]',
+}
 
 interface BlockCardProps {
   block: PipelineBlock
@@ -144,7 +149,7 @@ export function BlockCard({ block, displayNumber }: BlockCardProps) {
   const statusNote = isDisabled ? null : blockStatusDisplay(status, state?.statusMessage).note
   const sizeClass = SIZE_CLASSES[def.size]
   const narrow = mediaItemCount !== null && mediaItemCount <= MEDIA_NARROW_MAX_ITEMS
-  const width = SIZE_CLASSES[narrow ? NARROW_SIZE[def.size] : def.size].width
+  const width = def.growWidth ? GROW_WIDTH[def.size] : SIZE_CLASSES[narrow ? NARROW_SIZE[def.size] : def.size].width
   const role = blockRole(def)
   const borderColor = blockRoleStyle(role).border
   const displayLabel = block.label || def.label
