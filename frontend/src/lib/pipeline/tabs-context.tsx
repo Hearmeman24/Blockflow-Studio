@@ -39,10 +39,12 @@ export interface TabActions {
   hasHitlBlocks: () => boolean
 }
 
-/** Live runtime info pushed up from each PipelineProvider for the job manager. */
+/** Live runtime info pushed up from each PipelineProvider for the status pill. */
 export interface TabRuntimeInfo {
-  runningBlockLabel?: string
-  statusMessage?: string
+  /** The block the pill names: the running one, or the one a failed run stopped on. */
+  blockLabel?: string
+  /** The block's live detail: its status message, or its error. */
+  blockDetail?: string
 }
 
 interface PipelineTabsContextValue {
@@ -382,7 +384,7 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
   const setTabRuntimeInfo = useCallback((tabId: string, info: TabRuntimeInfo) => {
     setTabRuntimeInfos((prev) => {
       const existing = prev[tabId]
-      if (existing?.runningBlockLabel === info.runningBlockLabel && existing?.statusMessage === info.statusMessage) return prev
+      if (existing?.blockLabel === info.blockLabel && existing?.blockDetail === info.blockDetail) return prev
       return { ...prev, [tabId]: info }
     })
   }, [])
