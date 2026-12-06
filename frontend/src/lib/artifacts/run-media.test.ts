@@ -431,6 +431,15 @@ describe('runSent', () => {
     expect(runSent(r)?.prompt).toBe('Written by the Prompt Writer')
   })
 
+  it('reads the output it is asked for, by its URL, and the first one otherwise', () => {
+    const clip = (name: string, strength: number) => ({ kind: 'video-ref', local: `/outputs/${name}.mp4`,
+      meta: { sent: { ...SENT, loras: [{ name: 'hmgirl', strength }] } } })
+    const r = run([block(0, 'vllmOmniH3LoraAb', 'A/B', { video: { kind: 'video', value: [clip('a', 0.5), clip('b', 1)] } })])
+    expect(runSent(r, undefined, '/outputs/b.mp4').loras).toEqual([{ name: 'hmgirl', strength: 1 }])
+    expect(runSent(r).loras).toEqual([{ name: 'hmgirl', strength: 0.5 }])
+    expect(runSent(r, undefined, '/outputs/missing.mp4').loras).toEqual([{ name: 'hmgirl', strength: 0.5 }])
+  })
+
   it('falls back to the snapshot for runs saved before outputs said what they sent', () => {
     expect(runSent(BYOK)).toEqual({
       model: 'seedream-5-flash', prompt: runPrompt(BYOK), settings: runSettings(BYOK), loras: [], references: runReferences(BYOK),
