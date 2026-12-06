@@ -47,11 +47,13 @@ function detailSegments(state: PillState, info: TabRuntimeInfo | undefined): str
 /**
  * The floating run-status pill, mounted once by the app shell so it floats
  * over every route. While at least one pipeline or MCP job runs it is a small
- * pill plastered top right. Without any hover it reads the state (checking,
- * running, finished, blocked, stopped) and, while a block runs or a run
- * stopped on one, that block and its live status. Hovering, focusing or
- * clicking it that pins it slides a card open below with one row per running
- * pipeline and per running MCP job.
+ * pill plastered top right, below the nav bar (top-16) and beside the
+ * credits panel (right-72 from xl up, where that panel moves beside the nav
+ * bar; below xl it sits under the credits panel at right-4 top-16). Without
+ * any hover it reads the state (checking, running, finished, blocked,
+ * stopped) and, while a block runs or a run stopped on one, that block and
+ * its live status. Hovering, focusing or clicking it that pins it slides a
+ * card open below with one row per running pipeline and per running MCP job.
  */
 export function JobManager() {
   const {
@@ -129,7 +131,7 @@ export function JobManager() {
 
   return (
     <div
-      className="fixed top-3 right-24 z-50"
+      className="fixed right-4 top-16 z-40 xl:top-4 xl:right-72"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
@@ -141,7 +143,7 @@ export function JobManager() {
         aria-expanded={open}
         aria-controls={detailsId}
         onClick={() => setPinned((prev) => !prev)}
-        className="flex max-w-80 items-center gap-1.5 rounded-md border border-border/70 bg-card/80 px-2 py-1 text-2xs font-medium text-foreground shadow-sm backdrop-blur hover:bg-accent/70 transition-colors"
+        className="flex max-w-64 items-center gap-1.5 rounded-md border border-border/70 bg-card/80 px-2 py-1 text-2xs font-medium text-foreground shadow-sm backdrop-blur hover:bg-accent/70 transition-colors"
         title="Show progress of running pipelines and MCP jobs"
       >
         {stateGlyph(activeView?.state ?? 'running')}

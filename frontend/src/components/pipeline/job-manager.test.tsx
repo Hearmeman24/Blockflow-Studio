@@ -1,10 +1,10 @@
 /**
- * The floating run-status pill. While at least one pipeline runs it is a small
- * pill plastered top right next to the canvas Recenter button. Without any
- * hover it reads, at a glance: the pipeline state (checking/running/finished/
- * blocked/stopped) and, while a block runs or a run stopped on one, that
- * block and its live status. Hovering, focusing or clicking it that pins it
- * slides a card open below with one row per running pipeline.
+ * The floating run-status pill. While at least one pipeline or MCP job runs
+ * it is a small pill plastered top right. Without any hover it reads, at a
+ * glance: the pipeline state (checking/running/finished/blocked/stopped) and,
+ * while a block runs or a run stopped on one, that block and its live status.
+ * Hovering, focusing or clicking it that pins it slides a card open below
+ * with one row per running pipeline and per running MCP job.
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, within } from '@testing-library/react'
