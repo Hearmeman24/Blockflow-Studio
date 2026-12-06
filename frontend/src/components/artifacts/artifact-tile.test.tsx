@@ -110,6 +110,18 @@ describe('ArtifactTile media', () => {
     expect(pause).toHaveBeenCalled()
   })
 
+  it('marks a run whose output says it was a test with the test label', () => {
+    const sent = { model: 'H3', prompt: 'p', settings: [], loras: [], references: [], test: { label: 'LoRA test', description: 'd' } }
+    const video = { kind: 'video-ref', local: '/outputs/a.mp4', meta: { sent } }
+    render(wrap(<ArtifactTile run={makeRun({ block_results: [block(0, 'vllmOmniH3LoraAb', 'A/B', { video: { kind: 'video', value: [video] } })] })} />))
+    expect(screen.getByText('LoRA test')).toBeInTheDocument()
+  })
+
+  it('has no test mark for an ordinary run', () => {
+    render(wrap(<ArtifactTile run={makeRun()} />))
+    expect(screen.queryByText('LoRA test')).toBeNull()
+  })
+
   it('shows a compact neutral tile with the run name for audio and runs without visual output', () => {
     const { rerender } = render(wrap(<ArtifactTile run={makeRun({ block_results: [block(0, 'a', 'Audio', { audio: { kind: 'audio', value: { kind: 'audio-ref', local: '/outputs/s.mp3' } } })] })} />))
     expect(screen.getByTestId('artifact-placeholder')).toHaveTextContent(NAME)
