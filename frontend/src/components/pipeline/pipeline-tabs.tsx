@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { Plus, X, Play, Square, Loader2, Check, FastForward, Repeat } from 'lucide-react'
+import { Plus, X, Play, Square, Loader2, Check, FastForward, Repeat, SquarePen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BlockLayoutProvider, useBlockLayout } from '@/lib/pipeline/block-layout-context'
 import { PipelineProvider } from '@/lib/pipeline/pipeline-context'
@@ -31,6 +31,7 @@ function PipelineTabsContent() {
     runActivePipeline,
     continueActivePipeline,
     cancelActivePipeline,
+    stopActivePipeline,
     loopingTabs,
     loopIterations,
     startLoop,
@@ -129,14 +130,23 @@ function PipelineTabsContent() {
           </div>
 
           {isActiveRunning ? (
-            <Button
-              onClick={() => cancelActivePipeline()}
-              className="h-8 px-5 rounded-full bg-red-600 hover:bg-red-700 text-white text-sm font-medium gap-1.5"
-            >
-              <Square className="size-3.5 fill-current" />
-              {isActiveChecking && 'Checking… '}
-              {isActiveLooping ? `Stop Loop (${activeLoopIteration})` : isActiveChecking ? 'Stop' : 'Stop Pipeline'}
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                onClick={() => stopActivePipeline()}
+                className="h-8 px-5 rounded-full bg-orange-600 hover:bg-orange-700 text-white text-sm font-medium gap-1.5"
+                title="Stop after the current block: finished generations are saved"
+              >
+                {isActiveChecking ? `Checking… Stop${isActiveLooping ? ` Loop (${activeLoopIteration})` : ''}` : isActiveLooping ? `Stop Loop (${activeLoopIteration})` : 'Stop & Save'}
+              </Button>
+              <Button
+                onClick={() => cancelActivePipeline()}
+                className="h-8 px-5 rounded-full bg-red-600 hover:bg-red-700 text-white text-sm font-medium gap-1.5"
+                title="Cancel now: the run is discarded, unfinished generations are lost"
+              >
+                <Square className="size-3.5 fill-current" />
+                Cancel
+              </Button>
+            </div>
           ) : isActiveLooping ? (
             <Button
               onClick={() => stopLoop()}

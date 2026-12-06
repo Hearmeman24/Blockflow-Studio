@@ -14,18 +14,21 @@ export interface RunSummary {
   partialFailure: boolean
   /** Blocks that completed in this run, plus those a Continue run carried over. */
   completedExecutions: number
-  /** The run was cancelled. */
+  /** The run was cancelled: the user chose to discard it. */
   cancelled: boolean
+  /** The run was stopped gracefully: no new block starts, and finished
+   *  generations are kept and saved. */
+  stopping: boolean
 }
 
 /**
  * Failed when an error occurred and nothing completed; partial when an error
- * occurred after something completed, or on a partial failure or a cancel;
- * completed otherwise.
+ * occurred after something completed, or on a partial failure, a stop or a
+ * cancel; completed otherwise.
  */
 export function deriveRunStatus(summary: RunSummary): RunStatus {
   if (summary.errored) return summary.completedExecutions === 0 ? 'failed' : 'partial'
-  if (summary.partialFailure || summary.cancelled) return 'partial'
+  if (summary.partialFailure || summary.cancelled || summary.stopping) return 'partial'
   return 'completed'
 }
 
@@ -49,7 +52,8 @@ export function savedBlockStatus(status: BlockStatus | undefined): SavedBlockSta
   }
 }
 
-/** A cancelled run is kept only for a generation it finished itself: that output was paid for. */
-export function shouldSaveRun(end: { cancelled: boolean; generatedThisRun: boolean }): boolean {
-  return !end.cancelled || end.generatedThisRun
+/** A cancelled or stopped run is kept only for a generation it finished itself: that output was paid for. */
+export function shouldSaveRun(end: { cancelled: boolean; stopping: boolean; generatedThisRun: boolean }): boolean {
+  if (!end.cancelled && !end.stopping) return true
+  return end.generatedThisRun
 }

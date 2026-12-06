@@ -67,7 +67,8 @@ describe('the Run button', () => {
     const stop = await screen.findByRole('button', { name: 'Checking… Stop' })
     expect(button('Run Pipeline')).toBeNull()
     expect(button('Loop')).toBeNull()
-    expect(button('Stop Pipeline')).toBeNull()
+    expect(button('Stop & Save')).toBeNull()
+    expect(button('Cancel')).toBeInTheDocument()
 
     await user.click(stop)
     expect(await screen.findByRole('button', { name: 'Run Pipeline' })).toBeInTheDocument()
@@ -75,13 +76,14 @@ describe('the Run button', () => {
     expect(execute).not.toHaveBeenCalled()
   })
 
-  it('becomes Stop Pipeline once the checks pass', async () => {
+  it('becomes Stop & Save and Cancel once the checks pass', async () => {
     const user = userEvent.setup()
     render(<PipelineTabsProvider><PipelineTabs /></PipelineTabsProvider>)
     await user.click(await screen.findByRole('button', { name: 'Run Pipeline' }))
     await screen.findByRole('button', { name: 'Checking… Stop' })
     await act(async () => { answers[0]([]) })
-    expect(await screen.findByRole('button', { name: 'Stop Pipeline' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Stop & Save' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
     expect(button(/Checking/)).toBeNull()
     expect(execute).toHaveBeenCalledTimes(1)
     await act(async () => { finishBlock() })

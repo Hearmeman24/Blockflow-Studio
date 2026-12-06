@@ -12,6 +12,7 @@ const summary = (over: Partial<RunSummary> = {}): RunSummary => ({
   partialFailure: false,
   completedExecutions: 1,
   cancelled: false,
+  stopping: false,
   ...over,
 })
 
@@ -37,11 +38,16 @@ describe('deriveRunStatus', () => {
     expect(deriveRunStatus(summary({ partialFailure: true, cancelled: true, completedExecutions: 0 }))).toBe('partial')
   })
 
-  it('an error decides before a partial failure or a cancel', () => {
+  it('is partial on a stop without an error', () => {
+    expect(deriveRunStatus(summary({ stopping: true }))).toBe('partial')
+    expect(deriveRunStatus(summary({ stopping: true, completedExecutions: 0 }))).toBe('partial')
+  })
+
+  it('an error decides before a partial failure, a stop or a cancel', () => {
     for (const partialFailure of [false, true]) {
-      for (const cancelled of [false, true]) {
-        expect(deriveRunStatus(summary({ errored: true, completedExecutions: 0, partialFailure, cancelled }))).toBe('failed')
-        expect(deriveRunStatus(summary({ errored: true, completedExecutions: 2, partialFailure, cancelled }))).toBe('partial')
+      for (const ending of [{ cancelled: false, stopping: false }, { cancelled: true, stopping: false }, { cancelled: false, stopping: true }]) {
+        expect(deriveRunStatus(summary({ errored: true, completedExecutions: 0, partialFailure, ...ending }))).toBe('failed')
+        expect(deriveRunStatus(summary({ errored: true, completedExecutions: 2, partialFailure, ...ending }))).toBe('partial')
       }
     }
   })
@@ -49,9 +55,9 @@ describe('deriveRunStatus', () => {
   it('every combination gives a saved run status', () => {
     for (const errored of [false, true]) {
       for (const partialFailure of [false, true]) {
-        for (const cancelled of [false, true]) {
+        for (const ending of [{ cancelled: false, stopping: false }, { cancelled: true, stopping: false }, { cancelled: false, stopping: true }]) {
           for (const completedExecutions of [0, 1]) {
-            expect(RUN_STATUSES).toContain(deriveRunStatus({ errored, partialFailure, cancelled, completedExecutions }))
+            expect(RUN_STATUSES).toContain(deriveRunStatus({ errored, partialFailure, completedExecutions, ...ending }))
           }
         }
       }
@@ -75,13 +81,15 @@ describe('savedBlockStatus', () => {
 })
 
 describe('shouldSaveRun', () => {
-  it('saves every run that was not cancelled', () => {
-    expect(shouldSaveRun({ cancelled: false, generatedThisRun: false })).toBe(true)
-    expect(shouldSaveRun({ cancelled: false, generatedThisRun: true })).toBe(true)
+  it('saves every run that was neither cancelled nor stopped', () => {
+    expect(shouldSaveRun({ cancelled: false, stopping: false, generatedThisRun: false })).toBe(true)
+    expect(shouldSaveRun({ cancelled: false, stopping: false, generatedThisRun: true })).toBe(true)
   })
 
-  it('saves a cancelled run only when it finished a generation itself', () => {
-    expect(shouldSaveRun({ cancelled: true, generatedThisRun: false })).toBe(false)
-    expect(shouldSaveRun({ cancelled: true, generatedThisRun: true })).toBe(true)
+  it('saves a cancelled or stopped run only when it finished a generation itself', () => {
+    expect(shouldSaveRun({ cancelled: true, stopping: false, generatedThisRun: false })).toBe(false)
+    expect(shouldSaveRun({ cancelled: true, stopping: false, generatedThisRun: true })).toBe(true)
+    expect(shouldSaveRun({ cancelled: false, stopping: true, generatedThisRun: false })).toBe(false)
+    expect(shouldSaveRun({ cancelled: false, stopping: true, generatedThisRun: true })).toBe(true)
   })
 })

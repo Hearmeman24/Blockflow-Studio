@@ -14,6 +14,7 @@ import {
 const controller = new AbortController()
 const running = (runId = 1, blockId: string | null = null): RunPhase => ({ kind: 'running', runId, controller, blockId })
 const cancelling = (runId = 1): RunPhase => ({ kind: 'cancelling', runId })
+const stopping = (runId = 1): RunPhase => ({ kind: 'stopping', runId })
 const resuming = (blockIds: string[] = ['gen'], blockId: string | null = 'gen'): RunPhase => ({ kind: 'resuming', blockIds, blockId })
 const idle = (lastOutcome: Extract<RunPhase, { kind: 'idle' }>['lastOutcome'] = null): RunPhase => ({ kind: 'idle', lastOutcome })
 
@@ -31,8 +32,9 @@ describe('transitionRun', () => {
     expect(transitionRun(s, start(2))).toBe(s)
   })
 
-  test('a new run may start while a cancelled run is still unwinding', () => {
+  test('a new run may start while a cancelled or stopping run is still unwinding', () => {
     expect(transitionRun(cancelling(1), start(2))).toEqual(running(2, null))
+    expect(transitionRun(stopping(1), start(2))).toEqual(running(2, null))
   })
 
   test('blockStarted moves the running block, only for the current run', () => {
@@ -52,13 +54,29 @@ describe('transitionRun', () => {
     expect(transitionRun(c, { type: 'cancel' })).toBe(c)
   })
 
+  test('stop: a run goes to stopping, a resume ends cancelled, idle and stopping stay', () => {
+    expect(transitionRun(running(3, 'a'), { type: 'stop' })).toEqual(stopping(3))
+    expect(transitionRun(resuming(), { type: 'stop' })).toEqual(idle('cancelled'))
+    const i = idle('completed')
+    expect(transitionRun(i, { type: 'stop' })).toBe(i)
+    const s = stopping(3)
+    expect(transitionRun(s, { type: 'stop' })).toBe(s)
+  })
+
+  test('a stopping run may still be cancelled; a cancelling run may not stop', () => {
+    expect(transitionRun(stopping(3), { type: 'cancel' })).toEqual(cancelling(3))
+    const c = cancelling(3)
+    expect(transitionRun(c, { type: 'stop' })).toBe(c)
+  })
+
   test('finished ends the current run with its outcome', () => {
     expect(transitionRun(running(4), { type: 'finished', runId: 4, outcome: 'completed' })).toEqual(idle('completed'))
     expect(transitionRun(running(4), { type: 'finished', runId: 4, outcome: 'failed' })).toEqual(idle('failed'))
   })
 
-  test('a cancelled run that finishes unwinding ends cancelled whatever it reports', () => {
+  test('a cancelled or stopping run that finishes unwinding ends cancelled whatever it reports', () => {
     expect(transitionRun(cancelling(4), { type: 'finished', runId: 4, outcome: 'completed' })).toEqual(idle('cancelled'))
+    expect(transitionRun(stopping(4), { type: 'finished', runId: 4, outcome: 'completed' })).toEqual(idle('cancelled'))
   })
 
   test('an older run finishing never touches a newer run, a resume or idle', () => {
@@ -98,10 +116,11 @@ describe('checking: preflights run before the run starts', () => {
     expect(transitionRun(checking(3, 'failed'), passed(3))).toEqual(running(3, null))
   })
 
-  test('refused and cancel go back to how the last run ended', () => {
+  test('refused, cancel and stop go back to how the last run ended', () => {
     for (const outcome of outcomes) {
       expect(transitionRun(checking(3, outcome), refused(3))).toEqual(idle(outcome))
       expect(transitionRun(checking(3, outcome), { type: 'cancel' })).toEqual(idle(outcome))
+      expect(transitionRun(checking(3, outcome), { type: 'stop' })).toEqual(idle(outcome))
     }
   })
 
@@ -118,7 +137,7 @@ describe('checking: preflights run before the run starts', () => {
   })
 
   test('a late passed or refused changes no other phase, whatever run it names', () => {
-    for (const phase of [idle(), idle('completed'), running(3, 'a'), cancelling(3), resuming()]) {
+    for (const phase of [idle(), idle('completed'), running(3, 'a'), cancelling(3), stopping(3), resuming()]) {
       for (const runId of [2, 3]) {
         expect(transitionRun(phase, passed(runId))).toBe(phase)
         expect(transitionRun(phase, refused(runId))).toBe(phase)
@@ -139,13 +158,14 @@ describe('checking: preflights run before the run starts', () => {
 })
 
 describe('derived views', () => {
-  test('canStartRun is true only when idle or a cancelled run is unwinding', () => {
-    expect([idle(), running(), cancelling(), resuming()].map(canStartRun)).toEqual([true, false, true, false])
+  test('canStartRun is true only when idle, or a cancelled or stopping run is unwinding', () => {
+    expect([idle(), running(), cancelling(), stopping(), resuming()].map(canStartRun)).toEqual([true, false, true, true, false])
   })
 
-  test('isCurrentRun matches a running or cancelling run by id', () => {
+  test('isCurrentRun matches a running, cancelling or stopping run by id', () => {
     expect(isCurrentRun(running(2), 2)).toBe(true)
     expect(isCurrentRun(cancelling(2), 2)).toBe(true)
+    expect(isCurrentRun(stopping(2), 2)).toBe(true)
     expect(isCurrentRun(running(3), 2)).toBe(false)
     expect(isCurrentRun(idle(), 2)).toBe(false)
     expect(isCurrentRun(resuming(), 2)).toBe(false)
@@ -155,10 +175,11 @@ describe('derived views', () => {
     expect(runtimeOf(idle('completed'))).toEqual({ isRunning: false, runningBlockId: null })
     expect(runtimeOf(running(1, 'b'))).toEqual({ isRunning: true, runningBlockId: 'b' })
     expect(runtimeOf(cancelling())).toEqual({ isRunning: false, runningBlockId: null })
+    expect(runtimeOf(stopping())).toEqual({ isRunning: false, runningBlockId: null })
     expect(runtimeOf(resuming(['g'], 'g'))).toEqual({ isRunning: true, runningBlockId: 'g' })
   })
 
-  test('tabRunOf: running and resuming show running, a finished run shows done, cancelling shows idle', () => {
+  test('tabRunOf: running and resuming show running, a finished run shows done, cancelling and stopping show idle', () => {
     expect(tabRunOf(idle())).toEqual({ state: 'idle', outcome: null })
     expect(tabRunOf(idle('completed'))).toEqual({ state: 'done', outcome: 'completed' })
     expect(tabRunOf(idle('failed'))).toEqual({ state: 'done', outcome: 'failed' })
@@ -167,6 +188,7 @@ describe('derived views', () => {
     expect(tabRunOf(running())).toEqual({ state: 'running', outcome: null })
     expect(tabRunOf(resuming())).toEqual({ state: 'running', outcome: null })
     expect(tabRunOf(cancelling())).toEqual({ state: 'idle', outcome: 'cancelled' })
+    expect(tabRunOf(stopping())).toEqual({ state: 'idle', outcome: 'cancelled', stopped: true })
   })
 
   test('initialRunPhase: a recovered running runtime resumes the blocks with pending jobs', () => {

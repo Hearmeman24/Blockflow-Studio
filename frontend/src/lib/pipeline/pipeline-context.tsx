@@ -536,6 +536,9 @@ interface PipelineContextValue {
   /** `hadError` is also true when the run did not start: something blocks it, or its checks were stopped. */
   runPipeline: (opts?: { continueFromExisting?: boolean }) => Promise<{ hadError: boolean }>
   cancelPipeline: () => void
+  /** Stop gracefully: no new block starts, in-flight blocks finish, and the
+   *  run is saved with every finished generation. */
+  stopPipeline: () => void
   /** Whether any block has completed outputs from a previous run (enables "Continue" mode). */
   hasCompletedBlocks: boolean
   isRunning: boolean
@@ -714,8 +717,13 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     setRunPhase(next)
     persistRuntimeSnapshot(blockStatesRef.current, next)
     const before = tabRunOf(prev)
-    const after = tabRunOf(next)
-    if (before.state !== after.state || before.outcome !== after.outcome || before.checking !== after.checking) {
+    let after = tabRunOf(next)
+    // Finishing a stopped run publishes a cancelled outcome; it must carry the
+    // stopped flag too, or the loop reads it as a real cancel and turns off.
+    if (prev.kind === 'stopping' && next.kind === 'idle' && next.lastOutcome === 'cancelled') {
+      after = { ...after, stopped: true }
+    }
+    if (before.state !== after.state || before.outcome !== after.outcome || before.checking !== after.checking || before.stopped !== after.stopped) {
       publishTabRun(tabId, after)
     }
     return next
@@ -1343,6 +1351,38 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     setTabRuntimeInfo(tabId, {})
   }, [dispatchRun, endLeftoverRunningBlocks, setTabRuntimeInfo, tabId])
 
+  /** Set by `stopPipeline` while a run is running: the chain loop stops
+   *  launching new blocks. Read-only for the cancel path. */
+  const stopRequestedRef = useRef(false)
+
+  /**
+   * Stop gracefully: no new block starts, the blocks already running keep
+   * running (their signal is not aborted), and the run ends saved. A stop
+   * during the checks ends them; a stop during a resume ends it cancelled.
+   */
+  const stopPipeline = useCallback(() => {
+    const phase = runPhaseRef.current
+    if (phase.kind === 'checking') {
+      phase.controller.abort()
+      dispatchRun({ type: 'stop' })
+      return
+    }
+    if (phase.kind === 'resuming') {
+      for (const id of phase.blockIds) abortPoll(id)
+      dispatchRun({ type: 'stop' })
+      endLeftoverRunningBlocks('cancelled')
+      runningInfoRef.current = null
+      setTabRuntimeInfo(tabId, {})
+      return
+    }
+    if (phase.kind !== 'running') return
+    dispatchRun({ type: 'stop' })
+    // The run's own loop reads this and stops launching new blocks; the signal
+    // it gives each block stays open so in-flight work can finish.
+    stopRequestedRef.current = true
+    setTabRuntimeInfo(tabId, {})
+  }, [dispatchRun, endLeftoverRunningBlocks, setTabRuntimeInfo, tabId])
+
   const runPipeline = useCallback(async (opts?: { continueFromExisting?: boolean }): Promise<{ hadError: boolean }> => {
     if (!canStartRun(runPhaseRef.current)) return { hadError: false }
     const problem = startProblem(pipelineRef.current.blocks)
@@ -1355,6 +1395,8 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     const runAbortController = new AbortController()
     // This run's own signal: every cancel check in this run reads it, never shared state.
     const signal = runAbortController.signal
+    // A graceful stop is per run: a new run starts without one.
+    stopRequestedRef.current = false
 
     // Until every preflight has passed, no block runs and nothing the previous
     // run left changes. With no preflight, nothing here waits.
@@ -1641,6 +1683,12 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
 
       for (let idx = 0; idx < chain.length; idx++) {
         if (signal.aborted) break
+        // A graceful stop: no new block starts; the blocks already running
+        // keep their open signal and finish, and the run is saved.
+        if (stopRequestedRef.current) {
+          for (let rest = idx; rest < chain.length; rest++) markSkippedTree(chain[rest])
+          break
+        }
 
         const block = chain[idx]
         if (block.disabled) {
@@ -1751,11 +1799,16 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       // ---- Auto-save run to history ----
       const durationMs = Date.now() - startTime
       const wasCancelled = signal.aborted
+      const wasStopped = !wasCancelled && stopRequestedRef.current
+      // The loop keeps going after a graceful stop: tell the tab bar while the
+      // run unwinds, so the loop is not stopped by the cancelled outcome.
+      if (wasStopped) publishTabRun(tabId, { state: 'idle', outcome: 'cancelled', stopped: true })
       const runStatus = deriveRunStatus({
         errored: hadError,
         partialFailure: hadPartialFailure,
         completedExecutions: completedBlockExecutions,
         cancelled: wasCancelled,
+        stopping: wasStopped,
       })
 
       let globalIdx = 0
@@ -1781,7 +1834,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         if (finishedThisRun.has(block.id) && holdsGeneratedOutput(outputs)) generatedThisRun = true
       }
 
-      if (!shouldSaveRun({ cancelled: wasCancelled, generatedThisRun })) return { hadError }
+      if (!shouldSaveRun({ cancelled: wasCancelled, stopping: wasStopped, generatedThisRun })) return { hadError }
 
       const flowSnapshot = runSnapshot.exportFlow('Pipeline Run')
       const now = new Date()
@@ -1811,8 +1864,9 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         setTabRuntimeInfo(tabId, failed ? { blockLabel: failed.label, blockDetail: failed.error } : {})
       }
       dispatchRun({ type: 'finished', runId, outcome: hadError ? 'failed' : 'completed' })
+
     }
-  }, [dispatchRun, persistRuntimeSnapshot, resolveInputs, setBlockOutput, setBlockStatus, setBlockStatusMessage, setTabRuntimeInfo, tabId])
+  }, [dispatchRun, persistRuntimeSnapshot, publishTabRun, resolveInputs, setBlockOutput, setBlockStatus, setBlockStatusMessage, setTabRuntimeInfo, tabId])
 
   const getAddableTypes = useCallback((atIndex?: number): NodeTypeDef[] => {
     const blocks = pipeline.blocks
@@ -1974,6 +2028,8 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
   useEffect(() => { runPipelineRef.current = runPipeline }, [runPipeline])
   const cancelPipelineRef = useRef(cancelPipeline)
   useEffect(() => { cancelPipelineRef.current = cancelPipeline }, [cancelPipeline])
+  const stopPipelineRef = useRef(stopPipeline)
+  useEffect(() => { stopPipelineRef.current = stopPipeline }, [stopPipeline])
 
   // A tab that unmounts while its run is checked never starts that run.
   useEffect(() => () => {
@@ -1985,6 +2041,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     const actions: TabActions = {
       runPipeline: (opts) => runPipelineRef.current(opts),
       cancelPipeline: () => cancelPipelineRef.current(),
+      stopPipeline: () => stopPipelineRef.current(),
       exportFlowJson,
       importFlowJson,
       hasHitlBlocks: () => [...walkBlocks(pipelineRef.current.blocks)].some((b) => b.type === 'hitl'),
@@ -2034,6 +2091,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         setOutputHint,
         runPipeline,
         cancelPipeline,
+        stopPipeline,
         isRunning,
         runningBlockId,
         setBlockSource,
