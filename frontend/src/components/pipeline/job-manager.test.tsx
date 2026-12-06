@@ -1,9 +1,10 @@
 /**
  * The floating run bubble. A circular button at the bottom right of every
- * route shows only the number of active jobs: pipeline runs in flight and MCP
- * jobs. With none, it stays away. Hovering, keyboard focus or a click opens a
- * card above it with one row per active job and its current status; a row
- * names the pipeline tab or the MCP job, and each active row can be stopped.
+ * route shows the number of active jobs: pipeline runs in flight and MCP
+ * jobs. With none, it stays away. A ring around it reads the current status.
+ * Hovering, keyboard focus or a click opens a card above it with one row per
+ * active job and its current status; a row names the pipeline tab or the MCP
+ * job, and each active row can be stopped.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, act } from '@testing-library/react'
@@ -99,6 +100,35 @@ describe('JobManager bubble', () => {
     expect(el).toBeInTheDocument()
     expect(el?.textContent).toBe('1')
     expect(el).toHaveAttribute('title', expect.stringContaining('1 job active'))
+  })
+
+  it('wears a blue ring while jobs run', () => {
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
+    expect(bubble()?.className).toContain('ring-2')
+    expect(bubble()?.className).toContain('ring-blue-500/60')
+  })
+
+  it('wears a neutral ring while jobs are only queued', () => {
+    mcpState.current = [mcpJob({ status: 'QUEUED' })]
+    setup({ tabs: [{ id: 't1', label: 'One' }] })
+    expect(bubble()?.className).toContain('ring-muted-foreground/40')
+  })
+
+  it('names the current status on the bubble itself', () => {
+    const first = setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
+    expect(bubble()).toHaveAttribute('title', expect.stringContaining('Running'))
+    first.unmount()
+
+    mcpState.current = [mcpJob({ status: 'QUEUED' })]
+    setup({ tabs: [{ id: 't1', label: 'One' }] })
+    expect(bubble()).toHaveAttribute('title', expect.stringContaining('Queued'))
+  })
+
+  it('sits left of and above the very bottom-right corner', () => {
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
+    const wrapper = bubble()!.parentElement
+    expect(wrapper?.className).toContain('bottom-8')
+    expect(wrapper?.className).toContain('right-8')
   })
 
   it('counts pipeline runs and MCP jobs together', () => {

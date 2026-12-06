@@ -41,14 +41,23 @@ function mcpDetail(job: JobSnapshot): string {
   return parts.length > 0 ? parts.join(' · ') : STATUS_WORDS.running
 }
 
+/** The ring colour and the status word the bubble itself reads. */
+function bubbleStatus(running: boolean, queuedOnly: boolean): { ring: string; word: string } {
+  if (running) return { ring: 'ring-2 ring-blue-500/60', word: STATUS_WORDS.running }
+  if (queuedOnly) return { ring: 'ring-2 ring-muted-foreground/40', word: STATUS_WORDS.queued }
+  return { ring: 'ring-1 ring-border/70', word: STATUS_WORDS.running }
+}
+
 /**
  * The floating run bubble, mounted once by the app shell so it floats over
- * every route. A circular button at the bottom right shows only the number of
- * active jobs: pipeline runs in flight and MCP jobs. With none it stays away.
- * Hovering, keyboard focus or a click opens a card above the bubble with one
- * row per active job and its current status; each row can be stopped. The
- * motion is scale/fade from the bubble's own corner, and reduced-motion users
- * get the card without the animation.
+ * every route. A circular button shows the number of active jobs: pipeline
+ * runs in flight and MCP jobs, with a ring around it that reads the current
+ * status (blue while jobs run, neutral while they are only queued). With none
+ * active it stays away. It sits left of and above the bottom-right corner so
+ * it never covers the corner itself. Hovering, keyboard focus or a click opens
+ * a card above the bubble with one row per active job and its current status;
+ * each row can be stopped. The motion is scale/fade from the bubble's own
+ * corner, and reduced-motion users get the card without the animation.
  */
 export function JobManager() {
   const {
@@ -70,6 +79,9 @@ export function JobManager() {
 
   const runningTabs = tabs.filter((tab) => tabRunStates[tab.id] === 'running')
   const count = runningTabs.length + mcpRunning.length
+  const anyRunning = runningTabs.length > 0 || mcpRunning.some((job) => job.status === 'RUNNING')
+  const queuedOnly = !anyRunning && mcpRunning.length > 0
+  const status = bubbleStatus(anyRunning, queuedOnly)
   const mcpLabel = (job: JobSnapshot) => {
     const label = job.request?.label
     return typeof label === 'string' && label.trim() ? label.trim() : job.model || 'MCP job'
@@ -82,7 +94,7 @@ export function JobManager() {
 
   return (
     <div
-      className="fixed bottom-4 right-4 z-40"
+      className="fixed bottom-8 right-8 z-40"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
@@ -151,14 +163,15 @@ export function JobManager() {
         })}
       </div>
 
-      {/* The bubble — a circle showing only the number of active jobs */}
+      {/* The bubble — a circle showing the number of active jobs, with a ring
+          that reads the current status */}
       <button
         type="button"
         aria-expanded={open}
         aria-label={`Active jobs: ${count}`}
-        title={`${count} ${count === 1 ? 'job' : 'jobs'} active — hover for details`}
+        title={`${status.word} — ${count} ${count === 1 ? 'job' : 'jobs'} active, hover for details`}
         onClick={() => setPinned((prev) => !prev)}
-        className="flex size-12 items-center justify-center rounded-full border border-border/70 bg-card/80 text-sm font-semibold text-foreground shadow-lg backdrop-blur transition-transform duration-200 ease-out hover:scale-105 motion-reduce:transition-none motion-reduce:hover:scale-100"
+        className={`flex size-12 items-center justify-center rounded-full border border-border/70 bg-card/80 text-sm font-semibold text-foreground shadow-lg backdrop-blur transition-transform duration-200 ease-out hover:scale-105 motion-reduce:transition-none motion-reduce:hover:scale-100 ${status.ring}`}
       >
         {count}
       </button>
