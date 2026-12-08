@@ -13,7 +13,7 @@ body:
     attributes:
       label: Version
       description: The version from Settings, or `git rev-parse --short HEAD` in your checkout.
-      placeholder: "0.1.0-beta.5 or a commit such as 80c3067"
+      placeholder: "0.1.0-beta.6 or a commit such as 80c3067"
     validations:
       required: true
   - type: dropdown
