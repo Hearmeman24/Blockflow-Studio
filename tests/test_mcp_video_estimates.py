@@ -126,7 +126,7 @@ def test_the_mcp_estimate_is_what_the_budget_reserves_for_every_affected_price(a
             estimate = api.post("/api/generation/estimate", json=payload).json()["estimate"]
             assert estimate["usd_equivalent"] == plan.estimate_usd > studio["usd_equivalent"]
             affected += 1
-    assert affected == 11
+    assert affected == 13
 
 
 @pytest.mark.parametrize("claimed", [None, 0.5, 4, "x"])
