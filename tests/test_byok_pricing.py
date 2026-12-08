@@ -355,3 +355,74 @@ def test_estimate_route_rejects_bad_json(client):
 def test_estimate_route_with_missing_fields_is_null(client):
     body = client.post("/api/generation/estimate", json={"params": {}}).json()
     assert body["estimate"] is None and body["unavailable"]["code"] == "not_priceable_request"
+
+
+# ------------------------------------------------------------------ HappyWan
+#
+# Rows as Kie's public price list gave them on 2026-12-08. Standard bills
+# input video seconds at the output rate; Prime lists a separate input rate
+# (variant ``input_video_seconds``).
+
+_HAPPYWAN_ROWS = [
+    ("happywan/video", "480p", None, 10, "HappyWan, video generation, 480P"),
+    ("happywan/video", "720p", None, 20, "HappyWan, video generation, 720P"),
+    ("happywan/video", "1080p", None, 40, "HappyWan, video generation, 1080P"),
+    ("happywan/video-prime", "480p", None, 13.6, "HappyWan Prime, video generation, 480P output video"),
+    ("happywan/video-prime", "720p", None, 28, "HappyWan Prime, video generation, 720P output video"),
+    ("happywan/video-prime", "1080p", None, 56, "HappyWan Prime, video generation, 1080P output video"),
+    ("happywan/video-prime", "480p", "input_video_seconds", 8.16, "HappyWan Prime, video generation, 480P input video"),
+    ("happywan/video-prime", "720p", "input_video_seconds", 16.8, "HappyWan Prime, video generation, 720P input video"),
+    ("happywan/video-prime", "1080p", "input_video_seconds", 33.6,
+     "HappyWan Prime, video generation, 1080P input video"),
+]
+HAPPYWAN_LEDGER = price_ledger.validate_ledger({
+    "schema_version": 1, "generated_at": "2026-12-08T00:00:00Z",
+    "sources": {"kie_pricing_api": {"url": "https://kie.ai/pricing", "fetched_at": "2026-12-08T00:00:00Z"}},
+    "entries": [{"provider": "kie", "model": m, "resolution": r, "variant": v, "unit": "credits_per_second",
+                 "amount": a, "usd": round(a * 0.005, 6), "source": "kie_pricing_api", "source_row": row}
+                for m, r, v, a, row in _HAPPYWAN_ROWS],
+})
+
+
+@pytest.fixture
+def happywan_prices(monkeypatch):
+    monkeypatch.setattr(pricing, "ledger_provider", lambda: (HAPPYWAN_LEDGER, "bundled"))
+
+
+def test_happywan_cheapest_job(happywan_prices):
+    e = est("kie", "happywan", "text_to_video", {"prompt": "x", "duration": 2, "resolution": "480P"})
+    assert e["amount"] == pytest.approx(20)
+    assert e["usd_equivalent"] == pytest.approx(0.10)
+    assert e["confidence"] == "listed"
+    prime = est("kie", "happywan-prime", "text_to_video", {"prompt": "x", "duration": 2, "resolution": "480P"})
+    assert prime["amount"] == pytest.approx(27.2)
+    assert prime["usd_equivalent"] == pytest.approx(0.136)
+
+
+def test_happywan_input_video_seconds_are_billed_at_the_output_rate(happywan_prices):
+    refs = [{"kind": "video", "url": "https://x.test/a.mp4", "duration_s": 4}]
+    e = est("kie", "happywan", "omni_reference_to_video", {"prompt": "x", "duration": 5, "resolution": "720P"}, refs)
+    assert e["amount"] == pytest.approx(20 * 9)
+    assert e["confidence"] == "listed"
+
+
+def test_happywan_prime_bills_input_video_at_its_own_rate(happywan_prices):
+    refs = [{"kind": "video", "url": "https://x.test/a.mp4", "duration_s": 4}]
+    e = est("kie", "happywan-prime", "omni_reference_to_video",
+            {"prompt": "x", "duration": 5, "resolution": "720P"}, refs)
+    assert e["amount"] == pytest.approx(28 * 5 + 16.8 * 4)
+    assert e["confidence"] == "listed"
+    assert "input video" in e["basis"]
+
+
+def test_happywan_prime_unknown_input_length_is_a_partial_lower_bound(happywan_prices):
+    refs = [{"kind": "video", "url": "https://x.test/a.mp4"}]
+    e = est("kie", "happywan-prime", "omni_reference_to_video",
+            {"prompt": "x", "duration": 5, "resolution": "1080P"}, refs)
+    assert e["confidence"] == "partial"
+    assert e["amount"] == pytest.approx(56 * 5)
+    assert "at least" in e["basis"]
+
+
+def test_happywan_auto_duration_cannot_be_priced(happywan_prices):
+    assert est("kie", "happywan", "text_to_video", {"prompt": "x", "duration": -1}) is None

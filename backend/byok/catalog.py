@@ -315,6 +315,44 @@ def _kie_wan(model: str) -> ProviderOffering:
 
 
 # ---------------------------------------------------------------------------
+# HappyWan (Kie only): docs.kie.ai/market/happywan/video and kie.ai/happywan,
+# read 2026-12-08. Both tiers take the same input schema.
+# ---------------------------------------------------------------------------
+
+
+def _kie_happywan(model: str) -> ProviderOffering:
+    image = MediaLimit("image", 50, formats=("jpeg", "jpg", "png", "bmp", "webp", "heic", "heif", "tiff", "gif"),
+                       max_size_bytes=30 * MB, min_side_px=240, max_side_px=8000, min_aspect=1 / 8, max_aspect=8)
+    # Each clip 2-45 s and at most 45 s per kind; Kie's 90 s cap on reference video plus output can
+    # therefore never be reached (45 s output at most).
+    media = (
+        image,
+        MediaLimit("video", 10, formats=("mp4", "mov"), max_size_bytes=100 * MB, min_duration_s=2,
+                   max_duration_s=45, max_total_duration_s=45, min_side_px=240, max_side_px=4096),
+        MediaLimit("audio", 10, formats=("wav", "mp3"), max_size_bytes=15 * MB, min_duration_s=2,
+                   max_duration_s=45, max_total_duration_s=45),
+    )
+    settings = (_bool("audio", "Generate audio", True, "Include an audio track in the output."), KIE_NSFW_CHECKER)
+    common = dict(ids=ProviderModelId(model), duration=DurationSpec(2, 45, 5, auto_value=-1),
+                  resolutions=ChoiceSpec(("480P", "720P", "1080P"), "1080P"),
+                  aspect_ratios=ChoiceSpec(("adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"), "adaptive"),
+                  settings=settings)
+    return ProviderOffering(
+        provider="kie",
+        offered=True,
+        modes=(
+            ModeSpec(mode="text_to_video", supported=True, prompt=PromptSpec("required", 20000), **common),
+            ModeSpec(mode="image_to_video", supported=True, prompt=PromptSpec("optional", 20000),
+                     media=(replace(image, max_count=2),),
+                     frames=FrameSpec(first_frame_required=True, last_frame_allowed=True),
+                     mixed_media_allowed=False, **common),
+            ModeSpec(mode="omni_reference_to_video", supported=True, prompt=PromptSpec("optional", 20000),
+                     media=media, min_total_references=1, audio_only_allowed=True, **common),
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
 # Image models
 # ---------------------------------------------------------------------------
 
@@ -516,6 +554,9 @@ CATALOG: tuple[ModelEntry, ...] = (
     ModelEntry("wan-3.0", "Wan 3.0", "video", True, (_kie_wan("wan/3-0-video"), _absent("piapi"))),
     ModelEntry("wan-3.0-prime", "Wan 3.0 Prime", "video", True, (_kie_wan("wan/3-0-video-prime"), _absent("piapi")),
                fast=True),
+    ModelEntry("happywan", "HappyWan", "video", True, (_kie_happywan("happywan/video"), _absent("piapi"))),
+    ModelEntry("happywan-prime", "HappyWan Prime", "video", True,
+               (_kie_happywan("happywan/video-prime"), _absent("piapi"))),
     ModelEntry("seedream-5-pro", "Seedream 5 Pro", "image", True, (_kie_seedream("5-pro"), _piapi_seedream("pro"))),
     ModelEntry("seedream-5-flash", "Seedream 5 Flash", "image", True, (_kie_seedream("5-flash"), _absent("piapi"))),
     ModelEntry("seedream-5-lite", "Seedream 5 Lite", "image", True, (_absent("kie"), _piapi_seedream("lite"))),
@@ -556,6 +597,9 @@ MENTIONS: dict[tuple[str, str, str], MentionSpec] = {
     ("kie", "kling-4.0-flash", "image_to_video"): _KIE_KLING_FRAMES,
     ("kie", "wan-3.0", "omni_reference_to_video"): _KIE_WAN_OMNI,
     ("kie", "wan-3.0-prime", "omni_reference_to_video"): _KIE_WAN_OMNI,
+    # "Refer to reference media in array order as Image1, Image2 ..., Video1, Video2 ... and Audio1, Audio2 ..."
+    ("kie", "happywan", "omni_reference_to_video"): _KIE_WAN_OMNI,
+    ("kie", "happywan-prime", "omni_reference_to_video"): _KIE_WAN_OMNI,
     ("kie", "minimax-h3-image", "image_to_image"): MentionSpec("<Picture {n}>", documented=True),
     # Kie's GPT Image docs: "refer to them by order in the prompt (for example, ... image 1 ...)".
     ("kie", "gpt-image-2.6", "image_to_image"): MentionSpec("image {n}", "video {n}", "audio {n}", documented=True),
@@ -588,6 +632,8 @@ UNSUPPORTED_FEATURES: tuple[dict[str, str], ...] = (
     {"id": "seedance_2_5_flash", "label": "Seedance 2.5 Flash"},
     {"id": "seedance_return_last_frame", "label": "Seedance return_last_frame"},
     {"id": "wan_file_link_to_video", "label": "Wan 3.0 file-to-video and link-to-video"},
+    {"id": "happywan_edit_extend", "label": "HappyWan video edit and extend (reference_task_type)"},
+    {"id": "happywan_output_options", "label": "HappyWan MOV output and return_last_frame"},
     {"id": "web_search", "label": "Seedance web_search"},
     {"id": "gpt_image_gif_svg_mask_markup", "label": "GPT Image GIF / SVG output, mask and markup edits"},
     {"id": "layer_decomposition", "label": "Seedream layer decomposition"},
@@ -605,7 +651,8 @@ UNSUPPORTED_FEATURES: tuple[dict[str, str], ...] = (
 
 UNVERIFIED: tuple[Unverified, ...] = (
     Unverified("kie", "seedance-2, seedance-2-fast, seedance-2-mini, seedance-2.5, wan-3.0 (image to video), "
-               "wan-3.0-prime (image to video), seedream-5-pro, seedream-5-flash, seedream-5.5, image-upscaler",
+               "wan-3.0-prime (image to video), happywan (image to video), happywan-prime (image to video), "
+               "seedream-5-pro, seedream-5-flash, seedream-5.5, image-upscaler",
                "prompt mention syntax",
                "No way to refer to references in the prompt is documented; the fallback form (Image1, Video1, Audio1) is used."),
     Unverified("piapi", "kling-4.0 (image to video), kling-4.0-flash (image to video), seedream-5-pro, "
@@ -648,6 +695,16 @@ UNVERIFIED: tuple[Unverified, ...] = (
                "No formats or file-size limits are documented for Kling 4.0 references on Kie."),
     Unverified("kie", "wan-3.0, wan-3.0-prime", "max_total_references",
                "No total reference limit is documented; only per-kind limits are enforced."),
+    Unverified("kie", "happywan, happywan-prime", "reference_task_type",
+               "Sent as 'reference' for Omni Reference requests so edit/extend are never inferred ('auto' is "
+               "\"decided by the model\"). Not sent for text or frame requests."),
+    Unverified("kie", "happywan, happywan-prime", "max_total_references",
+               "No total reference limit is documented; only per-kind limits are enforced."),
+    Unverified("kie", "happywan-prime", "limits",
+               "The API reference documents only happywan/video; the model page says Prime takes the same "
+               "input fields, so Prime uses the same limits."),
+    Unverified("kie", "happywan, happywan-prime", "first_frame_url",
+               "Kie allows a last frame alone; Image to Video requires the first frame, as for other models."),
     Unverified("kie", "seedream-5-pro", "quality / aspect_ratio",
                "Both are required with no documented default. The ledger defaults to 'basic' and '1:1' and "
                "always sends them."),

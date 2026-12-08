@@ -489,3 +489,22 @@ def test_issues_carry_actionable_messages():
     issue = only(issues, "too_many_references")
     assert issue.severity == "error"
     assert "Seedance 2 on Kie" in issue.message and "remove 1" in issue.message
+
+
+@pytest.mark.parametrize("model_id", ["happywan", "happywan-prime"])
+def test_happywan_reference_video_plus_output_limit_is_90_s(model_id):
+    refs = [vid(duration_s=45)]
+    ok = validate_request("kie", model_id, "omni_reference_to_video", {**P, "duration": 45}, refs)
+    assert codes(ok) == []  # Kie's 90 s input-plus-output cap: 45 s of references + 45 s output
+    issue = only(validate_request("kie", model_id, "omni_reference_to_video", {**P, "duration": 2},
+                                  [vid(duration_s=30), vid(duration_s=15.5)]), "total_duration_exceeded")
+    assert issue.limit == 45
+
+
+def test_happywan_output_duration_range():
+    assert codes(validate_request("kie", "happywan", "text_to_video", {**P, "duration": 45}, [])) == []
+    assert codes(validate_request("kie", "happywan", "text_to_video", {**P, "duration": -1}, [])) == []
+    assert "invalid_duration" in codes(validate_request("kie", "happywan", "text_to_video",
+                                                             {**P, "duration": 46}, []))
+    assert "invalid_duration" in codes(validate_request("kie", "happywan", "text_to_video",
+                                                             {**P, "duration": 1}, []))
