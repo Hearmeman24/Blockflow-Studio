@@ -501,7 +501,8 @@ describe('Remote ComfyUI block', () => {
     const { unmount } = renderBlock()
     expect(await screen.findByText('Needs an image from a block before this one.')).toBeInTheDocument()
     expect(screen.queryByTestId('reference-badges')).toBeNull()
-    expect(getRunBlockers('rc')).toContain('needs an image from a block before it')
+    // Blockers are published from an effect, after the message renders.
+    await waitFor(() => expect(getRunBlockers('rc')).toContain('needs an image from a block before it'))
     unmount()
     renderBlock({ ...blockProps('rc'), inputs: { image: { kind: 'image-ref', local: '/outputs/a.png' } } })
     fireEvent.click(await screen.findByRole('button', { name: 'Insert reference to Image 1' }))
