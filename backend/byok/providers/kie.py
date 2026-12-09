@@ -103,6 +103,7 @@ _SEEDANCE_FIELDS = {"image": "reference_image_urls", "video": "reference_video_u
 FAMILIES: tuple[tuple[str, Mapping[str, str], str], ...] = (
     ("bytedance/", _SEEDANCE_FIELDS, "resolution"),
     ("wan/", _SEEDANCE_FIELDS, "resolution"),
+    ("happywan/", _SEEDANCE_FIELDS, "resolution"),
     ("kling-4.0/", {"image": "image_urls", "video": "video_urls"}, "resolution"),
     ("seedream/", {"image": "image_urls"}, "size"),
     ("gpt-image-2-6/", {"image": "input_urls"}, "resolution"),
@@ -162,6 +163,8 @@ def _build_input(prep: Prepared) -> dict[str, Any]:
         body["image_url"] = prep.by_kind("image")[0]
     if model == "bytedance/seedance-2-5" and prep.spec.mode == "omni_reference_to_video":
         body["omni_reference_task_type"] = "reference"
+    if model.startswith("happywan/") and prep.spec.mode == "omni_reference_to_video":
+        body["reference_task_type"] = "reference"  # never let "auto" pick edit or extend
     return body
 
 

@@ -567,7 +567,7 @@ def test_every_price_that_bills_input_seconds_needs_the_length(kie):
             assert unknown["unavailable"]["code"] == pricing.INPUT_VIDEO_LENGTH_UNKNOWN
             known = pricing.estimate_response(payload, video_lengths=[10.0])["estimate"]
             assert known["confidence"] == "listed" and known["usd_equivalent"] == route_usd(payload, 10)
-    assert len(affected) == 11
+    assert len(affected) == 13
 
 
 @pytest.mark.parametrize("payload", [

@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend.byok import ledger
+from backend.byok.catalog import MB
 from backend.byok.spec import MEDIA_KINDS, MODES
 
 VIDEO_IDS = {
@@ -22,6 +23,8 @@ VIDEO_IDS = {
     "kling-4.0-flash": "Kling 4.0 Flash",
     "wan-3.0": "Wan 3.0",
     "wan-3.0-prime": "Wan 3.0 Prime",
+    "happywan": "HappyWan",
+    "happywan-prime": "HappyWan Prime",
 }
 IMAGE_IDS = {
     "seedream-5-pro": "Seedream 5 Pro",
@@ -35,6 +38,8 @@ IMAGE_IDS = {
 NSFW_IDS = {
     "wan-3.0",
     "wan-3.0-prime",
+    "happywan",
+    "happywan-prime",
     "seedream-5-pro",
     "seedream-5-flash",
     "seedream-5-lite",
@@ -86,7 +91,7 @@ def test_provider_offering_matches_docs(model_id):
     assert model.offering("piapi").offered is (model_id in PIAPI_OFFERED)
 
 
-@pytest.mark.parametrize("model_id", ["wan-3.0", "wan-3.0-prime", "seedream-5.5", "gpt-image-2.6", "minimax-h3-image"])
+@pytest.mark.parametrize("model_id", ["wan-3.0", "wan-3.0-prime", "happywan", "happywan-prime", "seedream-5.5", "gpt-image-2.6", "minimax-h3-image"])
 def test_models_absent_from_piapi_have_no_mode_mapping(model_id):
     offering = ledger.get_model(model_id).offering("piapi")
     assert offering.offered is False
@@ -141,6 +146,8 @@ REFERENCE_LIMITS = [
     ("kie", "kling-4.0-flash", "omni_reference_to_video", {"image": 10, "video": 5}, 15),
     ("kie", "wan-3.0", "omni_reference_to_video", {"image": 10, "video": 5, "audio": 5}, None),
     ("kie", "wan-3.0-prime", "omni_reference_to_video", {"image": 10, "video": 5, "audio": 5}, None),
+    ("kie", "happywan", "omni_reference_to_video", {"image": 50, "video": 10, "audio": 10}, None),
+    ("kie", "happywan-prime", "omni_reference_to_video", {"image": 50, "video": 10, "audio": 10}, None),
     ("kie", "seedream-5-pro", "image_to_image", {"image": 10}, None),
     ("kie", "seedream-5-flash", "image_to_image", {"image": 10}, None),
     ("kie", "seedream-5.5", "image_to_image", {"image": 10}, None),
@@ -174,6 +181,8 @@ FRAME_ROLES = [
     ("piapi", "kling-4.0-flash", True, False),
     ("kie", "wan-3.0", True, True),
     ("kie", "wan-3.0-prime", True, True),
+    ("kie", "happywan", True, True),
+    ("kie", "happywan-prime", True, True),
 ]
 
 
@@ -204,6 +213,8 @@ DURATIONS = [
     ("piapi", "kling-4.0-flash", "text_to_video", 3, 20, 5, None),
     ("kie", "wan-3.0", "text_to_video", 2, 30, 5, -1),
     ("kie", "wan-3.0-prime", "omni_reference_to_video", 2, 30, 5, -1),
+    ("kie", "happywan", "text_to_video", 2, 45, 5, -1),
+    ("kie", "happywan-prime", "omni_reference_to_video", 2, 45, 5, -1),
 ]
 
 
@@ -227,6 +238,8 @@ RESOLUTIONS = [
     ("piapi", "kling-4.0", ("720p", "1080p"), "720p"),
     ("piapi", "kling-4.0-flash", ("720p",), "720p"),
     ("kie", "wan-3.0", ("480P", "720P", "1080P"), "1080P"),
+    ("kie", "happywan", ("480P", "720P", "1080P"), "1080P"),
+    ("kie", "happywan-prime", ("480P", "720P", "1080P"), "1080P"),
 ]
 
 
@@ -397,3 +410,38 @@ def test_mentions_are_in_the_catalog_payload():
         "first_frame": None, "last_frame": None, "documented": True,
     }
     assert seedance["providers"]["kie"]["modes"]["text_to_video"]["mentions"] is None
+
+
+@pytest.mark.parametrize("model_id,kie_model", [("happywan", "happywan/video"),
+                                                ("happywan-prime", "happywan/video-prime")])
+def test_happywan_follows_kie_docs(model_id, kie_model):
+    """docs.kie.ai/market/happywan/video and kie.ai/happywan, read 2026-12-08."""
+    for mode in ("text_to_video", "image_to_video", "omni_reference_to_video"):
+        spec = ledger.get_mode_spec("kie", model_id, mode)
+        assert spec.supported and spec.ids.model == kie_model
+        assert spec.prompt.max_length == 20000
+        assert spec.aspect_ratios.values == ("adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16")
+        assert spec.aspect_ratios.default == "adaptive"
+        assert {s.key for s in spec.settings} == {"audio", "nsfw_checker"}
+        assert spec.setting("audio").default is True
+    assert ledger.get_mode_spec("kie", model_id, "text_to_video").prompt.requirement == "required"
+    i2v = ledger.get_mode_spec("kie", model_id, "image_to_video")
+    assert i2v.prompt.requirement == "optional"
+    assert i2v.media_limit("image").max_size_bytes == 30 * MB
+    omni = ledger.get_mode_spec("kie", model_id, "omni_reference_to_video")
+    assert omni.audio_only_allowed is True and omni.min_total_references == 1
+    image, video, audio = (omni.media_limit(k) for k in ("image", "video", "audio"))
+    assert {"heic", "heif", "tiff", "gif", "bmp"} <= set(image.formats)
+    assert (image.max_size_bytes, image.min_side_px, image.max_side_px) == (30 * MB, 240, 8000)
+    assert (video.formats, video.min_duration_s, video.max_duration_s, video.max_total_duration_s,
+            video.max_size_bytes) == (("mp4", "mov"), 2, 45, 45, 100 * MB)
+    assert (audio.formats, audio.min_duration_s, audio.max_duration_s, audio.max_total_duration_s,
+            audio.max_size_bytes) == (("wav", "mp3"), 2, 45, 45, 15 * MB)
+    mentions = omni.mentions
+    assert (mentions.image, mentions.video, mentions.audio, mentions.documented) == (
+        "Image{n}", "Video{n}", "Audio{n}", True)
+
+
+def test_happywan_edit_and_extend_are_listed_as_unsupported():
+    ids = {f["id"] for f in ledger.catalog_payload({"kie"})["unsupported_features"]}
+    assert "happywan_edit_extend" in ids

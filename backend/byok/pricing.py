@@ -226,7 +226,8 @@ def _video(ctx: _Ctx, provider: str, model: str, req: _Request, rule: str, label
     """``rule``: ``sum`` (rate x (input + output); the rate is the
     ``video_variant`` entry, None for the base rate), ``kling`` (reduced
     rate x (output + max(input, output))), ``half`` (rate x output + rate/2 x
-    input), ``none`` (no video-input billing rule documented)."""
+    input), ``split`` (rate x output + the ``video_variant`` rate x input),
+    ``none`` (no video-input billing rule documented)."""
     out = req.duration()
     res = req.resolution
     unit = _unit(provider, "second")
@@ -255,6 +256,19 @@ def _video(ctx: _Ctx, provider: str, model: str, req: _Request, rule: str, label
         else:
             basis = (f"at least {_num(out)} s × {_rate_text(rate)}{at}{tag}, plus half that rate per second "
                      "of input video (length unknown)")
+        return _result(ctx, amount, provider, basis)
+    if rule == "split":
+        rate = ctx.get((provider, model, unit, res, None))
+        in_rate = ctx.get((provider, model, unit, res, video_variant))
+        ctx.use(rate, out)
+        ctx.use(in_rate, inp_v)
+        amount = rate.rate * out + in_rate.rate * inp_v
+        if known:
+            basis = (f"{_num(out)} s × {_rate_text(rate)} + {_num(inp_v)} s input video × "
+                     f"{_rate_text(in_rate)}{at}{tag}")
+        else:
+            basis = (f"at least {_num(out)} s × {_rate_text(rate)}{at}{tag}, plus {_rate_text(in_rate)} per "
+                     "second of input video (length unknown)")
         return _result(ctx, amount, provider, basis)
     rate = ctx.get((provider, model, unit, res, video_variant))
     if known:
@@ -341,8 +355,10 @@ def _kie(ctx: _Ctx, req: _Request) -> dict[str, Any]:
     model = req.spec.ids.model
     if model.startswith("bytedance/"):
         return _video(ctx, "kie", model, req, "sum")
-    if model.startswith("wan/"):  # input seconds are billed at the normal rate
+    if model.startswith("wan/") or model == "happywan/video":  # input seconds are billed at the normal rate
         return _video(ctx, "kie", model, req, "sum", video_variant=None)
+    if model == "happywan/video-prime":  # input seconds have their own rate
+        return _video(ctx, "kie", model, req, "split", video_variant="input_video_seconds")
     if model in ("kling-4.0/reference-to-video", "kling-4.0/keyframe-to-video"):
         return _video(ctx, "kie", model, req, "kling")
     if model.startswith("kling-4.0/flash-"):
