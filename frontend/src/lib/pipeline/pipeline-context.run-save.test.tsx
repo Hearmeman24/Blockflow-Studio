@@ -40,10 +40,13 @@ function generatedRef(blockId: string) {
   return { kind: 'image-ref', local: `/outputs/${blockId}.png`, meta: { job_id: `job-${blockId}`, provider: 'kie', model: 'm', cost: null } }
 }
 
+/** The signal each block execution was given, by block id. */
+const signalsOf = new Map<string, AbortSignal>()
 /** Stands in for a generation block: waits until released, then emits a generated image. */
 function GenBlock({ blockId, setOutput, registerExecute }: BlockComponentProps) {
   useEffect(() => {
-    registerExecute(async () => {
+    registerExecute(async (_inputs, signal) => {
+      signalsOf.set(blockId, signal)
       await new Promise<void>((resolve) => waiting.set(blockId, resolve))
       waiting.delete(blockId)
       setOutput('image', generatedRef(blockId))
@@ -193,6 +196,19 @@ async function cancelRun(done: Promise<{ hadError: boolean }>) {
   return result
 }
 
+/** Gracefully stop the run in flight and wait for it to end. Blocks left
+ *  waiting are released, because a stop lets them finish. */
+async function stopRun(done: Promise<{ hadError: boolean }>) {
+  let result!: { hadError: boolean }
+  await act(async () => {
+    api().stopPipeline()
+    for (const release of [...waiting.values()]) release()
+    result = await done
+  })
+  waiting.clear()
+  return result
+}
+
 type SavedBlock = { type: string; config?: Record<string, unknown> }
 function savedRun(): RunEntry & { flow_snapshot: { blocks: SavedBlock[] } } {
   const calls = vi.mocked(saveRun).mock.calls
@@ -206,6 +222,7 @@ beforeEach(() => {
   localStorage.clear()
   localStorage.clear()
   waiting.clear()
+  signalsOf.clear()
   genCalls.clear()
   vi.mocked(saveRun).mockClear()
 })
@@ -517,5 +534,66 @@ describe('a cancelled run', () => {
 
     expect(savedRun().status).toBe('completed')
     expect(statuses()).toEqual(['completed'])
+  })
+})
+
+describe('a stopped run', () => {
+  const statuses = () => savedRun().block_results.map((b) => b.status)
+
+  it('is saved as partial with every finished generation when stopped after one finished', async () => {
+    const [first, second] = renderFlow([
+      { type: 'rs_gen', config: { prompt: 'first' } }, { type: 'rs_gen', config: { prompt: 'second' } }, { type: 'rs_view' },
+    ])
+    const done = startRun()
+    await isWaiting(first)
+    await release(first)
+    await isWaiting(second)
+    expect(await stopRun(done)).toEqual({ hadError: false })
+
+    const run = savedRun()
+    expect(run.status).toBe('partial')
+    // The stopped run drains: the in-flight generation finished, the viewer
+    // after it was skipped, and every finished output is saved.
+    expect(statuses()).toEqual(['completed', 'completed', 'skipped'])
+    expect(run.block_results[0].outputs.image).toEqual({ kind: 'image', value: generatedRef(first) })
+    expect(run.block_results[1].outputs.image).toEqual({ kind: 'image', value: generatedRef(second) })
+  })
+
+  it('is saved when stopped before any generation finished, with the in-flight output', async () => {
+    const [gen] = renderFlow([{ type: 'rs_gen', config: { prompt: 'a cat' } }, { type: 'rs_view' }])
+    const done = startRun()
+    await isWaiting(gen)
+    // Stop while the generation runs: the block finishes (it was paid for),
+    // and the run is saved with its output.
+    expect(await stopRun(done)).toEqual({ hadError: false })
+
+    expect(savedRun().status).toBe('partial')
+    expect(statuses()).toEqual(['completed', 'skipped'])
+    expect(savedRun().block_results[0].outputs.image).toEqual({ kind: 'image', value: generatedRef(gen) })
+  })
+
+  it('lets the in-flight block finish and saves its output', async () => {
+    const [gen] = renderFlow([{ type: 'rs_gen', config: { prompt: 'a cat' } }, { type: 'rs_view' }])
+    const done = startRun()
+    await isWaiting(gen)
+    // Stop while the generation runs: the block is not cancelled, it finishes.
+    act(() => { api().stopPipeline() })
+    await release(gen)
+    await act(async () => { await done })
+
+    const run = savedRun()
+    expect(run.status).toBe('partial')
+    expect(statuses()).toEqual(['completed', 'skipped'])
+    expect(run.block_results[0].outputs.image).toEqual({ kind: 'image', value: generatedRef(gen) })
+  })
+
+  it('does not abort the signal the running block was given', async () => {
+    const [gen] = renderFlow([{ type: 'rs_gen', config: { prompt: 'a cat' } }])
+    const done = startRun()
+    await isWaiting(gen)
+    act(() => { api().stopPipeline() })
+    expect(signalsOf.get(gen)?.aborted).toBe(false)
+    await release(gen)
+    await act(async () => { await done })
   })
 })

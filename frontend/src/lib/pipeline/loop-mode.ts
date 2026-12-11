@@ -1,13 +1,15 @@
 /**
  * Loop mode of one pipeline tab, as one declared state.
  *
- *   state \ event       start            runEnded(ok)        runEnded(error)  restart           stop | runCancelled
- *   off                 looping(1, run)  -                   -                -                 -
- *   looping(n, run)     -                looping(n, restart) off              -                 off
- *   looping(n, restart) -                -                   -                looping(n+1, run) off
+ *   state \ event       start            runEnded(ok)        runEnded(error)  restart           stop | runCancelled   runStopped
+ *   off                 looping(1, run)  -                   -                -                 -                    -
+ *   looping(n, run)     -                looping(n, restart) off              -                 off                  looping(n, restart)
+ *   looping(n, restart) -                -                   -                looping(n+1, run) off                  -
  *
  * `runCancelled` comes from the tab's run phase whenever its run is cancelled,
- * whoever cancelled it, so a cancel always stops the loop.
+ * whoever cancelled it, so a cancel always stops the loop. `runStopped` comes
+ * from a graceful stop: the loop turns the iteration around and starts the next
+ * one, because the stopped run saved what it produced.
  */
 
 export type LoopState =
@@ -20,6 +22,8 @@ export type LoopEvent =
   | { type: 'restart' }
   | { type: 'stop' }
   | { type: 'runCancelled' }
+  /** A graceful stop: the stopped run's outputs are saved, so the loop goes on. */
+  | { type: 'runStopped' }
 
 export const LOOP_OFF: LoopState = { kind: 'off' }
 
@@ -35,6 +39,10 @@ export function transitionLoop(state: LoopState, event: LoopEvent): LoopState {
     case 'runEnded':
       if (state.kind !== 'looping' || state.awaiting !== 'run') return state
       return event.hadError ? LOOP_OFF : { ...state, awaiting: 'restart' }
+    case 'runStopped':
+      // A graceful stop ends the iteration without an error: the run saved what
+      // it produced, so the loop goes on with the next iteration.
+      return state.kind === 'looping' && state.awaiting === 'run' ? { ...state, awaiting: 'restart' } : state
     case 'restart':
       if (state.kind !== 'looping' || state.awaiting !== 'restart') return state
       return { kind: 'looping', iteration: state.iteration + 1, awaiting: 'run' }

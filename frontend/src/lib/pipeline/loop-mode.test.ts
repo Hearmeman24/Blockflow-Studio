@@ -36,8 +36,14 @@ describe('transitionLoop', () => {
     }
   })
 
+  test('a graceful stop keeps the loop on and schedules the next iteration', () => {
+    expect(transitionLoop(looping(2, 'run'), { type: 'runStopped' })).toEqual(looping(2, 'restart'))
+    expect(transitionLoop(looping(2, 'restart'), { type: 'runStopped' })).toEqual(looping(2, 'restart'))
+    expect(transitionLoop(LOOP_OFF, { type: 'runStopped' })).toEqual(LOOP_OFF)
+  })
+
   test('off ignores everything but start', () => {
-    const events: LoopEvent[] = [{ type: 'runEnded', hadError: false }, { type: 'restart' }, { type: 'stop' }, { type: 'runCancelled' }]
+    const events: LoopEvent[] = [{ type: 'runEnded', hadError: false }, { type: 'restart' }, { type: 'stop' }, { type: 'runCancelled' }, { type: 'runStopped' }]
     for (const e of events) expect(transitionLoop(LOOP_OFF, e)).toBe(LOOP_OFF)
   })
 })

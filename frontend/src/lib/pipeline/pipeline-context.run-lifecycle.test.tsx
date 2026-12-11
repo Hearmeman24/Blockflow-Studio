@@ -488,6 +488,24 @@ describe('loop mode', () => {
     expect(executions.get(gen)).toBe(1)
   })
 
+  it('a graceful stop keeps the loop going: the next iteration starts', async () => {
+    const [tab] = renderTabs([{ blocks: [{ type: 'lc_gen' }] }])
+    const [gen] = blockIds(tab)
+    act(() => { void tabs().startLoop() })
+    await isWaiting(gen)
+
+    act(() => { api(tab).stopPipeline() })
+    await release(gen)
+    await waitFor(() => expect(executions.get(gen)).toBe(2))
+    expect(tabs().loopingTabs[tab]).toBe(true)
+    expect(tabs().loopIterations[tab]).toBe(2)
+
+    act(() => { tabs().stopLoop(tab) })
+    await release(gen)
+    await waitFor(() => expect(tabState(tab)).toBe('done'))
+    expect(executions.get(gen)).toBe(2)
+  })
+
   it('stops when a run fails', async () => {
     const [tab] = renderTabs([{ blocks: [{ type: 'lc_gen' }] }])
     const [gen] = blockIds(tab)
