@@ -1,6 +1,6 @@
 /**
- * Built-in system prompts for the Prompt Writer, one per model family and
- * style, offered under the System Prompt's book button.
+ * Built-in Instructions for the Prompt Writer, one per model family and
+ * style, offered under the Instructions' book button.
  *
  * They are writing advice only. The Prompt Writer does not know which model,
  * provider or files its text goes to, so a template states no model limits

@@ -20,6 +20,7 @@ import { PipelineTabsProvider } from '@/lib/pipeline/tabs-context'
 import { walkBlocks } from '@/lib/pipeline/tree-utils'
 import { getBlockDef, getStarterTypes, registerBlockDef, type BlockComponentProps } from '@/lib/pipeline/registry'
 import { DEFAULT_VIDEO_SYSTEM_PROMPT } from '@/lib/prompt-writer/config'
+import { HARNESS, composeSystemPrompt } from '@/lib/prompt-writer/harness'
 import type { WriterProviderStatus } from '@/lib/prompt-writer/types'
 import type { WorkflowList } from '@/lib/remote-comfyui/types'
 import { notifySessionKey } from '@/lib/use-session-state'
@@ -97,6 +98,12 @@ function calls(path: string) {
 
 function generateBodies() {
   return calls('/api/blocks/prompt_writer/generate').map(([, init]) => JSON.parse(String((init as RequestInit).body)))
+}
+
+/** The Instructions a request carried: its system message without the harness, which every request starts with. */
+function instructionsSent(body: { system_prompt: string }) {
+  expect(body.system_prompt.startsWith(`${HARNESS}\n`)).toBe(true)
+  return body.system_prompt.slice(HARNESS.length + 1)
 }
 
 beforeEach(() => {
@@ -340,7 +347,7 @@ describe('running', () => {
       provider: 'ollama',
       model: 'llama3.2:latest',
       input: 'a fox in the snow 🦊',
-      system_prompt: DEFAULT_VIDEO_SYSTEM_PROMPT,
+      system_prompt: composeSystemPrompt(DEFAULT_VIDEO_SYSTEM_PROMPT),
       // No temperature or max tokens: Ollama uses its own settings.
     }])
     expect(props.setOutput).toHaveBeenCalledWith('prompt', 'A red fox crosses a frozen lake at dawn.')
@@ -361,7 +368,7 @@ describe('running', () => {
     await user.click(await screen.findByRole('menuitemradio', { name: 'Image prompt' }))
     await typeIdea(user, 'lighthouse')
     await run()
-    expect(generateBodies()[0].system_prompt).toMatch(/^You are writing a concise visual description for AI image generation/)
+    expect(instructionsSent(generateBodies()[0])).toMatch(/^You are writing a concise visual description for AI image generation/)
   })
 
   it('a result written for an earlier user prompt is marked out of date, not Done', async () => {
@@ -610,7 +617,7 @@ describe('saved flows', () => {
       provider: 'openrouter',
       model: 'x-ai/grok-4.1-fast',
       input: 'old idea about a lighthouse',
-      system_prompt: 'My image style',
+      system_prompt: composeSystemPrompt('My image style'),
       temperature: 0.9,
       max_tokens: 100000,
     }])
@@ -618,7 +625,7 @@ describe('saved flows', () => {
   })
 })
 
-describe('User Prompt and System Prompt with the prompt library', () => {
+describe('User Prompt and Instructions with the prompt library', () => {
   let library: Array<{ id: string; name: string; type: string; content: string; created_at: string }>
 
   beforeEach(() => {
@@ -645,7 +652,7 @@ describe('User Prompt and System Prompt with the prompt library', () => {
   const settingsOf = (id = 'pw1') => JSON.parse(localStorage.getItem(`block_${id}_local_settings`) ?? 'null')
   const IMAGE_DEFAULT = /^You are writing a concise visual description for AI image generation/
 
-  it('names the fields User Prompt, System Prompt and Result; Result has no library', async () => {
+  it('names the fields User Prompt, Instructions and Result; Result has no library', async () => {
     const { user } = renderBlock()
     expect(await screen.findByLabelText('User Prompt')).toBeInTheDocument()
     expect(screen.getByLabelText('Result')).toBeInTheDocument()
@@ -654,8 +661,8 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     expect(screen.queryByRole('button', { name: 'Saved generation prompts' })).toBeNull()
     expect(screen.queryByText('Idea')).toBeNull()
     expect(screen.queryByText(/Style instructions/)).toBeNull()
-    await user.click(screen.getByRole('button', { name: /^System Prompt/ }))
-    expect(screen.getByLabelText('System Prompt')).toHaveValue(DEFAULT_VIDEO_SYSTEM_PROMPT)
+    await user.click(screen.getByRole('button', { name: /^Instructions/ }))
+    expect(screen.getByLabelText('Instructions')).toHaveValue(DEFAULT_VIDEO_SYSTEM_PROMPT)
   })
 
   it('the User Prompt library lists user prompts only and replaces the text', async () => {
@@ -697,7 +704,7 @@ describe('User Prompt and System Prompt with the prompt library', () => {
     const dialog = await screen.findByRole('dialog', { name: 'System prompts' })
     await user.click(await within(dialog).findByRole('button', { name: /^Use Noir/ }))
     // The collapsed box opens so the replaced text is visible.
-    expect(screen.getByLabelText('System Prompt')).toHaveValue('Write film-noir prompts.')
+    expect(screen.getByLabelText('Instructions')).toHaveValue('Write film-noir prompts.')
     expect(settingsOf().video_system_prompt).toBe('Write film-noir prompts.')
     expect(settingsOf().image_system_prompt).toMatch(IMAGE_DEFAULT)
 
@@ -711,7 +718,7 @@ describe('User Prompt and System Prompt with the prompt library', () => {
 
     await typeIdea(user, 'lighthouse')
     await run()
-    expect(generateBodies()[0].system_prompt).toMatch(IMAGE_DEFAULT)
+    expect(instructionsSent(generateBodies()[0])).toMatch(IMAGE_DEFAULT)
   })
 })
 
@@ -736,21 +743,21 @@ describe('built-in system prompt templates', () => {
 
   it('a used template names the heading, is sent, and reads as edited once changed', async () => {
     const { user, run } = renderBlock()
-    expect(await screen.findByRole('button', { name: 'System Prompt' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Instructions' })).toBeInTheDocument()
     await user.click(within(await openTemplates(user)).getByRole('button', { name: 'Use Kling' }))
-    expect(screen.getByRole('button', { name: 'System Prompt (Kling)' })).toBeInTheDocument()
-    const box = screen.getByLabelText('System Prompt')
+    expect(screen.getByRole('button', { name: 'Instructions (Kling)' })).toBeInTheDocument()
+    const box = screen.getByLabelText('Instructions')
     const text = (box as HTMLTextAreaElement).value
     expect(text).toContain('Kling')
     await user.click(screen.getByRole('combobox', { name: 'Model' }))
     await user.click(screen.getAllByRole('option')[0])
     await typeIdea(user, 'a fox')
     await run()
-    expect(generateBodies()[0].system_prompt).toBe(text)
+    expect(instructionsSent(generateBodies()[0])).toBe(text)
     await user.type(box, '!')
-    expect(screen.getByRole('button', { name: 'System Prompt (edited)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Instructions (edited)' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reset' }))
-    expect(screen.getByRole('button', { name: 'System Prompt' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Instructions' })).toBeInTheDocument()
   })
 
   it('the User Prompt has none', async () => {
@@ -1259,5 +1266,16 @@ describe('downstream context', () => {
     expect(imported.pipeline.blocks[0]).toMatchObject({ type: 'promptWriter' })
     const stored = JSON.parse(localStorage.getItem(`block_${imported.pipeline.blocks[0].id}_downstream_context`) ?? 'null')
     expect(stored).toEqual({ consumer: idOf('textToImage') })
+  })
+})
+
+describe('the harness', () => {
+  it('refuses Instructions over the user\'s limit before any call', async () => {
+    localStorage.setItem('block_pw1_local_settings', JSON.stringify({ video_system_prompt: 's'.repeat(20_001) }))
+    const { user, run } = renderBlock()
+    await chooseModel(user, 'Anthropic')
+    await typeIdea(user, 'a fox')
+    await expect(run()).rejects.toThrow('The Instructions are too long (at most 20,000 characters).')
+    expect(generateBodies()).toEqual([])
   })
 })

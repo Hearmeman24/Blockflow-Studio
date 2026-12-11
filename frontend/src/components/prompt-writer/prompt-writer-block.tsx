@@ -70,6 +70,7 @@ import {
   type WriterProviderId,
   type WriterProviderStatus,
 } from '@/lib/prompt-writer/types'
+import { MAX_INSTRUCTIONS_CHARS, composeSystemPrompt } from '@/lib/prompt-writer/harness'
 import { matchingTemplate, templatesForMode } from '@/lib/prompt-writer/templates'
 import { useWriterProviders } from '@/lib/prompt-writer/use-writer-providers'
 import { useHeaderWarnings } from '@/lib/pipeline/use-header-warnings'
@@ -197,6 +198,7 @@ export function PromptWriterBlock({
     ? downstream.consumers.find((c) => c.blockId === context.consumer) ?? null
     : downstream.consumers.length === 1 ? downstream.consumers[0] : null
   const contextSig = contextSignature(picked)
+  const instructions = activeSystemPrompt(settings)
   const pickConsumer = (consumerId: string | null) => setRawContext({ consumer: consumerId })
 
   // Tokens the picked consumer cannot provide warn in the header with their
@@ -264,6 +266,9 @@ export function PromptWriterBlock({
         }
         if (!model.trim()) throw new WriterRunError('validation', 'Choose a model.')
         if (!ideaText.trim()) throw new WriterRunError('validation', 'Write a user prompt first.')
+        if (instructions.length > MAX_INSTRUCTIONS_CHARS) {
+          throw new WriterRunError('validation', `The Instructions are too long (at most ${MAX_INSTRUCTIONS_CHARS.toLocaleString('en-US')} characters).`)
+        }
         // The media this run sends: the ticked kinds, read from the inputs the runner resolved now.
         const ticked = WRITER_MEDIA_KINDS.filter((k) => send[k])
         const refs = ticked.length > 0 ? upstreamMedia(freshInputs ?? {}, ticked).refs : []
@@ -289,7 +294,8 @@ export function PromptWriterBlock({
           provider: providerId,
           model: model.trim(),
           input: substituteContextTokens(ideaText, picked?.knobs ?? {}),
-          system_prompt: activeSystemPrompt(settings),
+          // The Instructions go behind the harness (lib/prompt-writer/harness.ts).
+          system_prompt: composeSystemPrompt(instructions),
           // The backend drops these for servers with their own sampling settings too.
           ...(ownSampling ? {} : { temperature: settings.temperature, max_tokens: settings.max_tokens }),
           ...(refs.length > 0 ? { media: toMediaRequest(refs) } : {}),
@@ -592,7 +598,7 @@ function StyleSettings({ settings, onChange, onSystemChange, samplingPlace }: {
           <CollapsibleTrigger asChild>
             <Button type="button" variant="ghost" size="xs" className="text-2xs -ml-1.5 gap-1 px-1.5">
               <ChevronRight aria-hidden className={cn('transition-transform', open && 'rotate-90')} />
-              System Prompt{note}
+              Instructions{note}
             </Button>
           </CollapsibleTrigger>
           <div className="flex items-center gap-1">
@@ -605,7 +611,7 @@ function StyleSettings({ settings, onChange, onSystemChange, samplingPlace }: {
           </div>
         </div>
         <CollapsibleContent className="pt-1">
-          <label htmlFor={systemId} className="sr-only">System Prompt</label>
+          <label htmlFor={systemId} className="sr-only">Instructions</label>
           <Textarea
             id={systemId}
             value={system}

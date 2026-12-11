@@ -97,7 +97,11 @@ DEFAULT_TEMPERATURE = 0.6
 DEFAULT_MAX_TOKENS = 4096
 MAX_MAX_TOKENS = 200_000
 MAX_INPUT_CHARS = 20_000
-MAX_SYSTEM_PROMPT_CHARS = 20_000
+# The block sends its harness in front of the user's Instructions
+# (frontend/src/lib/prompt-writer/harness.ts), so this limit leaves room for it on top
+# of the user's 20,000 characters.
+MAX_HARNESS_CHARS = 4_000
+MAX_SYSTEM_PROMPT_CHARS = 20_000 + MAX_HARNESS_CHARS
 MAX_MODEL_CHARS = 300
 ALLOWED_FIELDS = frozenset({"provider", "model", "input", "system_prompt", "temperature", "max_tokens", "media"})
 _SAFE_FIELD = re.compile(r"^[a-z_]{1,40}$")
