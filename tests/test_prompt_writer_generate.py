@@ -199,6 +199,14 @@ def test_openai_content_parts_are_joined():
 
 # === validation =============================================================
 
+def test_the_system_prompt_limit_leaves_room_for_the_harness():
+    # The block sends its harness in front of the Instructions; the user's own 20,000 characters still hold.
+    assert service.MAX_SYSTEM_PROMPT_CHARS == 24_000
+    hosted = FakeTransport({("POST", OR_CHAT): openai_reply("ok")})
+    result = service.generate(payload(system_prompt="s" * 24_000), make_deps(hosted=hosted))
+    assert result["ok"] is True
+
+
 @pytest.mark.parametrize("over, fragment", [
     ({"input": ""}, "Write an idea"),
     ({"input": "   \n\t "}, "Write an idea"),
