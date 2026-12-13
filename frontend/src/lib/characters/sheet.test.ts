@@ -132,7 +132,7 @@ describe('the models a sheet can be made with', () => {
   const ids = (provider: 'kie' | 'piapi', refCount: number) => sheetModels(CATALOG_BOTH, provider, refCount).map((m) => m.id)
 
   it('offers every image-to-image model the provider can serve', () => {
-    expect(ids('kie', 1)).toEqual(['seedream-5-pro', 'seedream-5-flash', 'seedream-5.5', 'gpt-image-2.6', 'minimax-h3-image'])
+    expect(ids('kie', 1)).toEqual(['seedream-5-pro', 'seedream-5-flash', 'seedream-5.5', 'gpt-image-2.6', 'minimax-h3-image', 'nano-banana-3'])
     // PiAPI serves only Seedream 5 Pro and Lite as image-to-image, and Lite is not in the Kie-only fixture set.
     expect(ids('piapi', 1)).toEqual(['seedream-5-pro', 'seedream-5-lite'])
   })
@@ -147,7 +147,7 @@ describe('the models a sheet can be made with', () => {
     const character = mia({ media: many })
     const chosen = chooseSheetReferences(character, many.map((m) => m.id), 12)
     expect(chosen).toHaveLength(12)
-    expect(ids('kie', 12)).toEqual(['gpt-image-2.6', 'minimax-h3-image'])
+    expect(ids('kie', 12)).toEqual(['gpt-image-2.6', 'minimax-h3-image', 'nano-banana-3'])
   })
 
   it('offers nothing without a provider or without a reference', () => {

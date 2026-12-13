@@ -132,7 +132,7 @@ describe('SheetModal models', () => {
     await screen.findByRole('combobox', { name: 'Model' })
     await user.click(screen.getByRole('combobox', { name: 'Model' }))
     expect(modelOptionNames()).toEqual([
-      'Seedream 5 Pro', 'Seedream 5 Flash', 'Seedream 5.5', 'GPT Image 2.6', 'MiniMax H3 Image',
+      'Seedream 5 Pro', 'Seedream 5 Flash', 'Seedream 5.5', 'GPT Image 2.6', 'MiniMax H3 Image', 'Nano Banana 3',
     ])
     expect(screen.queryByRole('option', { name: /Image Upscaler/ })).toBeNull()
   })
@@ -153,7 +153,7 @@ describe('SheetModal models', () => {
     expect(tiles().filter((t) => t.getAttribute('aria-pressed') === 'true')).toHaveLength(11)
     expect(screen.getByRole('combobox', { name: 'Model' })).toHaveTextContent('GPT Image 2.6')
     await user.click(screen.getByRole('combobox', { name: 'Model' }))
-    expect(modelOptionNames()).toEqual(['GPT Image 2.6', 'MiniMax H3 Image'])
+    expect(modelOptionNames()).toEqual(['GPT Image 2.6', 'MiniMax H3 Image', 'Nano Banana 3'])
   })
 })
 
