@@ -108,6 +108,7 @@ FAMILIES: tuple[tuple[str, Mapping[str, str], str], ...] = (
     ("seedream/", {"image": "image_urls"}, "size"),
     ("gpt-image-2-6/", {"image": "input_urls"}, "resolution"),
     ("minimax-h3/", {"image": "image_urls"}, "resolution"),
+    ("nano-banana-3", {"image": "image_input"}, "resolution"),
     ("kie/image-upscale", {}, "resolution"),
 )
 

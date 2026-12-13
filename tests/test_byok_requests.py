@@ -183,6 +183,18 @@ KIE_CASES = [
      {"model": "gpt-image-2-6/economy-image-to-image",
       "input": {"prompt": PROMPT, "aspect_ratio": "auto", "background": "auto", "output_format": "png",
                 "input_urls": [I1]}}),
+    # --- Nano Banana 3 -------------------------------------------------------
+    ("nano-banana-3", "text_to_image", {"prompt": PROMPT}, [],
+     {"model": "nano-banana-3",
+      "input": {"prompt": PROMPT, "resolution": "1K", "aspect_ratio": "auto", "background": "auto",
+                "output_format": "auto"}}),
+    ("nano-banana-3", "image_to_image",
+     {"prompt": PROMPT, "resolution": "8K", "aspect_ratio": "21:9",
+      "settings": {"background": "transparent", "output_format": "png"}},
+     [ref("image", I1), ref("image", I2)],
+     {"model": "nano-banana-3",
+      "input": {"prompt": PROMPT, "resolution": "8K", "aspect_ratio": "21:9", "background": "transparent",
+                "output_format": "png", "image_input": [I1, I2]}}),
     # --- MiniMax H3 Image ----------------------------------------------------
     ("minimax-h3-image", "text_to_image", {"prompt": PROMPT, "settings": {"seed": 7}}, [],
      {"model": "minimax-h3/text-to-image",

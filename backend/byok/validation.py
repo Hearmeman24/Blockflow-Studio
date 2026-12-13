@@ -465,6 +465,9 @@ _RULES: dict[str, Rule] = {
                                           "A transparent background needs PNG output."),
     "transparent_needs_png_or_webp": _format_rule(("png", "webp"), "background", "transparent",
                                                   "A transparent background needs PNG or WebP output."),
+    # Nano Banana 3's "auto" output format is PNG when the background is transparent.
+    "transparent_needs_alpha_or_auto": _format_rule(("png", "webp", "auto"), "background", "transparent",
+                                                    "A transparent background needs PNG, WebP or Auto output."),
     "compression_needs_jpeg_or_webp": _format_rule(("jpeg", "webp"), "output_compression", None,
                                                    "Compression only applies to JPEG or WebP output."),
 }

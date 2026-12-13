@@ -47,7 +47,7 @@ describe('providers', () => {
 describe('modelsForMode', () => {
   it('lists every model that supports the mode on any provider, in catalog order', () => {
     expect(ids(modelsForMode(CATALOG_BOTH, 'text_to_image'))).toEqual([
-      'seedream-5-pro', 'seedream-5-flash', 'seedream-5-lite', 'seedream-5.5', 'gpt-image-2.6', 'minimax-h3-image',
+      'seedream-5-pro', 'seedream-5-flash', 'seedream-5-lite', 'seedream-5.5', 'gpt-image-2.6', 'minimax-h3-image', 'nano-banana-3',
     ])
     // The upscaler only supports Image to Image.
     expect(ids(modelsForMode(CATALOG_BOTH, 'image_to_image'))).toContain('image-upscaler')

@@ -369,7 +369,7 @@ def _kie(ctx: _Ctx, req: _Request) -> dict[str, Any]:
         if res is None:
             raise _Unpriceable()
         return _image(ctx, "kie", model, req, res, f"quality {quality}")
-    if model.startswith(("seedream/5-5-", "seedream/5-flash-", "minimax-h3/", "gpt-image-2-6/")):
+    if model.startswith(("seedream/5-5-", "seedream/5-flash-", "minimax-h3/", "gpt-image-2-6/")) or model == "nano-banana-3":
         return _image(ctx, "kie", model, req, req.resolution or ("1k" if "economy" in model else None))
     if model == "kie/image-upscale":
         return _kie_upscale(ctx, req)
