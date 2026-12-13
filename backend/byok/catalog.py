@@ -499,6 +499,34 @@ def _kie_minimax_h3() -> ProviderOffering:
     )
 
 
+# Nano Banana 3 (Kie only): docs.kie.ai/market/google/nano-banana-3 and kie.ai/nano-banana-3, read
+# 2026-12-14. One model id for both modes: an empty image_input is text to image.
+_NANO_BANANA_ASPECTS = ("auto", "1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1",
+                        "9:16", "16:9", "21:9")
+
+
+def _kie_nano_banana_3() -> ProviderOffering:
+    settings = (
+        _enum("background", "Background", ("auto", "transparent", "opaque"), "auto",
+              "Transparent needs PNG, WebP or Auto output."),
+        _enum("output_format", "Output format", ("auto", "png", "jpeg", "webp"), "auto",
+              "Auto is usually JPEG, and PNG with a transparent background."),
+    )
+    common = dict(ids=ProviderModelId("nano-banana-3"), prompt=PromptSpec("required", 20000),
+                  resolutions=ChoiceSpec(("1K", "2K", "4K", "8K"), "1K"),
+                  aspect_ratios=ChoiceSpec(_NANO_BANANA_ASPECTS, "auto"), settings=settings,
+                  rules=("transparent_needs_alpha_or_auto",))
+    image = MediaLimit("image", 14, min_count=1, formats=_KIE_IMG_FORMATS, max_size_bytes=50 * MB)
+    return ProviderOffering(
+        provider="kie",
+        offered=True,
+        modes=(
+            ModeSpec(mode="text_to_image", supported=True, **common),
+            ModeSpec(mode="image_to_image", supported=True, media=(image,), min_total_references=1, **common),
+        ),
+    )
+
+
 def _upscaler(provider: str) -> ProviderOffering:
     t2i = _unsupported("text_to_image", "The upscaler only works on an input image.")
     if provider == "kie":
@@ -563,6 +591,7 @@ CATALOG: tuple[ModelEntry, ...] = (
     ModelEntry("seedream-5.5", "Seedream 5.5", "image", True, (_kie_seedream("5-5"), _absent("piapi"))),
     ModelEntry("gpt-image-2.6", "GPT Image 2.6", "image", False, (_kie_gpt_image(), _absent("piapi"))),
     ModelEntry("minimax-h3-image", "MiniMax H3 Image", "image", True, (_kie_minimax_h3(), _absent("piapi"))),
+    ModelEntry("nano-banana-3", "Nano Banana 3", "image", False, (_kie_nano_banana_3(), _absent("piapi"))),
     ModelEntry("image-upscaler", "Image Upscaler", "image", False, (_upscaler("kie"), _upscaler("piapi")),
                description="Kie and PiAPI run different upscaler models."),
 )
@@ -639,6 +668,7 @@ UNSUPPORTED_FEATURES: tuple[dict[str, str], ...] = (
     {"id": "layer_decomposition", "label": "Seedream layer decomposition"},
     {"id": "kling_elements_keyframes", "label": "Kling elements[] and middle keyframes"},
     {"id": "kling_multi_shots", "label": "Kling multi-shot prompts"},
+    {"id": "nano_banana_mask_video", "label": "Nano Banana 3 mask edits (mask_url) and video input (video_url)"},
     {"id": "minimax_custom_size", "label": "MiniMax H3 Image custom width / height"},
     {"id": "piapi_seedream_batch", "label": "Seedream sequential (batch) image generation"},
     {"id": "webhooks", "label": "Webhooks and callbacks (status is polled)"},
@@ -652,13 +682,16 @@ UNSUPPORTED_FEATURES: tuple[dict[str, str], ...] = (
 UNVERIFIED: tuple[Unverified, ...] = (
     Unverified("kie", "seedance-2, seedance-2-fast, seedance-2-mini, seedance-2.5, wan-3.0 (image to video), "
                "wan-3.0-prime (image to video), happywan (image to video), happywan-prime (image to video), "
-               "seedream-5-pro, seedream-5-flash, seedream-5.5, image-upscaler",
+               "seedream-5-pro, seedream-5-flash, seedream-5.5, image-upscaler, nano-banana-3",
                "prompt mention syntax",
                "No way to refer to references in the prompt is documented; the fallback form (Image1, Video1, Audio1) is used."),
     Unverified("piapi", "kling-4.0 (image to video), kling-4.0-flash (image to video), seedream-5-pro, "
                "seedream-5-lite, image-upscaler",
                "prompt mention syntax",
                "No way to refer to references in the prompt is documented; the fallback form (Image1, Video1, Audio1) is used."),
+    Unverified("kie", "nano-banana-3", "image_input",
+               "Kie says references must be PNG or JPEG when background is transparent or opaque. Not checked "
+               "before sending; Kie does not charge a failed task."),
     Unverified("kie", "seedance-2", "aspect_ratio",
                "The schema enum omits 'adaptive' but the enum labels, playground and FAQ list it. 'adaptive' is offered."),
     Unverified("kie", "seedance-2, seedance-2-fast, seedance-2-mini", "max_total_references",

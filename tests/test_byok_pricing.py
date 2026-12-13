@@ -426,3 +426,26 @@ def test_happywan_prime_unknown_input_length_is_a_partial_lower_bound(happywan_p
 
 def test_happywan_auto_duration_cannot_be_priced(happywan_prices):
     assert est("kie", "happywan", "text_to_video", {"prompt": "x", "duration": -1}) is None
+
+
+# ------------------------------------------------------------------ Nano Banana 3
+# Kie's public price list on 2026-12-14: 4, 6, 9 and 18 credits per image.
+
+NANO_BANANA_LEDGER = price_ledger.validate_ledger({
+    "schema_version": 1, "generated_at": "2026-12-14T00:00:00Z",
+    "sources": {"kie_pricing_api": {"url": "https://kie.ai/pricing", "fetched_at": "2026-12-14T00:00:00Z"}},
+    "entries": [{"provider": "kie", "model": "nano-banana-3", "resolution": r, "variant": None,
+                 "unit": "credits_per_image", "amount": a, "usd": round(a * 0.005, 6),
+                 "source": "kie_pricing_api", "source_row": f"nano-banana-3, {r.upper()}"}
+                for r, a in (("1k", 4), ("2k", 6), ("4k", 9), ("8k", 18))],
+})
+
+
+@pytest.mark.parametrize("res,credits", [("1K", 4), ("2K", 6), ("4K", 9), ("8K", 18)])
+def test_nano_banana_3_is_priced_per_image_by_resolution(monkeypatch, res, credits):
+    monkeypatch.setattr(pricing, "ledger_provider", lambda: (NANO_BANANA_LEDGER, "bundled"))
+    imgs = [{"kind": "image", "url": f"https://x.test/{i}.png"} for i in range(3)]
+    for mode, refs in (("text_to_image", []), ("image_to_image", imgs)):
+        e = est("kie", "nano-banana-3", mode, {"prompt": "x", "resolution": res}, refs)
+        assert e["amount"] == pytest.approx(credits)
+        assert e["usd_equivalent"] == pytest.approx(credits * 0.005)

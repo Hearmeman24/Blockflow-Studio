@@ -53,7 +53,7 @@ def test_unknown_mode():
 
 
 @pytest.mark.parametrize("model_id", ["wan-3.0", "wan-3.0-prime", "seedream-5.5", "gpt-image-2.6",
-                                      "minimax-h3-image", "seedream-5-flash"])
+                                      "minimax-h3-image", "seedream-5-flash", "nano-banana-3"])
 def test_model_not_offered_by_piapi(model_id):
     mode = "text_to_video" if model_id.startswith("wan") else "text_to_image"
     issue = only(validate_request("piapi", model_id, mode, P, []), "model_not_offered")
@@ -508,3 +508,17 @@ def test_happywan_output_duration_range():
                                                              {**P, "duration": 46}, []))
     assert "invalid_duration" in codes(validate_request("kie", "happywan", "text_to_video",
                                                              {**P, "duration": 1}, []))
+
+
+def test_nano_banana_3_transparent_background_needs_an_alpha_format():
+    def check(fmt):
+        return codes(validate_request("kie", "nano-banana-3", "text_to_image",
+                                      {**P, "settings": {"background": "transparent", "output_format": fmt}}, []))
+    assert check("jpeg") == ["setting_conflict"]
+    assert check("png") == check("webp") == check("auto") == []
+
+
+def test_nano_banana_3_takes_at_most_14_images():
+    refs = [img(url=f"https://x.test/{i}.png") for i in range(15)]
+    assert "too_many_references" in codes(validate_request("kie", "nano-banana-3", "image_to_image", P, refs))
+    assert codes(validate_request("kie", "nano-banana-3", "image_to_image", P, refs[:14])) == []

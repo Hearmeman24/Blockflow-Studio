@@ -33,6 +33,7 @@ IMAGE_IDS = {
     "seedream-5.5": "Seedream 5.5",
     "gpt-image-2.6": "GPT Image 2.6",
     "minimax-h3-image": "MiniMax H3 Image",
+    "nano-banana-3": "Nano Banana 3",
     "image-upscaler": "Image Upscaler",
 }
 NSFW_IDS = {
@@ -91,7 +92,7 @@ def test_provider_offering_matches_docs(model_id):
     assert model.offering("piapi").offered is (model_id in PIAPI_OFFERED)
 
 
-@pytest.mark.parametrize("model_id", ["wan-3.0", "wan-3.0-prime", "happywan", "happywan-prime", "seedream-5.5", "gpt-image-2.6", "minimax-h3-image"])
+@pytest.mark.parametrize("model_id", ["wan-3.0", "wan-3.0-prime", "happywan", "happywan-prime", "seedream-5.5", "gpt-image-2.6", "minimax-h3-image", "nano-banana-3"])
 def test_models_absent_from_piapi_have_no_mode_mapping(model_id):
     offering = ledger.get_model(model_id).offering("piapi")
     assert offering.offered is False
@@ -153,6 +154,7 @@ REFERENCE_LIMITS = [
     ("kie", "seedream-5.5", "image_to_image", {"image": 10}, None),
     ("kie", "minimax-h3-image", "image_to_image", {"image": 16}, None),
     ("kie", "gpt-image-2.6", "image_to_image", {"image": 16}, None),
+    ("kie", "nano-banana-3", "image_to_image", {"image": 14}, None),
     ("piapi", "seedream-5-pro", "image_to_image", {"image": 10}, None),
     ("piapi", "seedream-5-lite", "image_to_image", {"image": 10}, None),
 ]
@@ -445,3 +447,30 @@ def test_happywan_follows_kie_docs(model_id, kie_model):
 def test_happywan_edit_and_extend_are_listed_as_unsupported():
     ids = {f["id"] for f in ledger.catalog_payload({"kie"})["unsupported_features"]}
     assert "happywan_edit_extend" in ids
+
+
+def test_nano_banana_3_follows_kie_docs():
+    """docs.kie.ai/market/google/nano-banana-3 and kie.ai/nano-banana-3, read 2026-12-14."""
+    aspects = ("auto", "1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1", "9:16",
+               "16:9", "21:9")
+    for mode in ("text_to_image", "image_to_image"):
+        spec = ledger.get_mode_spec("kie", "nano-banana-3", mode)
+        assert spec.supported and spec.ids.model == "nano-banana-3"
+        assert (spec.prompt.requirement, spec.prompt.max_length) == ("required", 20000)
+        assert spec.resolutions.values == ("1K", "2K", "4K", "8K") and spec.resolutions.default == "1K"
+        assert spec.aspect_ratios.values == aspects and spec.aspect_ratios.default == "auto"
+        assert {s.key for s in spec.settings} == {"background", "output_format"}
+        assert spec.setting("background").default == "auto"
+        assert spec.setting("output_format").default == "auto"
+        assert spec.setting("output_format").choices == ("auto", "png", "jpeg", "webp")
+    assert ledger.get_mode_spec("kie", "nano-banana-3", "text_to_image").media == ()
+    i2i = ledger.get_mode_spec("kie", "nano-banana-3", "image_to_image")
+    image = i2i.media_limit("image")
+    assert (image.max_count, image.min_count, image.max_size_bytes) == (14, 1, 50 * MB)
+    assert set(image.formats) == {"jpeg", "jpg", "png", "webp"}
+    assert ledger.get_model("nano-banana-3").nsfw is False
+
+
+def test_nano_banana_3_mask_and_video_inputs_are_listed_as_unsupported():
+    ids = {f["id"] for f in ledger.catalog_payload({"kie"})["unsupported_features"]}
+    assert "nano_banana_mask_video" in ids
