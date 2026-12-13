@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react'
 import useSWR from 'swr'
 import { ARTIFACTS_PAGE_SIZE, fetchMcpJobs, fetchRuns } from './api'
 import { fromSWR, type Resource } from './resource'
-import type { JobSnapshot, RunEntry } from './types'
+import { ACTIVE_STATUSES, type JobSnapshot, type RunEntry } from './types'
 
 export function useRuns(
   limit = ARTIFACTS_PAGE_SIZE,
@@ -56,6 +56,15 @@ export function useMcpJobs(enabled: boolean, refreshInterval = 10000) {
   )
   const resource = fromSWR<McpJobsPage>({ data, error })
   return { jobs: (data?.jobs ?? []) as JobSnapshot[], resource, mutate }
+}
+
+/** The MCP jobs still in flight (QUEUED or RUNNING), for the run pill on
+ * every page. SSE events collapse into one refetch (`debounceMs`); a slow
+ * poll is the fallback when the stream buffers, and focus refetches. */
+export function useActiveMcpJobs(debounceMs = 1000): JobSnapshot[] {
+  const { jobs, mutate } = useMcpJobs(true, 15000)
+  useMcpStream(true, () => { void mutate() }, { debounceMs })
+  return jobs.filter((job) => ACTIVE_STATUSES.includes(job.status))
 }
 
 /** Parse one `/api/jobs/events` message payload; returns the job snapshot or null. */

@@ -8,6 +8,7 @@ import { ErrorBoundary } from '@/components/error-boundary'
 import { NavBar } from '@/components/nav-bar'
 import { Sidebar } from '@/components/sidebar'
 import { PipelineTabs } from '@/components/pipeline/pipeline-tabs'
+import { JobManager } from '@/components/pipeline/job-manager'
 import { OnboardingDialog } from '@/components/onboarding-dialog'
 import { CreditsPanel } from '@/components/credits-panel'
 import { AppUpdateProvider } from '@/components/app-update/app-update-provider'
@@ -64,6 +65,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           {mounted && <NavBar />}
           {mounted && <Sidebar />}
           {mounted && <CreditsPanel />}
+          {/* The run pill floats over every route, not only the canvas. */}
+          {mounted && <JobManager />}
           <main className={pipelineShellClass}>
             <PipelineTabs />
           </main>

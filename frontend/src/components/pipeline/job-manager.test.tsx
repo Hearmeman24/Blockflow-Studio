@@ -1,24 +1,35 @@
 /**
- * The floating run-status pill. While at least one pipeline runs it is a small
- * pill plastered top right next to the canvas Recenter button. Without any
- * hover it reads, at a glance: the pipeline state (checking/running/finished/
- * blocked/stopped) and, while a block runs or a run stopped on one, that
- * block and its live status. Hovering, focusing or clicking it that pins it
- * slides a card open below with one row per running pipeline.
+ * The floating run bubble. A circular button at the bottom right of every
+ * route shows the number of active jobs: pipeline runs in flight and MCP
+ * jobs. With none, it stays away. A ring around it reads the current status.
+ * Hovering, keyboard focus or a click opens a card above it with one row per
+ * active job and its current status; a row names the pipeline tab or the MCP
+ * job, and each active row can be stopped.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, act, within } from '@testing-library/react'
+import { render, screen, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { JobSnapshot } from '@/lib/types'
 
-const { tabsCtx } = vi.hoisted(() => ({
+const { tabsCtx, mcpState } = vi.hoisted(() => ({
   tabsCtx: { current: null as null | Record<string, unknown> },
+  mcpState: { current: [] as JobSnapshot[] },
 }))
 
 vi.mock('@/lib/pipeline/tabs-context', () => ({
   usePipelineTabs: () => tabsCtx.current,
 }))
 
+vi.mock('@/lib/hooks', () => ({
+  useActiveMcpJobs: () => mcpState.current,
+}))
+
+vi.mock('@/lib/byok/api', () => ({
+  cancelJob: vi.fn(() => Promise.resolve(true)),
+}))
+
 import { JobManager } from './job-manager'
+import { cancelJob } from '@/lib/byok/api'
 
 type Tab = { id: string; label: string }
 
@@ -26,7 +37,6 @@ function setup(opts: {
   tabs?: Tab[]
   activeTabId?: string
   runStates?: Record<string, string>
-  runOutcomes?: Record<string, string | null>
   checking?: Record<string, true>
   runtimeInfos?: Record<string, { blockLabel?: string; blockDetail?: string }>
 }) {
@@ -36,7 +46,7 @@ function setup(opts: {
     tabs: opts.tabs ?? [],
     activeTabId: opts.activeTabId ?? 't1',
     tabRunStates: opts.runStates ?? {},
-    tabRunOutcomes: opts.runOutcomes ?? {},
+    tabRunOutcomes: {},
     checkingTabs: opts.checking ?? {},
     tabRuntimeInfos: opts.runtimeInfos ?? {},
     setActiveTabId,
@@ -46,144 +56,180 @@ function setup(opts: {
   return { ...utils, setActiveTabId, cancelTabPipeline }
 }
 
-const group = () => screen.queryByRole('group', { name: 'Pipeline runs' })
+const bubble = () => screen.queryByRole('button', { name: /^Active jobs/ })
+const group = () => screen.queryByRole('group', { name: 'Active jobs' })
+
+function mcpJob(overrides: Partial<JobSnapshot> = {}): JobSnapshot {
+  return {
+    job_id: 'job-1',
+    source: 'mcp',
+    provider: 'kie',
+    model: 'kling-video',
+    mode: 'text_to_video',
+    status: 'RUNNING',
+    remote_job_id: null,
+    remote_status: null,
+    progress: null,
+    message: null,
+    error: null,
+    outputs: [],
+    request: {},
+    created_at: 0,
+    updated_at: 0,
+    completed_at: null,
+    cancel_requested: false,
+    ...overrides,
+  }
+}
 
 beforeEach(() => {
   tabsCtx.current = null
+  mcpState.current = []
+  vi.mocked(cancelJob).mockClear().mockResolvedValue(true)
 })
 
-describe('JobManager', () => {
-  it('stays hidden while nothing runs and no run has ended', () => {
+describe('JobManager bubble', () => {
+  it('stays away while nothing runs', () => {
     const { container } = setup({ tabs: [{ id: 't1', label: 'One' }] })
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('reads the running block and its live status at a glance, without hovering', () => {
-    setup({
-      tabs: [{ id: 't1', label: 'Car chase' }],
-      runStates: { t1: 'running' },
-      runtimeInfos: { t1: { blockLabel: 'ref2va', blockDetail: 'step 10/30' } },
-    })
-    expect(screen.getByRole('button', { name: 'Running · ref2va · step 10/30' })).toBeInTheDocument()
-    expect(group()).toBeNull()
+  it('shows only the number of active jobs on the bubble', () => {
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
+    const el = bubble()
+    expect(el).toBeInTheDocument()
+    expect(el?.textContent).toBe('1')
+    expect(el).toHaveAttribute('title', expect.stringContaining('1 job active'))
   })
 
-  it('reads "Starting…" while the running block has not reported yet', () => {
-    setup({ tabs: [{ id: 't1', label: 'Car chase' }], runStates: { t1: 'running' } })
-    expect(screen.getByRole('button', { name: 'Running · Starting…' })).toBeInTheDocument()
+  it('wears a blue ring while jobs run', () => {
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
+    expect(bubble()?.className).toContain('ring-2')
+    expect(bubble()?.className).toContain('ring-blue-500/60')
   })
 
-  it('reads "Checking…" while the preflights run', () => {
-    setup({ tabs: [{ id: 't1', label: 'Car chase' }], runStates: { t1: 'running' }, checking: { t1: true } })
-    expect(screen.getByRole('button', { name: 'Checking…' })).toBeInTheDocument()
+  it('wears a neutral ring while jobs are only queued', () => {
+    mcpState.current = [mcpJob({ status: 'QUEUED' })]
+    setup({ tabs: [{ id: 't1', label: 'One' }] })
+    expect(bubble()?.className).toContain('ring-muted-foreground/40')
   })
 
-  it('reads "Finished" once the run completed', () => {
-    setup({ tabs: [{ id: 't1', label: 'Car chase' }], runStates: { t1: 'done' }, runOutcomes: { t1: 'completed' } })
-    expect(screen.getByRole('button', { name: 'Finished' })).toBeInTheDocument()
+  it('names the current status on the bubble itself', () => {
+    const first = setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
+    expect(bubble()).toHaveAttribute('title', expect.stringContaining('Running'))
+    first.unmount()
+
+    mcpState.current = [mcpJob({ status: 'QUEUED' })]
+    setup({ tabs: [{ id: 't1', label: 'One' }] })
+    expect(bubble()).toHaveAttribute('title', expect.stringContaining('Queued'))
   })
 
-  it('reads "Blocked" with the block and error a failed run stopped on', () => {
-    setup({
-      tabs: [{ id: 't1', label: 'Car chase' }],
-      runStates: { t1: 'done' },
-      runOutcomes: { t1: 'failed' },
-      runtimeInfos: { t1: { blockLabel: 'Kling video', blockDetail: 'provider said no' } },
-    })
-    expect(screen.getByRole('button', { name: 'Blocked · Kling video · provider said no' })).toBeInTheDocument()
+  it('sits left of and above the very bottom-right corner', () => {
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
+    const wrapper = bubble()!.parentElement
+    expect(wrapper?.className).toContain('bottom-8')
+    expect(wrapper?.className).toContain('right-8')
   })
 
-  it('reads "Stopped" after a cancelled run', () => {
-    setup({ tabs: [{ id: 't1', label: 'Car chase' }], runStates: { t1: 'done' }, runOutcomes: { t1: 'cancelled' } })
-    expect(screen.getByRole('button', { name: 'Stopped' })).toBeInTheDocument()
+  it('counts pipeline runs and MCP jobs together', () => {
+    mcpState.current = [mcpJob(), mcpJob({ job_id: 'job-2' })]
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
+    expect(bubble()?.textContent).toBe('3')
   })
 
-  it('counts other running pipelines when the shown one is not running', () => {
-    setup({
-      tabs: [{ id: 't1', label: 'One' }, { id: 't2', label: 'Two' }],
-      runStates: { t1: 'done', t2: 'running' },
-      runOutcomes: { t1: 'completed' },
-    })
-    expect(screen.getByRole('button', { name: 'Finished · +1 running' })).toBeInTheDocument()
+  it('shows a running MCP job even when no pipeline tab runs', () => {
+    mcpState.current = [mcpJob()]
+    setup({ tabs: [{ id: 't1', label: 'One' }] })
+    expect(bubble()).toBeInTheDocument()
   })
 
-  it('shows only the count when the shown pipeline is idle and others run', () => {
-    setup({
-      tabs: [{ id: 't1', label: 'One' }, { id: 't2', label: 'Two' }],
-      runStates: { t2: 'running' },
-    })
-    expect(screen.getByRole('button', { name: '1 running' })).toBeInTheDocument()
+  it('stays away when a pipeline finished and no MCP job runs', () => {
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'done' } })
+    expect(bubble()).toBeNull()
   })
 
-  it('slides a card open on hover with one row per running pipeline, and closed again on leave', async () => {
+  it('opens a card on hover listing every active job with its status, and closes on leave', async () => {
     const user = userEvent.setup()
-    const { container } = setup({
-      tabs: [{ id: 't1', label: 'One' }, { id: 't2', label: 'Two' }],
-      runStates: { t1: 'running', t2: 'running' },
-      runtimeInfos: {
-        t1: { blockLabel: 'Text to Image', blockDetail: 'Generating…' },
-        t2: { blockLabel: 'Kling video' },
-      },
-    })
-    const toggle = screen.getByRole('button', { expanded: false })
+    mcpState.current = [mcpJob({ job_id: 'job-9', request: { label: 'Mia walk' }, progress: 0.4 })]
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
 
-    await user.hover(container.firstChild as HTMLElement)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(group()).toBeNull()
+    await user.hover(bubble()!)
     expect(group()).toBeInTheDocument()
     expect(screen.getByText('One')).toBeInTheDocument()
-    expect(screen.getByText('Two')).toBeInTheDocument()
-    expect(within(group()!).getByText(/Generating…/)).toBeInTheDocument()
-    // A block without a detail yet still reads as running.
-    expect(within(group()!).getByText(/Kling video/)).toBeInTheDocument()
+    expect(screen.getByText('Mia walk')).toBeInTheDocument()
+    expect(screen.getByText(/40%/)).toBeInTheDocument()
 
-    await user.unhover(container.firstChild as HTMLElement)
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.unhover(bubble()!)
     expect(group()).toBeNull()
   })
 
   it('opens on keyboard focus, not only on hover', async () => {
     const user = userEvent.setup()
-    setup({ tabs: [{ id: 't1', label: 'Car chase' }], runStates: { t1: 'done' }, runOutcomes: { t1: 'completed' } })
-    const toggle = screen.getByRole('button', { expanded: false })
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
 
     await user.tab()
-    expect(toggle).toHaveFocus()
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(group()).toBeInTheDocument()
   })
 
   it('stays open after a click pins it, and a second click releases it', async () => {
     const user = userEvent.setup()
-    const { container } = setup({ tabs: [{ id: 't1', label: 'Car chase' }], runStates: { t1: 'running' } })
-    const toggle = screen.getByRole('button', { expanded: false })
+    setup({ tabs: [{ id: 't1', label: 'One' }], runStates: { t1: 'running' } })
 
     // The click pins it open; leaving the pointer does not close it.
-    await user.click(toggle)
-    await user.unhover(container.firstChild as HTMLElement)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await user.click(bubble()!)
+    await user.unhover(bubble()!)
+    expect(group()).toBeInTheDocument()
 
-    // A second click unpins. The click re-hovers and re-focuses the pill, so
-    // both the pointer and the focus must leave before it closes.
-    await user.click(toggle)
+    // A second click unpins. The click re-hovers and re-focuses the bubble,
+    // so both the pointer and the focus must leave before it closes.
+    await user.click(bubble()!)
+    await user.unhover(bubble()!)
     await act(async () => { (document.activeElement as HTMLElement | null)?.blur() })
-    await user.unhover(container.firstChild as HTMLElement)
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(group()).toBeNull()
   })
 
-  it('switches tabs and cancels a pipeline from the card', async () => {
+  it('stops an MCP job from the card', async () => {
     const user = userEvent.setup()
-    const { container, setActiveTabId, cancelTabPipeline } = setup({
+    mcpState.current = [mcpJob({ job_id: 'job-9', request: { label: 'Mia walk' } })]
+    setup({ tabs: [{ id: 't1', label: 'One' }] })
+
+    await user.click(bubble()!)
+    await user.click(screen.getByRole('button', { name: 'Stop Mia walk' }))
+    expect(cancelJob).toHaveBeenCalledWith('job-9')
+  })
+
+  it('stops a pipeline run from the card and switches tab on its row', async () => {
+    const user = userEvent.setup()
+    const { setActiveTabId, cancelTabPipeline } = setup({
       tabs: [{ id: 't1', label: 'One' }, { id: 't2', label: 'Two' }],
-      activeTabId: 't1',
       runStates: { t1: 'running', t2: 'running' },
     })
 
-    await user.hover(container.firstChild as HTMLElement)
+    await user.click(bubble()!)
     await user.click(screen.getByRole('button', { name: /^Two\b/ }))
     expect(setActiveTabId).toHaveBeenCalledWith('t2')
 
     await user.click(screen.getByRole('button', { name: 'Stop One' }))
     expect(cancelTabPipeline).toHaveBeenCalledWith('t1')
+  })
+
+  it('names the running block and its detail in the pipeline row', async () => {
+    const user = userEvent.setup()
+    setup({
+      tabs: [{ id: 't1', label: 'Car chase' }],
+      runStates: { t1: 'running' },
+      runtimeInfos: { t1: { blockLabel: 'Text to Image', blockDetail: 'step 10/30' } },
+    })
+    await user.click(bubble()!)
+    expect(screen.getByText(/step 10\/30/)).toBeInTheDocument()
+  })
+
+  it('shows Queued for a queued MCP job', async () => {
+    const user = userEvent.setup()
+    mcpState.current = [mcpJob({ status: 'QUEUED' })]
+    setup({ tabs: [{ id: 't1', label: 'One' }] })
+    await user.click(bubble()!)
+    expect(screen.getByText('Queued')).toBeInTheDocument()
   })
 })

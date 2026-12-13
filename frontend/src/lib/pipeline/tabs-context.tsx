@@ -34,6 +34,8 @@ export interface PipelineTab {
 export interface TabActions {
   runPipeline: (opts?: { continueFromExisting?: boolean }) => Promise<{ hadError: boolean }>
   cancelPipeline: () => void
+  /** Stop gracefully: drain in-flight blocks, save the run, keep the loop going. */
+  stopPipeline: () => void
   exportFlowJson: (name?: string) => string
   importFlowJson: (json: string) => FlowImportOutcome
   hasHitlBlocks: () => boolean
@@ -70,6 +72,8 @@ interface PipelineTabsContextValue {
   tabRuntimeInfos: Record<string, TabRuntimeInfo>
   setTabRuntimeInfo: (tabId: string, info: TabRuntimeInfo) => void
   cancelTabPipeline: (tabId: string) => void
+  /** Gracefully stop one tab's run: in-flight blocks finish, the run is saved. */
+  stopTabPipeline: (tabId: string) => void
   loopStates: Record<string, LoopState>
   /** Derived from `loopStates`: true for each looping tab. */
   loopingTabs: Record<string, boolean>
@@ -80,6 +84,8 @@ interface PipelineTabsContextValue {
   runActivePipeline: () => void
   continueActivePipeline: () => void
   cancelActivePipeline: () => void
+  /** Gracefully stop the active tab's run. */
+  stopActivePipeline: () => void
   refreshAvailableFlows: () => Promise<void>
   saveActiveFlow: (name?: string) => Promise<void>
   openFlowInActiveTab: (name: string) => Promise<void>
@@ -377,8 +383,11 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
       else delete next[tabId]
       return next
     })
-    // Whoever cancelled the run (Stop, the job manager, closing the tab), the loop stops.
-    if (run.outcome === 'cancelled') dispatchLoop(tabId, { type: 'runCancelled' })
+    // Whoever cancelled the run (Cancel, the job manager, closing the tab), the
+    // loop stops. A graceful stop keeps the loop: its run is saved, so the next
+    // iteration starts.
+    if (run.outcome === 'cancelled' && !run.stopped) dispatchLoop(tabId, { type: 'runCancelled' })
+    if (run.stopped) dispatchLoop(tabId, { type: 'runStopped' })
   }, [dispatchLoop])
 
   const setTabRuntimeInfo = useCallback((tabId: string, info: TabRuntimeInfo) => {
@@ -395,6 +404,13 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
     if (!actions) return
     actions.cancelPipeline()
   }, [dispatchLoop])
+
+  /** Gracefully stop one tab's run: in-flight blocks finish and the run is saved. */
+  const stopTabPipeline = useCallback((tabId: string) => {
+    const actions = tabActionsRef.current.get(tabId)
+    if (!actions) return
+    actions.stopPipeline()
+  }, [])
 
   const isAnyRunning = Object.values(tabRunStates).some((state) => state === 'running')
 
@@ -459,6 +475,10 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
     if (!actions) return
     actions.cancelPipeline()
   }, [activeTabId, dispatchLoop])
+
+  const stopActivePipeline = useCallback(() => {
+    stopTabPipeline(activeTabId)
+  }, [activeTabId, stopTabPipeline])
 
   const saveActiveFlow = useCallback(async (name?: string) => {
     const actions = tabActionsRef.current.get(activeTabId)
@@ -639,6 +659,7 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
         tabRuntimeInfos,
         setTabRuntimeInfo,
         cancelTabPipeline,
+        stopTabPipeline,
         loopStates,
         loopingTabs,
         loopIterations,
@@ -647,6 +668,7 @@ export function PipelineTabsProvider({ children }: { children: ReactNode }) {
         runActivePipeline,
         continueActivePipeline,
         cancelActivePipeline,
+        stopActivePipeline,
         refreshAvailableFlows,
         saveActiveFlow,
         openFlowInActiveTab,

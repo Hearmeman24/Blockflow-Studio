@@ -39,6 +39,8 @@ export type RunPhase =
   | { kind: 'idle'; lastOutcome: RunOutcome | null }
   | { kind: 'checking'; runId: number; controller: AbortController; lastOutcome: RunOutcome | null }
   | { kind: 'running'; runId: number; controller: AbortController; blockId: string | null }
+  /** A stop was asked for: the run drains its in-flight blocks, then saves. */
+  | { kind: 'stopping'; runId: number }
   | { kind: 'cancelling'; runId: number }
   | { kind: 'resuming'; blockIds: readonly string[]; blockId: string | null }
 
@@ -47,6 +49,8 @@ export type RunEvent =
   | { type: 'passed'; runId: number }
   | { type: 'refused'; runId: number }
   | { type: 'blockStarted'; runId: number; blockId: string }
+  /** Stop gracefully: drain what runs, then save the run. */
+  | { type: 'stop' }
   | { type: 'cancel' }
   | { type: 'finished'; runId: number; outcome: 'completed' | 'failed' }
   | { type: 'resumeSettled' }
@@ -79,10 +83,21 @@ export function transitionRun(phase: RunPhase, event: RunEvent): RunPhase {
       return phase.kind === 'running' && phase.runId === event.runId && phase.blockId !== event.blockId
         ? { ...phase, blockId: event.blockId }
         : phase
+    case 'stop':
+      switch (phase.kind) {
+        case 'checking': return { kind: 'idle', lastOutcome: phase.lastOutcome }
+        case 'running': return { kind: 'stopping', runId: phase.runId }
+        case 'resuming': return { kind: 'idle', lastOutcome: 'cancelled' }
+        case 'idle':
+        case 'stopping':
+        case 'cancelling': return phase
+        default: return unreachable(phase)
+      }
     case 'cancel':
       switch (phase.kind) {
         case 'checking': return { kind: 'idle', lastOutcome: phase.lastOutcome }
         case 'running': return { kind: 'cancelling', runId: phase.runId }
+        case 'stopping': return { kind: 'cancelling', runId: phase.runId }
         case 'resuming': return { kind: 'idle', lastOutcome: 'cancelled' }
         case 'idle':
         case 'cancelling': return phase
@@ -90,7 +105,7 @@ export function transitionRun(phase: RunPhase, event: RunEvent): RunPhase {
       }
     case 'finished':
       if (!isCurrentRun(phase, event.runId)) return phase
-      return { kind: 'idle', lastOutcome: phase.kind === 'cancelling' ? 'cancelled' : event.outcome }
+      return { kind: 'idle', lastOutcome: phase.kind === 'cancelling' || phase.kind === 'stopping' ? 'cancelled' : event.outcome }
     case 'resumeSettled':
       return phase.kind === 'resuming' ? { kind: 'idle', lastOutcome: 'resumed' } : phase
     default:
@@ -98,14 +113,14 @@ export function transitionRun(phase: RunPhase, event: RunEvent): RunPhase {
   }
 }
 
-/** A run may start when nothing runs, or while a cancelled run is still unwinding. */
+/** A run may start when nothing runs, or while a cancelled or stopping run is still unwinding. */
 export function canStartRun(phase: RunPhase): boolean {
-  return phase.kind === 'idle' || phase.kind === 'cancelling'
+  return phase.kind === 'idle' || phase.kind === 'cancelling' || phase.kind === 'stopping'
 }
 
-/** Whether `runId` is the run this phase belongs to (running, or cancelled and unwinding). */
+/** Whether `runId` is the run this phase belongs to (running, cancelled and unwinding, or stopping and draining). */
 export function isCurrentRun(phase: RunPhase, runId: number): boolean {
-  return (phase.kind === 'running' || phase.kind === 'cancelling') && phase.runId === runId
+  return (phase.kind === 'running' || phase.kind === 'cancelling' || phase.kind === 'stopping') && phase.runId === runId
 }
 
 /** The runtime fields persisted per tab (`pipeline_runtime_v2_<tab>`) and read by the blocks. */
@@ -117,6 +132,7 @@ export function runtimeOf(phase: RunPhase): { isRunning: boolean; runningBlockId
     case 'idle':
     case 'checking':
     case 'cancelling':
+    case 'stopping':
       return { isRunning: false, runningBlockId: null }
     default:
       return unreachable(phase)
@@ -129,12 +145,14 @@ export interface PublishedTabRun {
   outcome: RunOutcome | null
   /** Set while the preflights run: the tab shows as running, but no run has started. */
   checking?: true
+  /** Set while a graceful stop drains: the loop keeps going, the run is saved. */
+  stopped?: true
 }
 
 /**
- * What the tab bar shows. A cancelled run that is still unwinding shows as idle
- * (Run is offered again at once, as before); once it has unwound it is `done`,
- * like a finished or failed run, with Continue offered.
+ * What the tab bar shows. A cancelled or stopping run that is still unwinding
+ * shows as idle (Run is offered again at once, as before); once it has unwound
+ * it is `done`, like a finished or failed run, with Continue offered.
  */
 export function tabRunOf(phase: RunPhase): PublishedTabRun {
   switch (phase.kind) {
@@ -144,6 +162,9 @@ export function tabRunOf(phase: RunPhase): PublishedTabRun {
     case 'running':
     case 'resuming': return { state: 'running', outcome: null }
     case 'cancelling': return { state: 'idle', outcome: 'cancelled' }
+    // Draining after a graceful stop: the tab offers Run again, and the loop
+    // is told to keep going (`stopped`).
+    case 'stopping': return { state: 'idle', outcome: 'cancelled', stopped: true }
     default: return unreachable(phase)
   }
 }
