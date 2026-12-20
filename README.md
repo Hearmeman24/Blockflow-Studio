@@ -9,7 +9,9 @@
 
 Open source visual pipelines for AI image and video generation, with your own API keys.
 
-Made by [HearmemanAI](https://hearmemanai.com/)
+Chain image and video models like Seedance, Kling, Wan, Nano Banana, Seedream and MiniMax H3, or your own ComfyUI workflows on Runpod, in a node editor that runs on your computer.
+
+Made by [HearmemanAI](https://hearmemanai.com/) · [Discord](https://discord.gg/ZVWVhT43GW) · ⭐ Star it to follow releases
 
 ![An Image Loader, Image to Image and Image Viewer pipeline on the canvas](.github/assets/pipeline.webp)
 
