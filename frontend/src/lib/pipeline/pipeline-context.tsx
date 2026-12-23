@@ -37,6 +37,7 @@ import {
   type FlowImportOutcome,
 } from './flow-io'
 import { findRunBlockingUnsupportedBlocks, formatUnsupportedRunMessage } from './legacy-blocks'
+import { splitRunResults } from './run-artifacts'
 import { createRunSnapshot, holdsGeneratedOutput } from './run-snapshot'
 import { selectedSourceIds } from './source-resolution'
 import { findRunBlockers, formatRunBlockerMessage, type FoundRunBlocker } from './run-blockers'
@@ -1423,6 +1424,9 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
     let completedBlockExecutions = 0
     // Blocks that finished an execution in this run; a Continue run carries the rest over.
     const finishedThisRun = new Set<string>()
+    // How long each block ran in this run, in total over an iterator's items.
+    const blockStartedAt = new Map<string, number>()
+    const blockDurations = new Map<string, number>()
     // How many times each block completed in this run: an iterator item collects
     // only the outputs of blocks that completed while that item ran.
     const completions = new Map<string, number>()
@@ -1636,6 +1640,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         writeStatus(blockId, 'completed')
         completedBlockExecutions++
         finishedThisRun.add(blockId)
+        blockDurations.set(blockId, (blockDurations.get(blockId) ?? 0) + Date.now() - (blockStartedAt.get(blockId) ?? Date.now()))
         completions.set(blockId, (completions.get(blockId) ?? 0) + 1)
       }
 
@@ -1677,6 +1682,7 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
         const executeFn = executeFns.current.get(block.id)
         const freshInputs = resolveRunInputs(block.id, blockStatesRef.current)
         runSnapshot.started(block)
+        blockStartedAt.set(block.id, Date.now())
         try {
           if (executeFn) {
             const cancelRace = new Promise<never>((_, reject) => {
@@ -1761,7 +1767,9 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       let globalIdx = 0
       let generatedThisRun = false
       const blockResults: BlockResult[] = []
+      const resultBlockIds: string[] = []
       for (const block of walkBlocks(blocks)) {
+        resultBlockIds.push(block.id)
         const state = record.get(block.id)
         const def = getNodeType(block.type)
         const outputs: Record<string, { kind: string; value: unknown }> = {}
@@ -1788,18 +1796,21 @@ export function PipelineProvider({ tabId, flowJson, children }: PipelineProvider
       const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       const dateStr = now.toLocaleDateString([], { month: 'short', day: 'numeric' })
 
-      const run: RunEntry = {
-        id: `run-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name: `Pipeline Run — ${dateStr} ${timeStr}`,
-        status: runStatus,
-        duration_ms: durationMs,
-        flow_snapshot: flowSnapshot as unknown as Record<string, unknown>,
-        block_results: blockResults,
-        created_at: now.toISOString(),
-      }
-
-      // Fire-and-forget — don't block the UI
-      saveRun(run).catch(() => {})
+      // One artifact per generation block, the last one newest.
+      const artifacts = splitRunResults(blockResults, (index) => finishedThisRun.has(resultBlockIds[index]))
+      artifacts.forEach(({ producer, results }, i) => {
+        const run: RunEntry = {
+          id: `run-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: `Pipeline Run — ${dateStr} ${timeStr}`,
+          status: runStatus,
+          duration_ms: producer === null ? durationMs : blockDurations.get(resultBlockIds[producer]) ?? durationMs,
+          flow_snapshot: flowSnapshot as unknown as Record<string, unknown>,
+          block_results: results,
+          created_at: new Date(now.getTime() - (artifacts.length - 1 - i)).toISOString(),
+        }
+        // Fire-and-forget — don't block the UI
+        saveRun(run).catch(() => {})
+      })
 
       return { hadError }
     } finally {

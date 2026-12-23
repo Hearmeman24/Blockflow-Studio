@@ -18,7 +18,7 @@ import '@/components/pipeline/custom_blocks/_register'
 import { toast } from 'sonner'
 import { BlockCard } from '@/components/pipeline/block-card'
 import { saveRun } from '@/lib/api'
-import { runPrompt, runSettings } from '@/lib/artifacts/run-media'
+import { runOutputs, runPrompt, runSettings } from '@/lib/artifacts/run-media'
 import { CATALOG_BOTH } from '@/lib/byok/__fixtures__'
 import { BlockLayoutProvider } from '@/lib/pipeline/block-layout-context'
 import { savePendingJobRun } from '@/lib/pipeline/job-pending'
@@ -604,7 +604,12 @@ describe('whole pipelines', () => {
     expect(api.runs[0].inputs).toEqual({ prompt: 'A fox', image: '/outputs/seedream.png' })
     expect(stateOf('remoteComfyui')?.status).toBe('completed')
     expect(stateOf('videoViewer')).toMatchObject({ status: 'completed', outputs: { video: { local: VIDEO } } })
-    const run = savedRun()
+    // The image and the video made from it are an artifact each.
+    const [image, run] = vi.mocked(saveRun).mock.calls.map((c) => c[0] as RunEntry)
+    expect(saveRun).toHaveBeenCalledTimes(2)
+    expect(runOutputs(image)).toEqual([{ kind: 'image', url: '/outputs/seedream.png' }])
+    expect(runPrompt(image)).toBe('A still of a fox')
+    expect(runOutputs(run)).toEqual([{ kind: 'video', url: VIDEO }])
     expect(runPrompt(run)).toBe('A fox')
     expect(runSettings(run)).toContainEqual({ label: 'Seed', value: '4242' })
     // A restored flow with a random seed stays random.
