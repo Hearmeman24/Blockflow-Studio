@@ -643,6 +643,9 @@ is allowed only when labelled as one, with follow-up work tracked.
 - The Prompt Writer sends a fixed harness in front of the user's Instructions
   (`frontend/src/lib/prompt-writer/harness.ts`). It is part of the app: not shown
   in the block, not saved with a flow and not editable.
+- A pipeline run is saved as one artifact per block that generated something
+  (`lib/pipeline/run-artifacts.ts`), each with the whole flow and only its own
+  media; several outputs of one block stay together.
 - Saved flows carry `schema_version`; removed or unknown block types load as
   unsupported blocks and are never dropped silently.
 - Filters and sort state belong in URL search params.

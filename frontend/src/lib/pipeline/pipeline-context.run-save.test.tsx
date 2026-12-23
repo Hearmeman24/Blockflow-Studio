@@ -25,6 +25,7 @@ vi.mock('@/lib/api', () => ({
 }))
 
 import { saveRun } from '@/lib/api'
+import { findPrimaryArtifact } from '@/lib/artifacts/run-media'
 import { BlockCard } from '@/components/pipeline/block-card'
 import type { RunEntry } from '@/lib/types'
 import { BlockLayoutProvider } from './block-layout-context'
@@ -194,11 +195,15 @@ async function cancelRun(done: Promise<{ hadError: boolean }>) {
 }
 
 type SavedBlock = { type: string; config?: Record<string, unknown> }
-function savedRun(): RunEntry & { flow_snapshot: { blocks: SavedBlock[] } } {
+type SavedRun = RunEntry & { flow_snapshot: { blocks: SavedBlock[] } }
+/** The artifacts the run saved, one per generation block that finished. */
+function savedRuns(count: number): SavedRun[] {
   const calls = vi.mocked(saveRun).mock.calls
-  expect(calls).toHaveLength(1)
-  return calls[0][0] as RunEntry & { flow_snapshot: { blocks: SavedBlock[] } }
+  expect(calls).toHaveLength(count)
+  return calls.map((c) => c[0] as SavedRun)
 }
+const savedRun = () => savedRuns(1)[0]
+const statusesOf = (run: RunEntry) => run.block_results.map((b) => b.status)
 const snapshotTypes = () => savedRun().flow_snapshot.blocks.map((b) => b.type)
 const resultTypes = () => savedRun().block_results.map((b) => b.block_type)
 
@@ -279,10 +284,12 @@ describe('the saved run', () => {
     await release(second)
     await act(async () => { expect(await done).toEqual({ hadError: false }) })
 
-    expect(savedRun().status).toBe('completed')
-    expect(savedRun().flow_snapshot.blocks.map((b) => b.config)).toEqual([
-      { prompt: 'first' }, { prompt: 'second, edited before it ran' },
-    ])
+    for (const run of savedRuns(2)) {
+      expect(run.status).toBe('completed')
+      expect(run.flow_snapshot.blocks.map((b) => b.config)).toEqual([
+        { prompt: 'first' }, { prompt: 'second, edited before it ran' },
+      ])
+    }
   })
 
   it('keeps the run-start settings of a block that never started', async () => {
@@ -318,6 +325,44 @@ describe('the saved run', () => {
     await act(async () => { await done })
 
     expect(savedRun().flow_snapshot).toMatchObject({ name: 'Pipeline Run', schema_version: 6, version: 1 })
+  })
+})
+
+describe('a run with several generation blocks', () => {
+  it('saves one artifact per generation block, the last one newest', async () => {
+    const [first, , second] = renderFlow([
+      { type: 'rs_gen', config: { prompt: 'first' } }, { type: 'rs_view' }, { type: 'rs_gen', config: { prompt: 'second' } }, { type: 'rs_view' },
+    ])
+    const done = startRun()
+    await isWaiting(first)
+    await release(first)
+    await isWaiting(second)
+    await release(second)
+    await act(async () => { await done })
+
+    const [a, b] = savedRuns(2)
+    expect(a.id).not.toBe(b.id)
+    expect(a.created_at < b.created_at).toBe(true)
+    expect(a.flow_snapshot).toEqual(b.flow_snapshot)
+    expect([a.status, b.status]).toEqual(['completed', 'completed'])
+    expect(findPrimaryArtifact(a.block_results)?.value).toEqual(generatedRef(first))
+    expect(findPrimaryArtifact(b.block_results)?.value).toEqual(generatedRef(second))
+  })
+
+  it('Continue saves only the generation it made', async () => {
+    const [first, second] = renderFlow([{ type: 'rs_gen', config: { prompt: 'first' } }, { type: 'rs_gen', config: { prompt: 'second' } }])
+    const done = startRun()
+    await isWaiting(first)
+    await release(first)
+    await isWaiting(second)
+    await cancelRun(done)
+    vi.mocked(saveRun).mockClear()
+
+    const continued = startRun({ continueFromExisting: true })
+    await isWaiting(second)
+    await release(second)
+    await act(async () => { await continued })
+    expect(findPrimaryArtifact(savedRun().block_results)?.value).toEqual(generatedRef(second))
   })
 })
 
@@ -387,8 +432,10 @@ describe('a cancelled run', () => {
     await release(left)
     await cancelRun(done)
 
-    expect(statuses()).toEqual(['completed', 'completed', 'cancelled'])
-    expect(savedRun().block_results[1].outputs.image.value).toEqual(generatedRef(left))
+    const [rootRun, leftRun] = savedRuns(2)
+    for (const run of [rootRun, leftRun]) expect(statusesOf(run)).toEqual(['completed', 'completed', 'cancelled'])
+    expect(rootRun.block_results[0].outputs.image.value).toEqual(generatedRef(root))
+    expect(leftRun.block_results[1].outputs.image.value).toEqual(generatedRef(left))
   })
 
   it('cancelled mid-iteration keeps the finished items once and does not count the cancelled item', async () => {
@@ -420,10 +467,10 @@ describe('a cancelled run', () => {
     await isWaiting(second)
     await cancelRun(done)
 
-    const run = savedRun()
-    expect(statuses()).toEqual(['completed', 'completed', 'cancelled'])
-    expect(run.block_results[1].outputs.image.value).toEqual([numberedRef(first, 1), numberedRef(first, 2)])
-    expect(run.block_results[2].outputs.image.value).toEqual(numberedRef(second, 1))
+    const [firstRun, secondRun] = savedRuns(2)
+    for (const run of [firstRun, secondRun]) expect(statusesOf(run)).toEqual(['completed', 'completed', 'cancelled'])
+    expect(firstRun.block_results[1].outputs.image.value).toEqual([numberedRef(first, 1), numberedRef(first, 2)])
+    expect(secondRun.block_results[2].outputs.image.value).toEqual(numberedRef(second, 1))
   })
 
   it('is not saved when the first item of an iteration is cancelled', async () => {
